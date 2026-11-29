@@ -7,6 +7,8 @@ namespace ManagedCodecs.H264;
 namespace ManagedCodecs.Aac;
 #elif MANAGEDCODECS_MP3
 namespace ManagedCodecs.Mp3;
+#elif MANAGEDCODECS_OPUS
+namespace ManagedCodecs.Opus;
 #endif
 
 /// <summary>

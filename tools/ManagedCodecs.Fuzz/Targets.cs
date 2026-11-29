@@ -4,6 +4,7 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
+using ManagedCodecs.Opus;
 using ManagedCodecs.Thumbnails;
 
 namespace ManagedCodecs.Fuzz;
@@ -126,6 +127,7 @@ public static class Targets
         {
             CodecIds.Aac => new AacDecoder(audio),
             CodecIds.Mp3 => new Mp3Decoder(audio),
+            CodecIds.Opus => new OpusDecoder(audio),
             _ => null,
         };
         var infos = new List<PacketInfo>();

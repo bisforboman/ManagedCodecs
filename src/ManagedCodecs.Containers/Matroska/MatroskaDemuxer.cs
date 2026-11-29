@@ -1021,6 +1021,7 @@ public sealed class MatroskaDemuxer : IDemuxer
             "V_MPEG4/ISO/SP" or "V_MPEG4/ISO/ASP" or "V_MPEG4/ISO/AP" => CodecIds.Mpeg4Visual,
             _ when codecId == "A_AAC" || codecId.StartsWith("A_AAC/", StringComparison.Ordinal) => CodecIds.Aac,
             "A_MPEG/L3" => CodecIds.Mp3,
+            "A_OPUS" => CodecIds.Opus,
             _ => codecId,
         };
 
@@ -1295,6 +1296,14 @@ public sealed class MatroskaDemuxer : IDemuxer
             {
                 long share = (duration * (f + 1) / frames) - (duration * f / frames);
                 int skipStart = f == 0 && padding < 0 ? -padding : 0;
+
+                // Opus's CodecDelay (the encoder's pre-skip) is dropped at the stream's start, as FFmpeg does: at 48 kHz,
+                // Opus's decoding rate whatever the track's SamplingFrequency.
+                if (track.Codec == CodecIds.Opus && _sequences[slot] == 0 && track.CodecDelay > 0)
+                {
+                    skipStart += PaddingSamples(track.CodecDelay, 48000);
+                }
+
                 int skipEnd = f == frames - 1 && padding > 0 ? padding : 0;
                 Entries.Add(new Entry(offset, sizes[f], slot, _sequences[slot]++, pts, pts, share, isKeyframe, skipStart, skipEnd));
                 offset += sizes[f];

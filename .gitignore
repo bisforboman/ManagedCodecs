@@ -36,6 +36,7 @@ samples/*.rgba
 samples/*.flags
 samples/*.csv
 samples/*.f32
+samples/opus/
 samples/realworld
 .claude/worktrees/
 fuzz-work/

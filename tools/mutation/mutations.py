@@ -107,10 +107,11 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Containers/Matroska/MatroskaDemuxer.cs",
          find="                    skipStart += PaddingSamples(track.CodecDelay, 48000);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopusTrimmed&DisplayName~opus-celt-stereo"),
-    # A silent frame reads nothing more (RFC 6716 4.3.1): its bits all count as read.
+    # A silent frame reads nothing more (RFC 6716 4.3.1): its bits all count as read, which the next frame's noise seed
+    # (the final range) shows; RFC 6716's encoder's bitstream has silent frames (samples/opus-rfc/).
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="            dec.SkipToEnd();\n", replace="",
-         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-silence"),
+         tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~celt-silence"),
     # Anti-collapse (4.3.5): transient frames' empty short blocks filled.
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);\n", replace="",
@@ -119,15 +120,15 @@ MUTATIONS = [
     # with it).
     dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
          find="                    y[j] = -y[j];\n", replace="",
-         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-24k"),
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
     # Dual stereo ends at the intensity band: the folding source becomes the channels' mean.
     dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
          find="                    norm[j] = 0.5f * (norm[j] + norm2[j]);\n", replace="",
-         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-10ms"),
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
     # A mono frame after stereo predicts its energies from the louder channel's (vector 07 switches between them).
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
-         tests="FullyQualifiedName~OpusVectorTests.PassesOpusCompare&DisplayName~07"),
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~07"),
 
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them

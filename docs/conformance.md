@@ -2136,6 +2136,33 @@ only then. Two mutation entries break the markings. On `h264-bench-720p.mp4` the
 `PredictLuma`, `HalfVertical`) to 0.050 to 0.056 (perf, six runs each, the order alternating, every branch run below
 every base run): about 0.9% of the frame. `h264-high-default.mp4` (I, P and B) moved within its runs' spread.
 
+## Opus
+
+`OpusDecoder` (ManagedCodecs.Opus), CELT so far (docs/decisions/2026-11-29-opus-decoder.md). Conformance as RFC 6716
+defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and the range decoder's final
+state after each packet equal to the encoder's.
+
+- **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): 01, 07 and 11, the CELT-only
+  ones (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding). Every packet ends at the
+  encoder's final range; each passes `opus_compare` (99.9, 99.8 and 99.8%, where RFC 6716's own decoder scores 99.8,
+  99.6 and 99.7); and every 16-bit sample is within one step of the `.dec` reference (with intensity stereo's phase
+  shift, as libopus decodes), over 99.9% of them equal.
+- **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
+  constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
+  ranges, and the splice within one step.
+- **libopus** (`OpusConformanceTests`): 20 samples of libopus (lowdelay, CELT only) and FFmpeg's own encoder, in WebM,
+  Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are
+  16-bit: every difference measured 2^-16, their rounding, plus about 1e-7).
+- **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
+  tool the decoder counts; the packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on
+  small codebooks; the FFT against its definition; malformed and cut packets end in `InvalidDataException`.
+- **Tables** (`CeltTablesTests`): the band edges and the static allocation, extracted from the RFC's code, against its
+  prose Tables 55 and 57.
+- **Mutations**: Matroska's codec delay, the silence flag, anti-collapse, the phase shift, dual stereo's end at the
+  intensity band, a mono frame's energy prediction after stereo, each caught.
+- **Not checked**: the band energy cap of RFC 8251 8 (no stream reaches it), a lost packet's concealment (not normative;
+  a fading overlap here), more than two channels.
+
 ## AAC
 
 AAC LC: channel configurations 1 to 7 and program config elements (1 to 8

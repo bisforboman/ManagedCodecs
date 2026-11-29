@@ -1,0 +1,75 @@
+# An Opus decoder (2026-11-29)
+
+A design, decided before any code. Issue #527 lists Opus among what live cameras need and the library
+doesn't do: `LivePlayer.SkippedAudioCodec` names an Opus track and plays the video without it. Opus is also WebM's
+usual audio (YouTube's), WebRTC's, and Matroska's for new files. The owner chose it next (2026-11-28), and the four
+decisions below (2026-11-29).
+
+## Decided (the owner, 2026-11-29)
+
+1. **The specification is RFC 6716's prose and its Appendix A code together.** RFC 6716 makes its reference source
+   normative, ahead of its prose wherever they differ (section 6). That code is BSD-licensed and part of the standard,
+   not FFmpeg's LGPL code. So the decoder is written from the prose, and the Appendix A code is read as the RFC's own
+   text where the prose is unclear or gives way to it. Not ported line by line. README's License section names it, as it
+   names the cross-checked tables of other decoders. RFC 8251's updates (its corrections to the reference decoder) apply.
+2. **Checked against libopus and the official test vectors**, not FFmpeg's native decoder. Opus conformance is not
+   bit-exact: a decoder's output MUST be within the thresholds of RFC 6716's `opus_compare` (section 6) against the
+   reference decoder's.
+   - Every sample is compared with libopus's output (`ffmpeg -c:a libopus` as the decoder, which is the reference
+     implementation), by `opus_compare`'s measure.
+   - RFC 8251's twelve test vectors (`opus_testvectors-rfc8251.tar.gz`, 74 MB, from opus-codec.org, which this
+     environment now reaches) are decoded and compared with their `.dec` references, the RFC's own conformance test.
+     Too large to commit: make-samples.sh downloads them, with a checksum, as it builds other references.
+   - FFmpeg's native decoder is not the oracle: it is not the reference and differs from libopus.
+3. **CELT first.** Opus has three modes: SILK (speech, up to 16 kHz), CELT (music, fullband) and hybrid (SILK below
+   8 kHz, CELT above). CELT is what WebM files and higher-bitrate WebRTC carry, it is smaller than SILK, and its range
+   decoder and the packet framing are what both halves share.
+4. **Containers: WebM, Matroska, MP4 and RTP; Ogg later.** Matroska already passes Opus packets through (`A_OPUS`,
+   with its CodecPrivate `OpusHead`); MP4's `Opus` sample entry and `dOps` box and RTP's payload format (RFC 7587) are
+   small. An Ogg demuxer (`.opus` files, RFC 7845) is a slice of its own.
+
+## Also settled (conventions, not asked)
+
+- **A package of its own, `ManagedCodecs.Opus`** (`OpusDecoder : IAudioDecoder`), as AAC and MP3 are: an empty
+  `PackageValidationBaselineVersion` until a release ships it, its ID in release.yml's pack and push lists, nuget.org's
+  trusted publishing to accept it, the meta-package and the Unity build to include it. `CodecIds.Opus` in Core.
+- **Output:** 32-bit float at 48 kHz, as libopus decodes (the decoder's rate does not depend on the encoded bandwidth),
+  one or two channels; the pre-skip from `OpusHead` (or `dOps`) dropped as AAC's priming is, by the container's edit list
+  or codec delay.
+- **Floating point,** as libopus's float build, which the test vectors' `.dec` references come from. Where a fast path
+  (the MDCT's FFT, vector PVQ) is added later, a by-the-definition reference stays, compared on random input (CLAUDE.md,
+  Core idea).
+- **`opus_compare`** is built from RFC 6716's Appendix A by make-samples.sh (its C source, compiled with the system's
+  compiler), so the comparison is the RFC's own and not a reimplementation.
+
+## Slices, one pull request each
+
+1. **Framing, the range decoder and CELT.** The TOC byte and the four packet codes (RFC 6716 3.1 to 3.2), the range
+   decoder (4.1), and CELT's decoding (4.3): band energies, time-frequency resolution, bit allocation, PVQ, anti-collapse,
+   the inverse MDCT, the pitch post-filter and de-emphasis, mono and stereo (intensity and mid-side), 2.5 to 20 ms frames.
+   - Containers: Matroska and WebM (already demuxed), MP4's `dOps`.
+   - Packets of another mode throw `NotSupportedException`, so a SILK or hybrid stream fails by name.
+   - Samples: libopus with `-application lowdelay` (CELT only) and FFmpeg's own Opus encoder (CELT only), mono and
+     stereo, the frame sizes and bandwidths, transients (short blocks), silence. make-samples.sh comments say what each
+     isolates.
+   - Checks: test vectors 01, 07 and 11 (CELT only), every sample against libopus.
+2. **SILK.** Narrowband, mediumband and wideband (4.2): LPC and NLSF decoding, long-term prediction, stereo
+   prediction, LBRR frames, 10 to 60 ms. Test vectors 02, 03, 04 and 12.
+3. **Hybrid, mode transitions and the rest of the vectors.** SILK below and CELT above, redundant CELT frames at mode
+   switches (4.5), the normative transitions; packet loss concealment (non-normative, kept simple, the CELT and SILK
+   decoders' own). All twelve test vectors pass.
+4. **RTP (RFC 7587)** in `LivePlayer`: `opus/48000/2` in the SDP, one packet a payload, the sound beside the video as
+   AAC and G.711 are. `SkippedAudioCodec` no longer names Opus.
+5. **Ogg (RFC 7845)** and multichannel: an `OggDemuxer` for `.opus` files (pages, granule positions, pre-skip, chained
+   streams refused), and channel mapping family 1 (more than two channels, several Opus streams in one packet) for Ogg
+   and Matroska, downmixed by the players as other multichannel sound is.
+
+## Risks
+
+- **Precision.** `opus_compare`'s thresholds leave room, but CELT's energy and allocation decisions are integer and
+  exact: a rounding difference there changes the bits read and derails a frame. The prose's integer steps are written as
+  the RFC's code computes them.
+- **What encoders never write.** libopus and FFmpeg's encoder may never use some CELT options (a band's tf_change
+  pattern, some anti-collapse cases, 2.5 ms frames from libopus by default). The test vectors were made to cover the
+  decoder, and a statistics counter in the decoder (as AAC's `Statistics`) shows which paths each sample reaches.
+- **Size.** CELT and the framing are the larger half of the reference decoder's code: slice 1 is the largest.

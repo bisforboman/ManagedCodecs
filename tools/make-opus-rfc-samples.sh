@@ -26,7 +26,11 @@ ff -f lavfi -i "aevalsrc=0.4*sin(2*PI*660*t)*lt(t\,0.3)|0.3*sin(2*PI*440*t)*lt(t
 "$demo" -e restricted-lowdelay 48000 2 64000 -cbr "$tmp/silence.pcm" "$out/celt-silence.bit" > /dev/null 2>&1
 ff -f lavfi -i "anoisesrc=color=pink:amplitude=0.3:duration=1:seed=5:sample_rate=48000" -f s16le -ac 2 "$tmp/noise.pcm"
 "$demo" -e restricted-lowdelay 48000 2 24000 "$tmp/noise.pcm" "$out/celt-24k.bit" > /dev/null 2>&1
-ff -f lavfi -i "anoisesrc=color=pink:amplitude=0.3:duration=0.3:seed=6:sample_rate=48000" -f s16le -ac 2 "$tmp/stereo.pcm"
+# Channels of their own (anoisesrc's are one channel copied), the right louder: the louder channel's energy is not the
+# left's.
+ff -f lavfi -i "anoisesrc=color=pink:amplitude=0.1:duration=0.3:seed=6:sample_rate=48000" \
+  -f lavfi -i "anoisesrc=color=pink:amplitude=0.4:duration=0.3:seed=7:sample_rate=48000" \
+  -filter_complex "[0:a][1:a]amerge=inputs=2" -f s16le -ac 2 "$tmp/stereo.pcm"
 ff -f lavfi -i "sine=frequency=500:duration=0.3:sample_rate=48000" -f s16le -ac 1 "$tmp/mono.pcm"
 "$demo" -e restricted-lowdelay 48000 2 64000 "$tmp/stereo.pcm" "$tmp/stereo.bit" > /dev/null 2>&1
 "$demo" -e restricted-lowdelay 48000 1 48000 "$tmp/mono.pcm" "$tmp/mono.bit" > /dev/null 2>&1

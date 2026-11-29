@@ -1,0 +1,373 @@
+using System.Buffers.Binary;
+using ManagedCodecs.Containers;
+using ManagedCodecs.Opus;
+
+namespace ManagedCodecs.Tests.Opus;
+
+/// <summary>
+/// The Opus decoder's parts by their definitions: packet framing (RFC 6716 3.2) and its malformed packets (3.4), the
+/// PVQ codebook (4.3.4.2), the FFT against its definition, the deterministic exp2 and cos against the runtime's, what each
+/// sample reaches (the decoder's statistics), and malformed input.
+/// </summary>
+public class OpusUnitTests
+{
+    private static readonly string[] Tools = ["Silence", "Padding", "Transient", "AntiCollapse", "Intensity", "DualStereo", "PostFilter", "Boost", "Mono", "Stereo"];
+
+    /// <summary>A sample's name and the statistic it is named for.</summary>
+    public static TheoryData<string, string> NamedSamples() => new()
+    {
+        { "opus-celt-2_5ms.webm", "LM0" },
+        { "opus-celt-5ms.webm", "LM1" },
+        { "opus-celt-10ms.webm", "LM2" },
+        { "opus-celt-stereo.webm", "LM3" },
+        { "opus-celt-mono.webm", "Mono" },
+        { "opus-celt-40ms.webm", "TwoFrames" },
+        { "opus-celt-60ms.webm", "Code3" },
+        { "opus-celt-nb.webm", "End13" },
+        { "opus-celt-wb.webm", "End17" },
+        { "opus-celt-swb.webm", "End19" },
+        { "opus-celt-transient.webm", "AntiCollapse" },
+        { "opus-celt-silence.webm", "Silence" },
+        { "opus-celt-24k.webm", "Intensity" },
+        { "opus-celt-10ms.webm", "DualStereo" },
+    };
+
+    [Theory]
+    [MemberData(nameof(NamedSamples))]
+    public void EachSampleReachesWhatItIsNamedFor(string sampleName, string tool)
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf(sampleName)))
+        {
+            return; // make-samples.sh not run
+        }
+
+        var s = DecodeSample(sampleName);
+        int count = tool switch
+        {
+            "LM0" => s.FramesBySize[0],
+            "LM1" => s.FramesBySize[1],
+            "LM2" => s.FramesBySize[2],
+            "LM3" => s.FramesBySize[3],
+            "TwoFrames" => s.PacketCodes[1] + s.PacketCodes[2],
+            "Code3" => s.PacketCodes[3],
+            "End13" => s.EndBands.GetValueOrDefault(13),
+            "End17" => s.EndBands.GetValueOrDefault(17),
+            "End19" => s.EndBands.GetValueOrDefault(19),
+            _ => Count(s, tool),
+        };
+        Assert.True(count > 0, $"{sampleName} reaches no {tool}.");
+    }
+
+    /// <summary>Every tool is reached by some of the samples or the test vectors (packet padding by vector 01 alone).</summary>
+    [Fact]
+    public void TheSamplesAndVectorsReachEveryTool()
+    {
+        var all = TestSamples.WithReference(".opus.f32").Where(OpusConformanceTests.IsCelt).Select(DecodeSample).ToList();
+        if (all.Count == 0)
+        {
+            return;
+        }
+
+        var vectors = Path.Combine(TestSamples.Directory!, "opus", "testvector01.bit");
+        if (File.Exists(vectors))
+        {
+            var decoder = new OpusDecoder(2);
+            var bytes = File.ReadAllBytes(vectors);
+            for (int at = 0; at + 8 <= bytes.Length;)
+            {
+                int length = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(at));
+                decoder.Decode(bytes.AsSpan(at + 8, length));
+                at += 8 + length;
+            }
+
+            all.Add(decoder.Statistics);
+        }
+
+        foreach (var tool in Tools)
+        {
+            Assert.True(all.Sum(s => Count(s, tool)) > 0, $"Nothing reaches {tool}.");
+        }
+
+        for (int lm = 0; lm < 4; lm++)
+        {
+            Assert.True(all.Sum(s => s.FramesBySize[lm]) > 0, $"No frame of LM {lm}.");
+        }
+
+        for (int code = 0; code < 4; code++)
+        {
+            Assert.True(all.Sum(s => s.PacketCodes[code]) > 0, $"No packet of code {code}.");
+        }
+    }
+
+    [Fact]
+    public void ParsesEachFrameCountCode()
+    {
+        Span<(int, int)> frames = stackalloc (int, int)[48];
+
+        // Code 0: one frame; config 31 is CELT fullband 20 ms.
+        var p = OpusPacket.Parse([31 << 3, 1, 2, 3], frames);
+        Assert.Equal((1, OpusMode.Celt, 960, 21), (p.FrameCount, p.Mode, p.FrameSamples, p.EndBand));
+        Assert.Equal([1, 2, 3], p.Frame(0).ToArray());
+
+        // Code 1: two equal frames, stereo.
+        p = OpusPacket.Parse([(31 << 3) | 4 | 1, 1, 2, 3, 4], frames);
+        Assert.True(p.IsStereo);
+        Assert.Equal([3, 4], p.Frame(1).ToArray());
+
+        // Code 2: the first frame's size, then both; config 16 is CELT narrowband 2.5 ms.
+        p = OpusPacket.Parse([(16 << 3) | 2, 1, 9, 8, 7], frames);
+        Assert.Equal((120, 13), (p.FrameSamples, p.EndBand));
+        Assert.Equal([9], p.Frame(0).ToArray());
+        Assert.Equal([8, 7], p.Frame(1).ToArray());
+
+        // Code 3, VBR with padding: 3 frames, padding 255 + 1 (254 + 1 bytes), sizes 1 and 2.
+        var vbr = new List<byte> { (31 << 3) | 3, 0x80 | 0x40 | 3, 255, 1, 1, 2, 5, 6, 6, 7, 7, 7 };
+        vbr.AddRange(new byte[255]);
+        p = OpusPacket.Parse(vbr.ToArray(), frames);
+        Assert.Equal(3, p.FrameCount);
+        Assert.Equal([5], p.Frame(0).ToArray());
+        Assert.Equal([6, 6], p.Frame(1).ToArray());
+        Assert.Equal([7, 7, 7], p.Frame(2).ToArray());
+
+        // Code 3, CBR: two frames of what is left.
+        p = OpusPacket.Parse([(31 << 3) | 3, 2, 1, 2, 3, 4], frames);
+        Assert.Equal([3, 4], p.Frame(1).ToArray());
+
+        // A two-byte frame length: 252 + 4 * 1 = 256.
+        var two = new byte[3 + 256 + 10];
+        two[0] = (31 << 3) | 2;
+        two[1] = 252;
+        two[2] = 1;
+        p = OpusPacket.Parse(two, frames);
+        Assert.Equal((256, 10), (p.Frame(0).Length, p.Frame(1).Length));
+    }
+
+    public static TheoryData<byte[]> MalformedPackets() => new()
+    {
+        Array.Empty<byte>(),                                  // no TOC
+        new byte[] { (31 << 3) | 1, 1, 2, 3 },                // code 1, odd length (R3)
+        new byte[] { (31 << 3) | 2, 9, 1 },                   // code 2, first frame past the end (R4)
+        new byte[] { (31 << 3) | 3 },                         // code 3, no count byte (R6)
+        new byte[] { (31 << 3) | 3, 0 },                      // code 3, no frames (R5)
+        new byte[] { (31 << 3) | 3, 7 },                      // 7 frames of 20 ms: over 120 ms (R5)
+        new byte[] { (31 << 3) | 3, 0x40 | 1, 255 },          // padding length running past the end (R7)
+        new byte[] { (31 << 3) | 3, 0x40 | 1, 9, 1 },         // padding longer than the packet (R7)
+        new byte[] { (31 << 3) | 3, 2, 1, 2, 3 },             // CBR, not a multiple of the count (R6)
+        new byte[] { (31 << 3) | 3, 0x80 | 2, 9, 1 },         // VBR, a frame past the end (R7)
+    };
+
+    [Theory]
+    [MemberData(nameof(MalformedPackets))]
+    public void RefusesMalformedPackets(byte[] packet)
+    {
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            Span<(int, int)> frames = stackalloc (int, int)[48];
+            OpusPacket.Parse(packet, frames);
+        });
+    }
+
+    [Fact]
+    public void RefusesAFrameOver1275Bytes()
+    {
+        var packet = new byte[1 + 1276];
+        packet[0] = 31 << 3;
+        Assert.Throws<InvalidDataException>(() =>
+        {
+            Span<(int, int)> frames = stackalloc (int, int)[48];
+            OpusPacket.Parse(packet, frames);
+        });
+    }
+
+    [Fact]
+    public void CodebookSizesFollowTheirRecurrence()
+    {
+        // V(N,K): the integer vectors of N dimensions whose magnitudes sum to K.
+        var v = CeltBands.CodebookSizes(3, 2);
+        Assert.Equal(4UL, v[(2 * 3) + 1]);  // V(2,1)
+        Assert.Equal(8UL, v[(2 * 3) + 2]);  // V(2,2)
+        Assert.Equal(6UL, v[(3 * 3) + 1]);  // V(3,1)
+        Assert.Equal(18UL, v[(3 * 3) + 2]); // V(3,2)
+    }
+
+    [Theory]
+    [InlineData(2, 3)]
+    [InlineData(3, 2)]
+    [InlineData(4, 4)]
+    [InlineData(5, 3)]
+    public void EveryIndexGivesADistinctVectorOfKPulses(int n, int k)
+    {
+        var v = CeltBands.CodebookSizes(n, k);
+        ulong count = v[(n * (k + 1)) + k];
+        var seen = new HashSet<string>();
+        var y = new int[n];
+        for (ulong i = 0; i < count; i++)
+        {
+            CeltBands.IndexToPulses(i, y, n, k, v);
+            Assert.Equal(k, y.Sum(Math.Abs));
+            Assert.True(seen.Add(string.Join(",", y)), $"Index {i} repeats a vector.");
+        }
+    }
+
+    [Theory]
+    [InlineData(480)]
+    [InlineData(240)]
+    [InlineData(120)]
+    [InlineData(60)]
+    public void FftMatchesItsDefinition(int size)
+    {
+        var random = new Random(size);
+        var input = new float[2 * size];
+        for (int i = 0; i < input.Length; i++)
+        {
+            input[i] = (float)((random.NextDouble() * 2) - 1);
+        }
+
+        var fast = new float[2 * size];
+        var reference = new float[2 * size];
+        CeltFft.Of(size).Inverse(input, fast);
+        CeltFft.Reference(input, reference, size);
+        for (int i = 0; i < fast.Length; i++)
+        {
+            Assert.True(Math.Abs(fast[i] - reference[i]) < 1e-4, $"Bin {i / 2}: {fast[i]} against {reference[i]}.");
+        }
+    }
+
+    [Fact]
+    public void Exp2AndCosMatchTheRuntimes()
+    {
+        for (float x = -40; x < 40; x += 0.0137f)
+        {
+            float expected = (float)Math.Pow(2, x);
+            Assert.True(Math.Abs(OpusMath.Exp2(x) - expected) <= Math.Abs(expected) * 2e-7, $"2^{x}");
+        }
+
+        for (float x = 0; x <= 1; x += 0.001f)
+        {
+            double expected = Math.Cos(0.5 * Math.PI * x);
+            Assert.True(Math.Abs(OpusMath.CosHalfPi(x) - expected) < 1e-6, $"cos(pi/2 {x})");
+        }
+    }
+
+    [Fact]
+    public void ALostPacketGivesAFrameOfTheLastFramesSize()
+    {
+        var decoder = new OpusDecoder(2);
+        Assert.Equal(960, decoder.Decode(ReadOnlySpan<byte>.Empty).SampleCount);
+    }
+
+    [Fact]
+    public void RefusesSilkAndHybridPacketsByName()
+    {
+        var decoder = new OpusDecoder(1);
+        Assert.Throws<NotSupportedException>(() => decoder.Decode([1 << 3, 0, 0]));
+        Assert.Throws<NotSupportedException>(() => decoder.Decode([13 << 3, 0, 0]));
+    }
+
+    [Fact]
+    public void AppliesTheOpusHeadsOutputGain()
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("opus-celt-stereo.webm")))
+        {
+            return;
+        }
+
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("opus-celt-stereo.webm"));
+        var audio = demuxer.Audio!;
+        var head = audio.CodecPrivate.ToArray();
+        BinaryPrimitives.WriteInt16LittleEndian(head.AsSpan(16), 6 * 256); // +6 dB, Q7.8
+        var plain = new OpusDecoder(audio);
+        var louder = new OpusDecoder(audio with { CodecPrivate = head });
+        var packet = demuxer.ReadPackets().First(p => p.StreamIndex == audio.StreamIndex);
+        var a = plain.Decode(packet.Data.Span);
+        var b = louder.Decode(packet.Data.Span);
+        double factor = Math.Pow(10, 6.0 / 20);
+        for (int i = 0; i < a.SampleCount; i++)
+        {
+            Assert.Equal(a.Samples[0][i] * factor, b.Samples[0][i], 1e-5);
+        }
+    }
+
+    [Fact]
+    public void Mp4sDopsBecomesAnOpusHead()
+    {
+        // dOps: version 0, 2 channels, pre-skip 312, 48000 Hz, gain -256, family 0 (big-endian).
+        byte[] dOps = [0, 2, 0x01, 0x38, 0, 0, 0xBB, 0x80, 0xFF, 0x00, 0];
+        var head = OpusSpecificBox.ToOpusHead(dOps);
+        Assert.Equal("OpusHead"u8.ToArray(), head[..8]);
+        Assert.Equal((1, 2, 312, 48000u, (short)-256, 0), (head[8], head[9], BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(10)), BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(12)), BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(16)), head[18]));
+    }
+
+    /// <summary>Random and cut-short packets: only InvalidDataException comes out (or NotSupportedException for SILK and hybrid).</summary>
+    [Fact]
+    public void MalformedInputThrowsOnlyInvalidData()
+    {
+        var random = new Random(7);
+        var decoder = new OpusDecoder(2);
+        for (int i = 0; i < 2000; i++)
+        {
+            var packet = new byte[random.Next(1, 300)];
+            random.NextBytes(packet);
+            try
+            {
+                decoder.Decode(packet);
+            }
+            catch (InvalidDataException)
+            {
+            }
+            catch (NotSupportedException)
+            {
+            }
+        }
+
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("opus-celt-transient.webm")))
+        {
+            return;
+        }
+
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("opus-celt-transient.webm"));
+        var audio = demuxer.Audio!;
+        var cut = new OpusDecoder(audio);
+        foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == audio.StreamIndex).Take(10))
+        {
+            for (int length = 1; length <= packet.Data.Length; length++)
+            {
+                try
+                {
+                    cut.Decode(packet.Data.Span[..length]);
+                }
+                catch (InvalidDataException)
+                {
+                }
+            }
+        }
+    }
+
+    private static OpusStatistics DecodeSample(string sampleName)
+    {
+        using var demuxer = Demuxer.Open(TestSamples.PathOf(sampleName));
+        var audio = demuxer.Audio!;
+        var decoder = new OpusDecoder(audio);
+        foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == audio.StreamIndex))
+        {
+            decoder.Decode(packet.Data.Span);
+        }
+
+        return decoder.Statistics;
+    }
+
+    private static int Count(OpusStatistics s, string tool) => tool switch
+    {
+        "Silence" => s.SilenceFrames,
+        "Padding" => s.PaddedPackets,
+        "Transient" => s.TransientFrames,
+        "AntiCollapse" => s.AntiCollapseFrames,
+        "Intensity" => s.IntensityFrames,
+        "DualStereo" => s.DualStereoFrames,
+        "PostFilter" => s.PostFilterFrames,
+        "Boost" => s.BoostedBands,
+        "Mono" => s.MonoFrames,
+        "Stereo" => s.StereoFrames,
+        _ => throw new ArgumentOutOfRangeException(nameof(tool)),
+    };
+}

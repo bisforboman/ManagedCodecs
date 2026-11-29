@@ -1,0 +1,633 @@
+namespace ManagedCodecs.Opus;
+
+/// <summary>
+/// CELT's decoder (RFC 6716 4.3; celt.c's celt_decode_with_ec): one frame of 2.5 to 20 ms from its range decoder, the
+/// state carried between frames (energies, the synthesis history the post-filter reads, the overlap, de-emphasis). The
+/// output is float in [-1, 1] (the reference's signal scale of 32768 divided out), not clipped.
+/// </summary>
+internal sealed class CeltDecoder
+{
+    private const int BitRes = RangeDecoder.BitRes;
+    private const int Bands = CeltTables.Bands;
+    private const int Overlap = CeltTables.Overlap;
+    private const int DecodeBufferSize = 2048;
+    private const int MaxPeriod = 1024;
+    private const int CombFilterMinPeriod = 15;
+    private const float SignalScale = 32768f;
+    private const float PreEmphasis = 0.85000610f;
+
+    // The pitch post-filter's taps, by tapset (4.3.7.1).
+    private static ReadOnlySpan<float> CombGains =>
+    [
+        0.3066406250f, 0.2170410156f, 0.1296386719f,
+        0.4638671875f, 0.2680664062f, 0f,
+        0.7998046875f, 0.1000976562f, 0f,
+    ];
+
+    // Inter-frame energy prediction (4.3.2.1): by LM, and intra frames' beta.
+    private static ReadOnlySpan<float> PredCoef => [29440 / 32768f, 26112 / 32768f, 21248 / 32768f, 16384 / 32768f];
+
+    private static ReadOnlySpan<float> BetaCoef => [30147 / 32768f, 22282 / 32768f, 12124 / 32768f, 6554 / 32768f];
+
+    private const float BetaIntra = 4915 / 32768f;
+
+    private readonly int _channels;
+    private readonly float[][] _decodeMem;
+    private readonly float[] _oldBandE = new float[2 * Bands];
+    private readonly float[] _oldLogE = new float[2 * Bands];
+    private readonly float[] _oldLogE2 = new float[2 * Bands];
+    private readonly float[] _backgroundLogE = new float[2 * Bands];
+    private readonly float[] _preemphMem = new float[2];
+    private uint _rng;
+    private int _postfilterPeriod;
+    private int _postfilterPeriodOld;
+    private float _postfilterGain;
+    private float _postfilterGainOld;
+    private int _postfilterTapset;
+    private int _postfilterTapsetOld;
+
+    /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), whatever each frame codes.</summary>
+    public CeltDecoder(int channels)
+    {
+        _channels = channels;
+        _decodeMem = new float[channels][];
+        for (int c = 0; c < channels; c++)
+        {
+            _decodeMem[c] = new float[DecodeBufferSize + Overlap];
+        }
+
+        // OPUS_RESET_STATE: the energy histories at -28 (log2), the rest zero.
+        Array.Fill(_oldLogE, -28f);
+        Array.Fill(_oldLogE2, -28f);
+    }
+
+    /// <summary>The range decoder's final state after the last frame (the reference's final range, for tests).</summary>
+    public uint FinalRange { get; private set; }
+
+    /// <summary>What the last frames reached (statistics for the conformance tests).</summary>
+    public OpusStatistics Statistics { get; } = new();
+
+    /// <summary>
+    /// Decodes one frame: <paramref name="data"/> (empty or one byte: lost, concealed), coded in
+    /// <paramref name="streamChannels"/> channels, bands below <paramref name="end"/>, <paramref name="n"/> samples
+    /// (120, 240, 480 or 960) a channel, written interleaved to <paramref name="pcm"/>.
+    /// </summary>
+    public void Decode(ReadOnlySpan<byte> data, int streamChannels, int end, int n, Span<float> pcm)
+    {
+        int lm = n switch { 120 => 0, 240 => 1, 480 => 2, 960 => 3, _ => throw new ArgumentOutOfRangeException(nameof(n)) };
+        int m = 1 << lm;
+        const int Start = 0;
+        int cc = _channels;
+        int c2 = streamChannels;
+        var edges = CeltTables.BandEdges;
+        int effEnd = Math.Min(end, Bands);
+
+        var x = new float[c2 * n];
+        var freq = new float[Math.Max(cc, c2) * n];
+        var bandE = new float[Bands * c2];
+
+        // Each channel's synthesis buffer: its last DecodeBufferSize samples (the post-filter's history), then the overlap.
+        for (int c = 0; c < cc; c++)
+        {
+            Array.Copy(_decodeMem[c], n, _decodeMem[c], 0, DecodeBufferSize - n);
+        }
+
+        if (data.Length <= 1)
+        {
+            // A lost frame (not normative: 4.4): nothing decoded, so the previous frame's overlap fades out.
+            Statistics.LostFrames++;
+            Synthesize(freq, false, lm, n, cc, 0, 0, 0, pcm);
+            _rng = 0;
+            return;
+        }
+
+        var dec = new RangeDecoder(data);
+        if (c2 == 1)
+        {
+            // A mono frame after stereo: the louder of the two energies as the prediction.
+            for (int i = 0; i < Bands; i++)
+            {
+                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);
+            }
+        }
+
+        int len = data.Length;
+        int totalBits = len * 8;
+        int tell = dec.Tell;
+        bool silence = tell >= totalBits || (tell == 1 && dec.BitLogp(15));
+        if (silence)
+        {
+            // As if every bit had been read: what follows decodes to its defaults.
+            Statistics.SilenceFrames++;
+            dec.SkipToEnd();
+            tell = len * 8;
+        }
+
+        // The pitch post-filter's period, gain and taps (4.3.7.1).
+        float postfilterGain = 0;
+        int postfilterPitch = 0;
+        int postfilterTapset = 0;
+        if (tell + 16 <= totalBits)
+        {
+            if (dec.BitLogp(1))
+            {
+                int octave = (int)dec.DecodeUint(6);
+                postfilterPitch = (16 << octave) + (int)dec.Bits(4 + octave) - 1;
+                int qg = (int)dec.Bits(3);
+                if (dec.Tell + 2 <= totalBits)
+                {
+                    postfilterTapset = dec.Icdf(CeltTables.TapsetIcdf, 2);
+                }
+
+                postfilterGain = 0.09375f * (qg + 1);
+                Statistics.PostFilterFrames++;
+            }
+
+            tell = dec.Tell;
+        }
+
+        bool isTransient = false;
+        if (lm > 0 && tell + 3 <= totalBits)
+        {
+            isTransient = dec.BitLogp(3);
+            tell = dec.Tell;
+        }
+
+        if (isTransient)
+        {
+            Statistics.TransientFrames++;
+        }
+
+        bool intraEnergy = tell + 3 <= totalBits && dec.BitLogp(3);
+        DecodeCoarseEnergy(ref dec, Start, end, intraEnergy, c2, lm);
+
+        Span<int> tfRes = stackalloc int[Bands];
+        DecodeTf(ref dec, Start, end, isTransient, tfRes, lm);
+
+        tell = dec.Tell;
+        int spread = 2; // SPREAD_NORMAL
+        if (tell + 4 <= totalBits)
+        {
+            spread = dec.Icdf(CeltTables.SpreadIcdf, 5);
+        }
+
+        Span<int> cap = stackalloc int[Bands];
+        Span<int> offsets = stackalloc int[Bands];
+        CeltAllocation.InitCaps(cap, lm, c2);
+
+        // Dynamic allocation boosts (4.3.3): a flag a band, each further boost likelier once one is coded.
+        int dynallocLogp = 6;
+        totalBits <<= BitRes;
+        tell = dec.TellFrac;
+        for (int i = Start; i < end; i++)
+        {
+            int width = (c2 * (edges[i + 1] - edges[i])) << lm;
+
+            // A boost is 6 bits, but no more than a bit a sample and no less than 1/8 bit a sample.
+            int quanta = Math.Min(width << BitRes, Math.Max(6 << BitRes, width));
+            int loopLogp = dynallocLogp;
+            int boost = 0;
+            while (tell + (loopLogp << BitRes) < totalBits && boost < cap[i])
+            {
+                bool flag = dec.BitLogp(loopLogp);
+                tell = dec.TellFrac;
+                if (!flag)
+                {
+                    break;
+                }
+
+                boost += quanta;
+                totalBits -= quanta;
+                loopLogp = 1;
+            }
+
+            offsets[i] = boost;
+            if (boost > 0)
+            {
+                dynallocLogp = Math.Max(2, dynallocLogp - 1);
+                Statistics.BoostedBands++;
+            }
+        }
+
+        int allocTrim = tell + (6 << BitRes) <= totalBits ? dec.Icdf(CeltTables.TrimIcdf, 7) : 5;
+        int bits = ((len * 8) << BitRes) - dec.TellFrac - 1;
+        int antiCollapseRsv = isTransient && lm >= 2 && bits >= (lm + 2) << BitRes ? 1 << BitRes : 0;
+        bits -= antiCollapseRsv;
+
+        Span<int> pulses = stackalloc int[Bands];
+        Span<int> fineQuant = stackalloc int[Bands];
+        Span<int> finePriority = stackalloc int[Bands];
+        int codedBands = CeltAllocation.Compute(Start, end, offsets, cap, allocTrim, out int intensity, out bool dualStereo, bits, out int balance, pulses, fineQuant, finePriority, c2, lm, ref dec);
+        if (intensity > 0 && intensity < codedBands)
+        {
+            Statistics.IntensityFrames++;
+        }
+
+        if (dualStereo)
+        {
+            Statistics.DualStereoFrames++;
+        }
+
+        DecodeFineEnergy(ref dec, Start, end, fineQuant, c2);
+
+        Span<byte> collapseMasks = stackalloc byte[c2 * Bands];
+        _rng = CeltBands.DecodeAll(ref dec, Start, end, x.AsSpan(0, n), c2 == 2 ? x.AsSpan(n, n) : default, collapseMasks, pulses, isTransient, spread, dualStereo, intensity, tfRes, (len * (8 << BitRes)) - antiCollapseRsv, balance, lm, codedBands, _rng);
+
+        bool antiCollapseOn = antiCollapseRsv > 0 && dec.Bits(1) != 0;
+        FinaliseEnergy(ref dec, Start, end, fineQuant, finePriority, (len * 8) - dec.Tell, c2);
+        if (antiCollapseOn)
+        {
+            Statistics.AntiCollapseFrames++;
+            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);
+        }
+
+        // log2Amp: each band's amplitude from its log energy (RFC 8251 8: capped at 2^32, against overflow).
+        for (int c = 0; c < c2; c++)
+        {
+            for (int i = 0; i < end; i++)
+            {
+                float lg = Math.Min(32f, _oldBandE[(c * Bands) + i] + CeltTables.EnergyMeans[i]);
+                bandE[(c * Bands) + i] = OpusMath.Exp2(lg);
+            }
+        }
+
+        if (silence)
+        {
+            for (int i = 0; i < c2 * Bands; i++)
+            {
+                bandE[i] = 0;
+                _oldBandE[i] = -28f;
+            }
+        }
+
+        // denormalise_bands: the normalized shape times each band's amplitude; nothing above the last coded band.
+        for (int c = 0; c < c2; c++)
+        {
+            for (int i = 0; i < effEnd; i++)
+            {
+                float g = bandE[(c * Bands) + i];
+                for (int j = m * edges[i]; j < m * edges[i + 1]; j++)
+                {
+                    freq[(c * n) + j] = x[(c * n) + j] * g;
+                }
+            }
+        }
+
+        if (cc == 2 && c2 == 1)
+        {
+            Array.Copy(freq, 0, freq, n, n);
+        }
+        else if (cc == 1 && c2 == 2)
+        {
+            for (int i = 0; i < n; i++)
+            {
+                freq[i] = 0.5f * (freq[i] + freq[n + i]);
+            }
+        }
+
+        Synthesize(freq, isTransient, lm, n, cc, postfilterPitch, postfilterGain, postfilterTapset, pcm);
+
+        if (c2 == 1)
+        {
+            Array.Copy(_oldBandE, 0, _oldBandE, Bands, Bands);
+        }
+
+        // The energy history: two frames back, for anti-collapse; a transient frame updates only downwards.
+        if (!isTransient)
+        {
+            Array.Copy(_oldLogE, _oldLogE2, 2 * Bands);
+            Array.Copy(_oldBandE, _oldLogE, 2 * Bands);
+            for (int i = 0; i < 2 * Bands; i++)
+            {
+                _backgroundLogE[i] = Math.Min(_backgroundLogE[i] + (m * 0.001f), _oldBandE[i]);
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 2 * Bands; i++)
+            {
+                _oldLogE[i] = Math.Min(_oldLogE[i], _oldBandE[i]);
+            }
+        }
+
+        for (int c = 0; c < 2; c++)
+        {
+            for (int i = end; i < Bands; i++)
+            {
+                _oldBandE[(c * Bands) + i] = 0;
+                _oldLogE[(c * Bands) + i] = _oldLogE2[(c * Bands) + i] = -28f;
+            }
+        }
+
+        _rng = dec.Range;
+        FinalRange = dec.Range;
+        if (dec.Tell > 8 * len)
+        {
+            throw new InvalidDataException("A CELT frame read past its end (RFC 6716 4.3).");
+        }
+    }
+
+    /// <summary>
+    /// The inverse MDCTs, the pitch post-filter and de-emphasis: <paramref name="freq"/> (each channel's N bins) into
+    /// <paramref name="pcm"/>, and the post-filter's parameters moved on.
+    /// </summary>
+    private void Synthesize(float[] freq, bool shortBlocks, int lm, int n, int cc, int pitch, float gain, int tapset, Span<float> pcm)
+    {
+        int blocks = shortBlocks ? 1 << lm : 1;
+        int blockSize = shortBlocks ? CeltTables.ShortMdctSize : n;
+        var mdct = CeltMdct.Of(2 * blockSize);
+        var buffer = new float[n + Overlap];
+        for (int c = 0; c < cc; c++)
+        {
+            var mem = _decodeMem[c];
+            Array.Clear(buffer);
+            for (int b = 0; b < blocks; b++)
+            {
+                // Short blocks' bins are interleaved: block b's from bin b, every B-th.
+                mdct.Backward(freq.AsSpan((c * n) + b), blocks, buffer, blockSize * b);
+            }
+
+            // The output goes to the end of the history; its overlap is added to the last frame's tail.
+            int outSyn = DecodeBufferSize - n;
+            for (int j = 0; j < Overlap; j++)
+            {
+                mem[outSyn + j] = buffer[j] + mem[DecodeBufferSize + j];
+            }
+
+            for (int j = Overlap; j < n; j++)
+            {
+                mem[outSyn + j] = buffer[j];
+            }
+
+            for (int j = 0; j < Overlap; j++)
+            {
+                mem[DecodeBufferSize + j] = buffer[n + j];
+            }
+
+            // The post-filter (4.3.7.1), in place: the first short block crossfades from the last frame's parameters.
+            _postfilterPeriod = Math.Max(_postfilterPeriod, CombFilterMinPeriod);
+            _postfilterPeriodOld = Math.Max(_postfilterPeriodOld, CombFilterMinPeriod);
+            CombFilter(mem, outSyn, _postfilterPeriodOld, _postfilterPeriod, CeltTables.ShortMdctSize, _postfilterGainOld, _postfilterGain, _postfilterTapsetOld, _postfilterTapset);
+            if (lm != 0)
+            {
+                CombFilter(mem, outSyn + CeltTables.ShortMdctSize, _postfilterPeriod, pitch, n - CeltTables.ShortMdctSize, _postfilterGain, gain, _postfilterTapset, tapset);
+            }
+        }
+
+        _postfilterPeriodOld = _postfilterPeriod;
+        _postfilterGainOld = _postfilterGain;
+        _postfilterTapsetOld = _postfilterTapset;
+        _postfilterPeriod = pitch;
+        _postfilterGain = gain;
+        _postfilterTapset = tapset;
+        if (lm != 0)
+        {
+            _postfilterPeriodOld = _postfilterPeriod;
+            _postfilterGainOld = _postfilterGain;
+            _postfilterTapsetOld = _postfilterTapset;
+        }
+
+        // De-emphasis (4.3.7.2): the inverse of the encoder's pre-emphasis filter, 1 / (1 - 0.85 z^-1).
+        for (int c = 0; c < cc; c++)
+        {
+            var mem = _decodeMem[c];
+            float memory = _preemphMem[c];
+            int outSyn = DecodeBufferSize - n;
+            for (int j = 0; j < n; j++)
+            {
+                float tmp = mem[outSyn + j] + memory;
+                memory = PreEmphasis * tmp;
+                pcm[(j * cc) + c] = tmp * (1f / SignalScale);
+            }
+
+            _preemphMem[c] = memory;
+        }
+    }
+
+    /// <summary>
+    /// comb_filter (4.3.7.1): y[i] = x[i] + g (a0 x[i-T] + a1 (x[i-T-1] + x[i-T+1]) + a2 (x[i-T-2] + x[i-T+2])),
+    /// in place over <paramref name="n"/> samples from <paramref name="at"/>, the first overlap's samples crossfading from
+    /// the old period, gain and taps to the new ones by the window's square.
+    /// </summary>
+    private static void CombFilter(float[] x, int at, int t0, int t1, int n, float g0, float g1, int tapset0, int tapset1)
+    {
+        var window = CeltTables.Window;
+        var gains = CombGains;
+        float g00 = g0 * gains[tapset0 * 3];
+        float g01 = g0 * gains[(tapset0 * 3) + 1];
+        float g02 = g0 * gains[(tapset0 * 3) + 2];
+        float g10 = g1 * gains[tapset1 * 3];
+        float g11 = g1 * gains[(tapset1 * 3) + 1];
+        float g12 = g1 * gains[(tapset1 * 3) + 2];
+        int i = 0;
+        for (; i < Overlap && i < n; i++)
+        {
+            int p = at + i;
+            float f = window[i] * window[i];
+            float o = 1f - f;
+            x[p] = x[p]
+                + (o * g00 * x[p - t0])
+                + (o * g01 * x[p - t0 - 1])
+                + (o * g01 * x[p - t0 + 1])
+                + (o * g02 * x[p - t0 - 2])
+                + (o * g02 * x[p - t0 + 2])
+                + (f * g10 * x[p - t1])
+                + (f * g11 * x[p - t1 - 1])
+                + (f * g11 * x[p - t1 + 1])
+                + (f * g12 * x[p - t1 - 2])
+                + (f * g12 * x[p - t1 + 2]);
+        }
+
+        for (; i < n; i++)
+        {
+            int p = at + i;
+            x[p] = x[p]
+                + (g10 * x[p - t1])
+                + (g11 * x[p - t1 - 1])
+                + (g11 * x[p - t1 + 1])
+                + (g12 * x[p - t1 - 2])
+                + (g12 * x[p - t1 + 2]);
+        }
+    }
+
+    /// <summary>tf_decode (4.3.4.5): each band's time-frequency change, from a flag a band and tf_select.</summary>
+    private static void DecodeTf(ref RangeDecoder dec, int start, int end, bool isTransient, scoped Span<int> tfRes, int lm)
+    {
+        int budget = dec.Length * 8;
+        int tell = dec.Tell;
+        int logp = isTransient ? 2 : 4;
+        int tfSelectRsv = lm > 0 && tell + logp + 1 <= budget ? 1 : 0;
+        budget -= tfSelectRsv;
+        int changed = 0;
+        int curr = 0;
+        for (int i = start; i < end; i++)
+        {
+            if (tell + logp <= budget)
+            {
+                curr ^= dec.BitLogp(logp) ? 1 : 0;
+                tell = dec.Tell;
+                changed |= curr;
+            }
+
+            tfRes[i] = curr;
+            logp = isTransient ? 4 : 5;
+        }
+
+        int transient = isTransient ? 1 : 0;
+        var table = CeltTables.TfSelect;
+        int tfSelect = 0;
+        if (tfSelectRsv != 0 && table[(lm * 8) + (4 * transient) + 0 + changed] != table[(lm * 8) + (4 * transient) + 2 + changed])
+        {
+            tfSelect = dec.BitLogp(1) ? 1 : 0;
+        }
+
+        for (int i = start; i < end; i++)
+        {
+            tfRes[i] = table[(lm * 8) + (4 * transient) + (2 * tfSelect) + tfRes[i]];
+        }
+    }
+
+    /// <summary>unquant_coarse_energy (4.3.2.1): each band's log energy, a Laplace residual on a time-and-frequency prediction.</summary>
+    private void DecodeCoarseEnergy(ref RangeDecoder dec, int start, int end, bool intra, int channels, int lm)
+    {
+        var model = CeltTables.EnergyModel[(((lm * 2) + (intra ? 1 : 0)) * 42)..];
+        float coef = intra ? 0 : PredCoef[lm];
+        float beta = intra ? BetaIntra : BetaCoef[lm];
+        Span<float> prev = stackalloc float[2];
+        int budget = dec.Length * 8;
+        for (int i = start; i < end; i++)
+        {
+            for (int c = 0; c < channels; c++)
+            {
+                int tell = dec.Tell;
+                int qi;
+                if (budget - tell >= 15)
+                {
+                    int pi = 2 * Math.Min(i, 20);
+                    qi = dec.Laplace((uint)model[pi] << 7, model[pi + 1] << 6);
+                }
+                else if (budget - tell >= 2)
+                {
+                    qi = dec.Icdf(CeltTables.SmallEnergyIcdf, 2);
+                    qi = (qi >> 1) ^ -(qi & 1);
+                }
+                else if (budget - tell >= 1)
+                {
+                    qi = dec.BitLogp(1) ? -1 : 0;
+                }
+                else
+                {
+                    qi = -1;
+                }
+
+                float q = qi;
+                int k = i + (c * Bands);
+                _oldBandE[k] = Math.Max(-9f, _oldBandE[k]);
+                _oldBandE[k] = (coef * _oldBandE[k]) + prev[c] + q;
+                prev[c] = prev[c] + q - (beta * q);
+            }
+        }
+    }
+
+    /// <summary>unquant_fine_energy (4.3.2.2): each band's fine energy bits, a uniform refinement.</summary>
+    private void DecodeFineEnergy(ref RangeDecoder dec, int start, int end, scoped ReadOnlySpan<int> fineQuant, int channels)
+    {
+        for (int i = start; i < end; i++)
+        {
+            if (fineQuant[i] <= 0)
+            {
+                continue;
+            }
+
+            for (int c = 0; c < channels; c++)
+            {
+                int q2 = (int)dec.Bits(fineQuant[i]);
+                float offset = ((q2 + 0.5f) * (1 << (14 - fineQuant[i])) * (1f / 16384)) - 0.5f;
+                _oldBandE[i + (c * Bands)] += offset;
+            }
+        }
+    }
+
+    /// <summary>unquant_energy_finalise (4.3.2.2): the bits left after PVQ, one more fine bit a band by priority.</summary>
+    private void FinaliseEnergy(ref RangeDecoder dec, int start, int end, scoped ReadOnlySpan<int> fineQuant, scoped ReadOnlySpan<int> finePriority, int bitsLeft, int channels)
+    {
+        for (int prio = 0; prio < 2; prio++)
+        {
+            for (int i = start; i < end && bitsLeft >= channels; i++)
+            {
+                if (fineQuant[i] >= CeltAllocation.MaxFineBits || finePriority[i] != prio)
+                {
+                    continue;
+                }
+
+                for (int c = 0; c < channels; c++)
+                {
+                    int q2 = (int)dec.Bits(1);
+                    float offset = (q2 - 0.5f) * (1 << (14 - fineQuant[i] - 1)) * (1f / 16384);
+                    _oldBandE[i + (c * Bands)] += offset;
+                    bitsLeft--;
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// anti_collapse (4.3.5): a short block of a transient frame that got no pulse is filled with noise at the band's
+    /// recent minimum energy, so the band doesn't collapse to silence between transients.
+    /// </summary>
+    private void AntiCollapse(float[] x, ReadOnlySpan<byte> collapseMasks, int lm, int channels, int size, int start, int end, ReadOnlySpan<int> pulses, uint seed)
+    {
+        var edges = CeltTables.BandEdges;
+        for (int i = start; i < end; i++)
+        {
+            int n0 = edges[i + 1] - edges[i];
+
+            // The depth in 1/8 bit.
+            int depth = (1 + pulses[i]) / (n0 << lm);
+            float thresh = 0.5f * OpusMath.Exp2(-0.125f * depth);
+            float sqrt1 = 1f / MathF.Sqrt(n0 << lm);
+            for (int c = 0; c < channels; c++)
+            {
+                float prev1 = _oldLogE[(c * Bands) + i];
+                float prev2 = _oldLogE2[(c * Bands) + i];
+                if (channels == 1)
+                {
+                    prev1 = Math.Max(prev1, _oldLogE[Bands + i]);
+                    prev2 = Math.Max(prev2, _oldLogE2[Bands + i]);
+                }
+
+                float ediff = Math.Max(0, _oldBandE[(c * Bands) + i] - Math.Min(prev1, prev2));
+
+                // Short blocks have less energy than long ones: twice, or 2 sqrt(2) times at LM 3.
+                float r = 2f * OpusMath.Exp2(-ediff);
+                if (lm == 3)
+                {
+                    r *= 1.41421356f;
+                }
+
+                r = Math.Min(thresh, r);
+                r *= sqrt1;
+                int at = (c * size) + (edges[i] << lm);
+                bool renormalize = false;
+                for (int k = 0; k < 1 << lm; k++)
+                {
+                    if ((collapseMasks[(i * channels) + c] & (1 << k)) == 0)
+                    {
+                        for (int j = 0; j < n0; j++)
+                        {
+                            seed = CeltBands.LcgRand(seed);
+                            x[at + (j << lm) + k] = (seed & 0x8000) != 0 ? r : -r;
+                        }
+
+                        renormalize = true;
+                    }
+                }
+
+                if (renormalize)
+                {
+                    CeltBands.Renormalise(x.AsSpan(at, n0 << lm), 1f);
+                }
+            }
+        }
+    }
+}

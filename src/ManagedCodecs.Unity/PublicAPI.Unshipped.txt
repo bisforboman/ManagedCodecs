@@ -8,6 +8,14 @@ ManagedCodecs.Rdd36.Rdd36Decoder.Flush() -> System.Collections.Generic.IReadOnly
 ManagedCodecs.Rdd36.Rdd36Decoder.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
 ManagedCodecs.Rdd36.Rdd36Decoder.Rdd36Decoder() -> void
 ManagedCodecs.Rdd36.Rdd36Decoder.Rdd36Decoder(ManagedCodecs.VideoStreamInfo! stream) -> void
+const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
+ManagedCodecs.Opus.OpusDecoder
+ManagedCodecs.Opus.OpusDecoder.Channels.get -> int
+ManagedCodecs.Opus.OpusDecoder.Decode(ManagedCodecs.Packet packet) -> ManagedCodecs.AudioFrame!
+ManagedCodecs.Opus.OpusDecoder.Decode(System.ReadOnlySpan<byte> packet) -> ManagedCodecs.AudioFrame!
+ManagedCodecs.Opus.OpusDecoder.OpusDecoder(int channels) -> void
+ManagedCodecs.Opus.OpusDecoder.OpusDecoder(ManagedCodecs.AudioStreamInfo! stream) -> void
+ManagedCodecs.Opus.OpusDecoder.SampleRate.get -> int
 ManagedCodecs.Playback.OnvifDevice
 ManagedCodecs.Playback.OnvifDevice.Addresses.get -> System.Collections.Generic.IReadOnlyList<System.Uri!>!
 ManagedCodecs.Playback.OnvifDevice.Endpoint.get -> string?

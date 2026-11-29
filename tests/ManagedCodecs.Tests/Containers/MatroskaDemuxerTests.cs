@@ -36,7 +36,7 @@ public class MatroskaDemuxerTests
         Assert.Equal((CodecIds.H264, 64, 48, 25.0, 2L, new Rational(1, 1000), 0), (demuxer.Video!.Codec, demuxer.Video.Width, demuxer.Video.Height, demuxer.Video.FramesPerSecond, demuxer.Video.FrameCount, demuxer.Video.TimeBase, demuxer.Video.StreamIndex));
         Assert.Equal(new byte[] { 1, 2, 3 }, demuxer.Video.CodecPrivate.ToArray());
         Assert.Equal(new Rational(1, 1), demuxer.Video.SampleAspectRatio); // DisplayWidth and DisplayHeight default to the pixel size
-        Assert.Equal(("A_OPUS", 48000, 2, 1), (demuxer.Audio!.Codec, demuxer.Audio.SampleRate, demuxer.Audio.Channels, demuxer.Audio.StreamIndex));
+        Assert.Equal((CodecIds.Opus, 48000, 2, 1), (demuxer.Audio!.Codec, demuxer.Audio.SampleRate, demuxer.Audio.Channels, demuxer.Audio.StreamIndex));
 
         var packets = demuxer.ReadPackets().ToList();
         Assert.Equal(

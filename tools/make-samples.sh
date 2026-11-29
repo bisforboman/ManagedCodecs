@@ -778,6 +778,43 @@ ff -f lavfi -i "$mp3tones:s=22050" -c:a libmp3lame -b:a 64k samples/mp3-raw-22k.
 # the edit list, whose end, rounded up in the movie's timescale, runs 2 samples past the media; FFmpeg lets the last
 # packet's duration run to it, as an edit from a later media time may (Containers CLAUDE.md).
 ff -i samples/mp3-raw-22k.mp3 -c copy samples/mp3-raw-22k-remux.mp4
+# Opus, CELT only (OpusDecoder, slice 1 of docs/decisions/2026-11-29-opus-decoder.md), each for what it isolates;
+# OpusConformanceTests checks that each reaches its tool (the decoder's statistics). libopus with -application
+# lowdelay codes every frame in CELT; FFmpeg's own encoder (-strict -2) is CELT only, a second encoder.
+opustones="aevalsrc=0.3*sin(2*PI*440*t)+0.2*sin(2*PI*3300*t)|0.3*sin(2*PI*550*t)+0.1*sin(2*PI*9000*t):d=1:s=48000"
+opusnoise="anoisesrc=color=pink:amplitude=0.3:duration=1:seed=5:sample_rate=48000"
+opusclicks="aevalsrc=0.7*sin(2*PI*1000*t)*lt(mod(t\,0.2)\,0.003)+0.05*sin(2*PI*300*t)|0.6*sin(2*PI*1700*t)*lt(mod(t+0.07\,0.2)\,0.003):d=1:s=48000"
+celt() { ff -f lavfi -i "$1" "${@:3}" -c:a libopus -application lowdelay "samples/$2"; }
+# Stereo, 20 ms frames, fullband (LM 3, 21 bands), mid-side and intensity stereo as the encoder chooses.
+celt "$opusnoise" opus-celt-stereo.webm -ac 2 -b:a 96k
+# Mono.
+celt "$opustones" opus-celt-mono.webm -ac 1 -b:a 48k
+# The four frame sizes CELT has: 10, 5 and 2.5 ms (LM 2, 1, 0) beside the 20 ms above.
+for ms in 10 5 2.5; do celt "$opustones" "opus-celt-${ms/./_}ms.webm" -ac 2 -b:a 96k -frame_duration "$ms"; done
+# Packets of several frames: 40 and 60 ms, two and three 20 ms frames a packet (codes 1 to 3).
+for ms in 40 60; do celt "$opusnoise" "opus-celt-${ms}ms.webm" -ac 2 -b:a 64k -frame_duration "$ms"; done
+# CELT's narrower bandwidths: narrowband (13 bands), wideband (17), super-wideband (19).
+for spec in 4000:nb 8000:wb 12000:swb; do celt "$opusnoise" "opus-celt-${spec##*:}.webm" -ac 2 -b:a 48k -cutoff "${spec%%:*}"; done
+# Transients: short blocks, time-frequency changes and anti-collapse.
+celt "$opusclicks" opus-celt-transient.webm -ac 2 -b:a 64k
+# A low rate: intensity stereo over most bands, folding, bands left without pulses.
+celt "$opusnoise" opus-celt-24k.webm -ac 2 -b:a 24k
+# A high rate: large pulse counts, split bands (PVQ above the codebook sizes).
+celt "$opusnoise" opus-celt-256k.webm -ac 2 -b:a 256k
+# Constant bitrate: every packet the same size (libopus fills each frame's bytes; packet padding comes from the test
+# vectors: OpusVectorTests).
+celt "$opustones" opus-celt-cbr.webm -ac 2 -b:a 64k -vbr off
+# A tone, then digital silence to the end: frames with the silence flag (3-byte packets: libopus sets it for frames of
+# zeros only), after the energy falls.
+ff -f lavfi -i "aevalsrc=0.4*sin(2*PI*660*t)*lt(t\,0.3):d=1:s=48000" -ac 2 -c:a libopus -application lowdelay -b:a 64k \
+  samples/opus-celt-silence.webm
+# In MP4 (the Opus sample entry and its dOps box, the pre-skip in an edit list).
+celt "$opusnoise" opus-celt.mp4 -ac 2 -b:a 96k
+# FFmpeg's own encoder, stereo and mono, in Matroska and MP4.
+ff -f lavfi -i "$opusnoise" -ac 2 -c:a opus -strict -2 -b:a 96k samples/opus-ffmpeg-stereo.mkv
+ff -f lavfi -i "$opustones" -ac 1 -c:a opus -strict -2 -b:a 48k samples/opus-ffmpeg-mono.mp4
+# RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
+tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
 # for short blocks), as raw frames without a tag, rewritten by tools/mp3-rewrite.py, in Matroska. Intensity stereo in
 # every frame (the bands above the right channel's last value, long and short blocks), with noise in the left channel
@@ -1361,6 +1398,15 @@ for f in samples/aac-5.1.mp4 samples/aac-7.1.mp4 samples/aac-adts-5.1-id3.aac sa
   samples/aac-3.0.aac samples/aac-mp4-3.0.mp4 samples/aac-4.0.aac samples/aac-adts-7.1.aac samples/aac-quad-pce.aac samples/wav-pcm-s16-6ch.wav samples/wav-pcm-quad.wav samples/wav-pcm-7.1.wav \
   samples/mkv-pcm-4ch.mkv samples/mkv-pcm-8ch.mkv; do
   ff -i "$f" -map 0:a:0 -ac 2 -f f32le "${f%.*}.stereo.f32"
+done
+# Opus: name.opus.f32, every packet decoded whole by libopus (the reference implementation; no pre-skip dropped, MP4's
+# edit list ignored), and name.opus.trim.f32, as FFmpeg gives it by default (the pre-skip dropped).
+for f in samples/*.mp4 samples/*.mkv samples/*.webm; do
+  [ "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$f")" = opus ] || continue
+  whole=(-flags2 +skip_manual)
+  [[ $f == *.mp4 ]] && whole+=(-ignore_editlist 1)
+  ff "${whole[@]}" -c:a libopus -i "$f" -map 0:a:0 -f f32le "${f%.*}.opus.f32"
+  ff -c:a libopus -i "$f" -map 0:a:0 -f f32le "${f%.*}.opus.trim.f32"
 done
 # MP3: name.mp3.f32, every packet decoded whole (MP4: the edit list ignored), and name.mp3.trim.f32, as FFmpeg gives it
 # by default (MP4: the edit list's priming skipped; Matroska: the end's DiscardPadding dropped; a raw .mp3: its LAME

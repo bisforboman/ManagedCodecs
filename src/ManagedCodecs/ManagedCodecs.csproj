@@ -18,6 +18,7 @@
     <ProjectReference Include="..\ManagedCodecs.H264\ManagedCodecs.H264.csproj" />
     <ProjectReference Include="..\ManagedCodecs.Aac\ManagedCodecs.Aac.csproj" />
     <ProjectReference Include="..\ManagedCodecs.Mp3\ManagedCodecs.Mp3.csproj" />
+    <ProjectReference Include="..\ManagedCodecs.Opus\ManagedCodecs.Opus.csproj" />
   </ItemGroup>
 
 </Project>

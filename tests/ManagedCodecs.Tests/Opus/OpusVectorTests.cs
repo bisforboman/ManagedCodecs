@@ -1,0 +1,165 @@
+using System.Buffers.Binary;
+using System.Diagnostics;
+using ManagedCodecs.Opus;
+
+namespace ManagedCodecs.Tests.Opus;
+
+/// <summary>
+/// RFC 8251's test vectors (samples/opus/, tools/opus-vectors.sh), the RFC's own conformance test (RFC 6716 6): each
+/// bitstream decoded at 48 kHz in stereo, every packet's final range equal to the encoder's (every symbol read as the
+/// encoder wrote it), and the output within <c>opus_compare</c>'s thresholds of the reference decoder's (the .dec
+/// file, or the .m one, which leaves out intensity stereo's phase shift; RFC 8251 11 accepts either).
+/// </summary>
+public class OpusVectorTests
+{
+    /// <summary>The vectors this decoder takes so far: those of CELT packets only.</summary>
+    public static TheoryData<string> CeltVectors() => new(Available("01", "07", "11"));
+
+    /// <summary>
+    /// The bitstreams with final ranges: those vectors, and RFC 6716's encoder's own of what they lack
+    /// (samples/opus-rfc/, tools/make-opus-rfc-samples.sh: silent frames, a low rate).
+    /// </summary>
+    public static TheoryData<string> Bitstreams()
+    {
+        // Names relative to samples/ (test names cut long paths short, and filters go by them).
+        var data = new TheoryData<string>();
+        foreach (var vector in Available("01", "07", "11"))
+        {
+            data.Add($"opus/testvector{vector}");
+        }
+
+        string? rfc = TestSamples.Directory is { } samples ? Path.Combine(samples, "opus-rfc") : null;
+        foreach (var file in rfc is not null && Directory.Exists(rfc) ? Directory.GetFiles(rfc, "*.bit").Order().ToArray() : [])
+        {
+            data.Add($"opus-rfc/{Path.GetFileNameWithoutExtension(file)}");
+        }
+
+        return data;
+    }
+
+    /// <summary>The bitstreams with the reference decoder's output beside them: the CELT vectors and the RFC encoder's splice.</summary>
+    public static TheoryData<string> WithOutput()
+    {
+        var data = new TheoryData<string>();
+        foreach (var vector in Available("01", "07", "11"))
+        {
+            data.Add($"opus/testvector{vector}");
+        }
+
+        if (TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus-rfc", "celt-switch.dec")))
+        {
+            data.Add("opus-rfc/celt-switch");
+        }
+
+        return data;
+    }
+
+    [Theory]
+    [MemberData(nameof(Bitstreams))]
+    public void FinalRangesMatchTheEncoders(string name)
+    {
+        var decoder = new OpusDecoder(2);
+        int packet = 0;
+        foreach (var (data, finalRange) in PacketsOf(TestSamples.PathOf(name + ".bit")))
+        {
+            decoder.Decode(data);
+            Assert.True(finalRange == decoder.FinalRange, $"Packet {packet}: final range {decoder.FinalRange:x8}, the encoder's {finalRange:x8}.");
+            packet++;
+        }
+    }
+
+    /// <summary>
+    /// Sharper than opus_compare: every 16-bit sample within one step of the reference decoder's .dec (with intensity
+    /// stereo's phase shift, as libopus decodes; over 99.9% of them equal, 2026-11-29). Without the shift the
+    /// differences reach thousands of steps.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(WithOutput))]
+    public void MatchesTheReferenceDecoderWithinOneStep(string name)
+    {
+        var decoded = Decode(TestSamples.PathOf(name + ".bit"));
+        var reference = File.ReadAllBytes(TestSamples.PathOf(name + ".dec"));
+        Assert.Equal(reference.Length, decoded.Length);
+        for (int i = 0; i < reference.Length; i += 2)
+        {
+            int ours = BinaryPrimitives.ReadInt16LittleEndian(decoded.AsSpan(i));
+            int theirs = BinaryPrimitives.ReadInt16LittleEndian(reference.AsSpan(i));
+            Assert.True(Math.Abs(ours - theirs) <= 1, $"Sample {i / 4}, channel {(i / 2) % 2}: {ours}, the reference's {theirs}.");
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(CeltVectors))]
+    public void PassesOpusCompare(string vector)
+    {
+        string decoded = Path.Combine(Path.GetTempPath(), $"opus-vector-{vector}-{Environment.ProcessId}.pcm");
+        File.WriteAllBytes(decoded, Decode(Path.Combine(VectorDirectory!, $"testvector{vector}.bit")));
+        try
+        {
+            var normal = Compare(Path.Combine(VectorDirectory!, $"testvector{vector}.dec"), decoded);
+            var mono = Compare(Path.Combine(VectorDirectory!, $"testvector{vector}m.dec"), decoded);
+            Assert.True(normal.Passes || mono.Passes, $"opus_compare: {normal.Output} / without the phase shift: {mono.Output}");
+        }
+        finally
+        {
+            File.Delete(decoded);
+        }
+    }
+
+    /// <summary>A bitstream decoded at 48 kHz stereo, as opus_demo writes it: FLOAT2INT16, times 32768 rounded and clipped.</summary>
+    private static byte[] Decode(string path)
+    {
+        var decoder = new OpusDecoder(2);
+        var output = new List<byte>();
+        foreach (var (data, _) in PacketsOf(path))
+        {
+            var frame = decoder.Decode(data);
+            for (int i = 0; i < frame.SampleCount; i++)
+            {
+                for (int c = 0; c < 2; c++)
+                {
+                    int s = (int)Math.Clamp(Math.Round(frame.Samples[c][i] * 32768.0, MidpointRounding.ToEven), -32768, 32767);
+                    output.Add((byte)s);
+                    output.Add((byte)(s >> 8));
+                }
+            }
+        }
+
+        return [.. output];
+    }
+
+    private static string? VectorDirectory =>
+        TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus", "opus_compare")) ? Path.Combine(samples, "opus") : null;
+
+    private static IEnumerable<string> Available(params string[] vectors) =>
+        VectorDirectory is null ? [] : vectors.Where(v => File.Exists(Path.Combine(VectorDirectory, $"testvector{v}.bit")));
+
+    /// <summary>opus_demo's framing: a packet's length and the encoder's final range (32 bits each, big-endian), then the packet.</summary>
+    private static IEnumerable<(byte[] Data, uint FinalRange)> PacketsOf(string path)
+    {
+        var bytes = File.ReadAllBytes(path);
+        int at = 0;
+        while (at + 8 <= bytes.Length)
+        {
+            int length = BinaryPrimitives.ReadInt32BigEndian(bytes.AsSpan(at));
+            uint range = BinaryPrimitives.ReadUInt32BigEndian(bytes.AsSpan(at + 4));
+            at += 8;
+            yield return (bytes.AsSpan(at, length).ToArray(), range);
+            at += length;
+        }
+    }
+
+    /// <summary>RFC 6716's opus_compare on a reference and a decoded file (48 kHz stereo 16-bit).</summary>
+    private static (bool Passes, string Output) Compare(string reference, string decoded)
+    {
+        using var process = Process.Start(new ProcessStartInfo(Path.Combine(VectorDirectory!, "opus_compare"))
+        {
+            ArgumentList = { "-s", "-r", "48000", reference, decoded },
+            RedirectStandardError = true,
+            RedirectStandardOutput = true,
+        })!;
+        string output = process.StandardError.ReadToEnd() + process.StandardOutput.ReadToEnd();
+        process.WaitForExit();
+        return (output.Contains("PASSES", StringComparison.Ordinal), output.Trim().Replace('\n', ' '));
+    }
+}

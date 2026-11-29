@@ -6,6 +6,7 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
+using ManagedCodecs.Opus;
 using ManagedCodecs.Rdd36;
 
 // mcdec: decodes every stream of a file that ManagedCodecs has a decoder for and reports the time it took, in the
@@ -195,6 +196,7 @@ for (int loop = 0; loop < loops; loop++)
     {
         CodecIds.Aac => new AacDecoder(audio) { Threads = threads },
         CodecIds.Mp3 => new Mp3Decoder(audio),
+        CodecIds.Opus => new OpusDecoder(audio),
         CodecIds.AdpcmImaWav => new ImaAdpcmDecoder(audio),
         CodecIds.AdpcmMs => new MsAdpcmDecoder(audio),
         var codec when PcmDecoder.CanDecode(codec) => new PcmDecoder(audio!),

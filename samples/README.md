@@ -17,7 +17,9 @@ A-law and µ-law) beside what went in (`.frames`) and an SDP, made by `tools/gst
 them where they are. And for `heaac/`: HE-AAC (spectral band
 replication, parametric stereo, and the header's second part from a patched copy; and AAC LC: noise in M/S bands, and
 a 5.1 stream with a program config element, from another patched copy) from the Fraunhofer FDK encoder, made
-again by `tools/make-heaac-samples.sh <fdk-aac tree>`. From the repository root:
+again by `tools/make-heaac-samples.sh <fdk-aac tree>`. `opus-rfc/` holds Opus bitstreams from RFC 6716's own encoder (silent frames, a stereo-to-mono splice with the reference
+decoder's output), made again by `tools/make-opus-rfc-samples.sh`; `opus/`, not committed, holds RFC 8251's test
+vectors and `opus_compare`, which `tools/opus-vectors.sh` fetches and builds. From the repository root:
 
 ```
 tools/make-samples.sh

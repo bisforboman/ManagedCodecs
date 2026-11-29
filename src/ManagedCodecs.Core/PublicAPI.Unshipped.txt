@@ -1,2 +1,3 @@
 #nullable enable
+const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
 const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!

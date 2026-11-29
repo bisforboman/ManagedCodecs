@@ -1,7 +1,7 @@
 # ManagedCodecs
 
 Pure managed C# media codecs: no native binaries, Native AOT friendly, and running on WebAssembly too. Decoders for
-MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), AAC LC and HE-AAC, and MP3, with AVI, MP4, Matroska/WebM, raw
+MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), AAC LC and HE-AAC, MP3 and Opus (CELT), with AVI, MP4, Matroska/WebM, raw
 AAC (ADTS) and raw MP3 demuxing, every one checked against FFmpeg sample by sample: video **bit-exact**, AAC LC and MP3 within 2^-17 of FFmpeg's float
 output. H.264 decodes
 on several threads if asked, and every decoder has an async API.
@@ -38,6 +38,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Unity` | The netstandard2.1 build for Unity (Mono, IL2CPP): every decoder's sources (and Thumbnails' and Playback's) in one assembly, without the vector paths, 1 to 3.4 times slower on CoreCLR; the `ManagedCodecs.Unity` package (see Unity) |
 | `src/ManagedCodecs.Aac` | `AacDecoder`: AAC LC (mono to 7.1, M/S, intensity, PNS, TNS), within 5e-7 of FFmpeg's float output; HE-AAC (spectral band replication) |
 | `src/ManagedCodecs.Mp3` | `Mp3Decoder`: MPEG audio Layer III at every MPEG-1, MPEG-2 and MPEG-2.5 rate (mono to joint stereo, the bit reservoir), within 2e-6 of FFmpeg's float output |
+| `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus's CELT mode (RFC 6716, from its prose and its normative reference code), the RFC's test vectors' final ranges and output, and within one 16-bit step of libopus |
 | `src/Shared` | Source files linked into several codec projects (the VLC decoder, powers and cosines with the same bits on every runtime) |
 | `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading and HE-AAC's channels) |
 | `tools/ManagedCodecs.Godot` | A Godot 4 (.NET) node that plays a video into an `ImageTexture` and an `AudioStreamGenerator` with `ManagedCodecs.Playback`, as an addon (`addons/managedcodecs/`, a global class) to copy into a game; CI builds it with the Godot .NET SDK, Godot has not run it |
@@ -58,6 +59,8 @@ in between. That comparison is not measured here.
 | `tools/rtp-record.py` | Records the RTP packets FFmpeg sends to a loopback UDP port, for the RTP depacketizer's tests (make-samples.sh) |
 | `tools/compare.sh` | Times mcdec and FFmpeg on the same file |
 | `tools/live555-check.py` | `LivePlayer` against live555MediaServer (built from source, pinned), H.264 and AAC over both transports, Digest, a session held past live555's 65 s, and a file's end (RTCP BYE, a new session at once); by hand, not in a workflow |
+| `tools/opus-vectors.sh` | RFC 8251's Opus test vectors (checked against the RFC's hashes, `tools/opus-vectors.sha1`) and RFC 6716's `opus_compare`, built from the RFC's own source, into `samples/opus/`; `make-samples.sh` calls it |
+| `tools/make-opus-rfc-samples.sh` | Bitstreams from RFC 6716's own encoder, with their final ranges, for what the vectors lack (silent frames, a stereo-to-mono switch with the reference decoder's output), committed in `samples/opus-rfc/` |
 | `tools/onvif-discovery-check.py` | ONVIF discovery against Python's `WSDiscovery` (an independent responder) publishing a camera, with both ONVIF types and with `dn:NetworkVideoTransmitter` alone, found by `mcdec --onvif`; by hand, not in a workflow |
 | `tools/h264-stages.py` | Shares of H.264 decoding by stage, for mcdec and FFmpeg, from perf and callgrind profiles (docs/notes/h264-stages-2026-11.md) |
 | `tools/realworld.py` | Decodes real public films with mcdec and FFmpeg and compares them (nightly, `realworld.yml`) |
@@ -109,6 +112,14 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   under 2e-6, LAME and shine streams). The MP4 edit list trims the priming (LAME's 1105 samples), Matroska's
   DiscardPadding the end. `MediaPlayer` plays it (In-game video); raw `.mp3` files gapless by their LAME tag (`Mp3Demuxer`);
   AVI's in both its chunk layouts. Not yet: free-format bitrates, Layers I and II (docs/decisions/2026-11-08-mp3-decoder.md).
+- **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): so far its CELT mode, the music and fullband one (2.5 to
+  20 ms frames, every bandwidth, mono and stereo with intensity and dual stereo, transients, the pitch post-filter,
+  packets of up to 48 frames), at 48 kHz; from WebM, Matroska and MP4 (`CodecIds.Opus`; Matroska's codec delay and the
+  MP4 edit list trim the pre-skip). Checked as RFC 6716 defines conformance: RFC 8251's CELT test vectors (01, 07, 11)
+  end every packet at the encoder's final range, pass `opus_compare` and come out within one 16-bit step of the
+  reference decoder's output, and every sample is within one 16-bit step of libopus's. Not yet: SILK and hybrid (speech;
+  `NotSupportedException` by name), RTP, Ogg, more than two channels; `MediaPlayer` and `LivePlayer` skip it until SILK
+  (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
   1, 3, 6 and 7 and WAVE_FORMAT_EXTENSIBLE), QuickTime ('raw ', 'sowt', 'twos', 'in24', 'in32', 'fl32', 'fl64',
@@ -135,6 +146,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
+- Opus: SILK and hybrid (speech, slices 2 and 3), RTP for `LivePlayer` (4), Ogg and multichannel (5): docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
@@ -824,6 +836,11 @@ FFmpeg is LGPL-2.1-or-later (some parts GPL). Code ported from FFmpeg's sources 
 license. Implementing from the public specifications (ITU-T T.81 for JPEG, ITU-T H.264,
 ISO/IEC 14496-12 for MP4) and using FFmpeg only as a reference for test output is what lets
 this code be MIT. Codec patents (e.g. H.264, AAC) apply regardless of language.
+
+Opus is the exception to "the specification, not code": RFC 6716 makes its reference decoder's source (its Appendix
+A, BSD-licensed, part of the standard) normative, ahead of its prose wherever they differ, so the Opus decoder is
+written from the prose with that code read as the RFC's own text, not ported; its CELT tables were extracted from it by
+a script and checked against the RFC's prose tables (docs/decisions/2026-11-29-opus-decoder.md).
 
 Two things the specifications leave to others. T.81 does not fix the IDCT's arithmetic, and output bit-exact with
 FFmpeg's needs its integer arithmetic: `SimpleIdct` implements the same arithmetic independently (its constants are

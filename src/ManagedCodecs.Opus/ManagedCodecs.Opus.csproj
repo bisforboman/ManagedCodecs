@@ -1,0 +1,26 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The Opus decoder (RFC 6716): docs/decisions/2026-11-29-opus-decoder.md. -->
+  <PropertyGroup>
+    <RootNamespace>ManagedCodecs.Opus</RootNamespace>
+    <PackageId>ManagedCodecs.Opus</PackageId>
+    <Description>Opus decoder (RFC 6716; CELT, the music and fullband mode, so far), checked against libopus and the RFC's test vectors, in pure managed C#.</Description>
+    <IsAotCompatible>true</IsAotCompatible>
+    <DefineConstants>$(DefineConstants);MANAGEDCODECS_OPUS</DefineConstants>
+    <!-- A new package: no release to compare with until one ships it (CLAUDE.md, Releases). -->
+    <PackageValidationBaselineVersion></PackageValidationBaselineVersion>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="ManagedCodecs.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\*.cs" Link="Shared\%(Filename)%(Extension)" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ManagedCodecs.Core\ManagedCodecs.Core.csproj" />
+  </ItemGroup>
+
+</Project>

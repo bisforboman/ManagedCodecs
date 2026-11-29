@@ -1693,6 +1693,15 @@ public sealed class Mp4Demuxer : IDemuxer
             }
 
             Codec = PcmCodec(format, BinaryPrimitives.ReadUInt16BigEndian(entry[18..]), children) ?? Codec;
+            if (format == Box.Opus)
+            {
+                Codec = CodecIds.Opus;
+                if (FindChild(children, Box.DOps, out var dOps))
+                {
+                    CodecPrivate = OpusSpecificBox.ToOpusHead(dOps);
+                }
+            }
+
             _isoPcm = format is Box.Ipcm or Box.Fpcm;
 
             if (format == Box.Mp4a && (FindChild(children, Box.Esds, out var esds)
@@ -1934,6 +1943,10 @@ public sealed class Mp4Demuxer : IDemuxer
         public const uint AvcC = 0x61766343;
         public const uint Mp4v = 0x6D703476;
         public const uint Esds = 0x65736473;
+
+        public const uint Opus = 0x4F707573;
+
+        public const uint DOps = 0x644F7073;
         public const uint Wave = 0x77617665;
         public const uint Enda = 0x656E6461;
         public const uint Raw = 0x72617720;  // 'raw '

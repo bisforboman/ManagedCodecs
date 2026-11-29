@@ -119,6 +119,12 @@ public static class CodecIds
     /// G726-16, G726-24, G726-32 and G726-40, RFC 3551; FFmpeg's adpcm_g726le); <see cref="G726Decoder"/>.
     /// </summary>
     public const string AdpcmG726Le = "ADPCM_G726LE";
+
+    /// <summary>
+    /// Opus (RFC 6716): Matroska's A_OPUS and MP4's 'Opus' sample entry; the codec private data is the stream's OpusHead
+    /// (RFC 7845 5.1; MP4's 'dOps' box is converted to it).
+    /// </summary>
+    public const string Opus = "OPUS";
 }
 
 /// <summary>One compressed unit of data pulled out of a container, e.g. one MJPEG frame.</summary>

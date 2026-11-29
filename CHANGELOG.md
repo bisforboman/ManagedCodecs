@@ -15,6 +15,11 @@ run time.
 
 ### Added
 
+- ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus's CELT mode (RFC 6716; music and fullband, every frame
+  size and bandwidth, mono and stereo) to 48 kHz float, checked against RFC 8251's test vectors and libopus; SILK and
+  hybrid packets throw `NotSupportedException` for now. `CodecIds.Opus` for Matroska's A_OPUS (which kept its Codec ID
+  before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is dropped
+  at the start, as FFmpeg does (docs/decisions/2026-11-29-opus-decoder.md).
 - Playback: ONVIF cameras found and their streams' RTSP URLs asked for. `OnvifDiscovery.FindAsync` probes the
   machine's networks (WS-Discovery, ONVIF Core 7), and `OnvifDevice.GetStreamsAsync` asks a camera for each media
   profile's URL, encoding and size (GetProfiles, GetStreamUri), with HTTP Digest or the WS-Security UsernameToken

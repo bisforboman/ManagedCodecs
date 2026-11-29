@@ -82,8 +82,11 @@ public class MatroskaConformanceTests
                     (theirs[i].Pts, theirs[i].Size, theirs[i].IsKeyframe, theirs[i].Md5),
                     (p.Pts, p.Data.Length, p.IsKeyframe, FrameMd5.Hash(p.Data.Span)));
 
-                // DiscardPadding, as FFmpeg's skip-samples side data (samples to drop at the start and the end).
-                Assert.Equal((theirs[i].SkipStart, theirs[i].SkipEnd), (p.SkipSamples, p.SkipEndSamples));
+                // DiscardPadding, as FFmpeg's skip-samples side data (samples to drop at the start and the end); and Opus's
+                // CodecDelay at the stream's start, which libavformat drops at the stream rather than in side data
+                // (its skip_samples; the decoded references, .opus.trim.f32, start after it).
+                int codecDelay = i == 0 && demuxer.AudioTracks.Any(a => a.StreamIndex == index && a.Codec == CodecIds.Opus) ? OpusPreSkip(codecPrivate.Span) : 0;
+                Assert.Equal((theirs[i].SkipStart + codecDelay, theirs[i].SkipEnd), (p.SkipSamples, p.SkipEndSamples));
 
                 // A duration the file gives (a BlockDuration, the DefaultDuration); else, for audio, up to the next
                 // frame, and the last frame's as the one before.
@@ -174,7 +177,7 @@ public class MatroskaConformanceTests
     /// <summary>The codec each sample's tracks map to: CodecIds where there is one, Matroska's Codec ID otherwise.</summary>
     [Theory]
     [InlineData("mkv-h264-aac.mkv", CodecIds.H264, CodecIds.Aac)]
-    [InlineData("webm-vp9-opus.webm", "V_VP9", "A_OPUS")]
+    [InlineData("webm-vp9-opus.webm", "V_VP9", CodecIds.Opus)]
     [InlineData("mkv-mjpeg-sar.mkv", CodecIds.Mjpeg, null)]
     [InlineData("mkv-lace-fixed.mkv", CodecIds.H264, CodecIds.PcmS16Le)]
     [InlineData("mkv-h264-mp3.mkv", CodecIds.H264, CodecIds.Mp3)]
@@ -234,4 +237,7 @@ public class MatroskaConformanceTests
                 f.Length > 9 && f[7] == "Skip Samples" ? int.Parse(f[9], CultureInfo.InvariantCulture) : 0);
         }
     }
+
+    /// <summary>An OpusHead's pre-skip (RFC 7845 5.1), which FFmpeg's muxer writes as the track's CodecDelay too.</summary>
+    private static int OpusPreSkip(ReadOnlySpan<byte> head) => head.Length >= 12 ? head[10] | (head[11] << 8) : 0;
 }

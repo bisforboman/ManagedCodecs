@@ -73,3 +73,22 @@ decisions below (2026-11-29).
   pattern, some anti-collapse cases, 2.5 ms frames from libopus by default). The test vectors were made to cover the
   decoder, and a statistics counter in the decoder (as AAC's `Statistics`) shows which paths each sample reaches.
 - **Size.** CELT and the framing are the larger half of the reference decoder's code: slice 1 is the largest.
+
+## Outcome of slice 1 (2026-11-29)
+
+**Done: CELT.** Framing, the range decoder and CELT, written from RFC 6716's prose with its code read as the RFC's text.
+
+- **What it was checked against:**
+  - RFC 8251's CELT vectors (01, 07, 11): every packet's final range equal to the encoder's, `opus_compare` passed at
+    99.8 to 99.9%, and every sample within one 16-bit step of the reference output (over 99.9% equal).
+  - 20 samples within one 16-bit step of libopus's output.
+  - RFC 6716's encoder's own bitstreams, for what the vectors and samples lack: silent frames, and a stereo-to-mono
+    switch (docs/conformance.md, Opus).
+- **The inverse MDCT's rotations are exact** (`ExactMath`), not the RFC code's small-angle step. libopus computes them
+  exactly too.
+- **exp2 and cos** are computed in additions, multiplications and divisions alone (`OpusMath`), so that WebAssembly gives
+  the same bits as .NET.
+- **Containers:** Matroska's `A_OPUS` and MP4's `Opus` entry are `CodecIds.Opus`. Matroska's codec delay is dropped at
+  the start, as libavformat does.
+- **Not yet in the players:** `MediaPlayer` and `LivePlayer` still skip Opus. A stream that switches to SILK would fail
+  in them until slice 3.

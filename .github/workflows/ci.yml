@@ -68,6 +68,13 @@ jobs:
       - name: Unity build's public API is the other packages'
         run: tools/unity-public-api.py
 
+      # RFC 8251's Opus test vectors (74 MB from opus-codec.org) and opus_compare, which make-samples.sh's
+      # tools/opus-vectors.sh fetches and builds only when they are missing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/opus
+          key: opus-vectors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/opus-vectors.sha1', 'tools/opus-vectors.sh') }}
+
       - name: Generate samples
         run: tools/make-samples.sh
 
@@ -159,6 +166,13 @@ jobs:
           sudo chown -R "$(id -u):$(id -g)" ~/apt-archives
           ls ~/apt-archives | wc -l
           ffmpeg -hide_banner -version | head -1
+
+      # RFC 8251's Opus test vectors (74 MB from opus-codec.org) and opus_compare, which make-samples.sh's
+      # tools/opus-vectors.sh fetches and builds only when they are missing.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: samples/opus
+          key: opus-vectors-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('tools/opus-vectors.sha1', 'tools/opus-vectors.sh') }}
 
       - name: Generate samples
         run: tools/make-samples.sh

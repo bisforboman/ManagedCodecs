@@ -125,10 +125,11 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
          find="                    norm[j] = 0.5f * (norm[j] + norm2[j]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
-    # A mono frame after stereo predicts its energies from the louder channel's (vector 07 switches between them).
+    # A mono frame after stereo predicts its energies from the louder channel's (no vector switches that way: the RFC
+    # encoder's splice, samples/opus-rfc/celt-switch).
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
-         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~07"),
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
 
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them

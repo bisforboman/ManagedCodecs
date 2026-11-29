@@ -21,16 +21,34 @@ public class OpusVectorTests
     /// </summary>
     public static TheoryData<string> Bitstreams()
     {
+        // Names relative to samples/ (test names cut long paths short, and filters go by them).
         var data = new TheoryData<string>();
         foreach (var vector in Available("01", "07", "11"))
         {
-            data.Add(Path.Combine(VectorDirectory!, $"testvector{vector}.bit"));
+            data.Add($"opus/testvector{vector}");
         }
 
         string? rfc = TestSamples.Directory is { } samples ? Path.Combine(samples, "opus-rfc") : null;
         foreach (var file in rfc is not null && Directory.Exists(rfc) ? Directory.GetFiles(rfc, "*.bit").Order().ToArray() : [])
         {
-            data.Add(file);
+            data.Add($"opus-rfc/{Path.GetFileNameWithoutExtension(file)}");
+        }
+
+        return data;
+    }
+
+    /// <summary>The bitstreams with the reference decoder's output beside them: the CELT vectors and the RFC encoder's splice.</summary>
+    public static TheoryData<string> WithOutput()
+    {
+        var data = new TheoryData<string>();
+        foreach (var vector in Available("01", "07", "11"))
+        {
+            data.Add($"opus/testvector{vector}");
+        }
+
+        if (TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus-rfc", "celt-switch.dec")))
+        {
+            data.Add("opus-rfc/celt-switch");
         }
 
         return data;
@@ -38,11 +56,11 @@ public class OpusVectorTests
 
     [Theory]
     [MemberData(nameof(Bitstreams))]
-    public void FinalRangesMatchTheEncoders(string path)
+    public void FinalRangesMatchTheEncoders(string name)
     {
         var decoder = new OpusDecoder(2);
         int packet = 0;
-        foreach (var (data, finalRange) in PacketsOf(path))
+        foreach (var (data, finalRange) in PacketsOf(TestSamples.PathOf(name + ".bit")))
         {
             decoder.Decode(data);
             Assert.True(finalRange == decoder.FinalRange, $"Packet {packet}: final range {decoder.FinalRange:x8}, the encoder's {finalRange:x8}.");
@@ -56,11 +74,11 @@ public class OpusVectorTests
     /// differences reach thousands of steps.
     /// </summary>
     [Theory]
-    [MemberData(nameof(CeltVectors))]
-    public void MatchesTheReferenceDecoderWithinOneStep(string vector)
+    [MemberData(nameof(WithOutput))]
+    public void MatchesTheReferenceDecoderWithinOneStep(string name)
     {
-        var decoded = Decode(vector);
-        var reference = File.ReadAllBytes(Path.Combine(VectorDirectory!, $"testvector{vector}.dec"));
+        var decoded = Decode(TestSamples.PathOf(name + ".bit"));
+        var reference = File.ReadAllBytes(TestSamples.PathOf(name + ".dec"));
         Assert.Equal(reference.Length, decoded.Length);
         for (int i = 0; i < reference.Length; i += 2)
         {
@@ -75,7 +93,7 @@ public class OpusVectorTests
     public void PassesOpusCompare(string vector)
     {
         string decoded = Path.Combine(Path.GetTempPath(), $"opus-vector-{vector}-{Environment.ProcessId}.pcm");
-        File.WriteAllBytes(decoded, Decode(vector));
+        File.WriteAllBytes(decoded, Decode(Path.Combine(VectorDirectory!, $"testvector{vector}.bit")));
         try
         {
             var normal = Compare(Path.Combine(VectorDirectory!, $"testvector{vector}.dec"), decoded);
@@ -88,12 +106,12 @@ public class OpusVectorTests
         }
     }
 
-    /// <summary>A vector decoded at 48 kHz stereo, as opus_demo writes it: FLOAT2INT16, times 32768 rounded and clipped.</summary>
-    private static byte[] Decode(string vector)
+    /// <summary>A bitstream decoded at 48 kHz stereo, as opus_demo writes it: FLOAT2INT16, times 32768 rounded and clipped.</summary>
+    private static byte[] Decode(string path)
     {
         var decoder = new OpusDecoder(2);
         var output = new List<byte>();
-        foreach (var (data, _) in PacketsOf(Path.Combine(VectorDirectory!, $"testvector{vector}.bit")))
+        foreach (var (data, _) in PacketsOf(path))
         {
             var frame = decoder.Decode(data);
             for (int i = 0; i < frame.SampleCount; i++)

@@ -108,7 +108,7 @@ public class MediaPlayerTests
     /// QuickTime's '.mp3' entry and Matroska) play, and they and a file without audio name nothing.
     /// </summary>
     [Theory]
-    [InlineData("mkv-h264-opus.mkv", "A_OPUS", false)]
+    [InlineData("mkv-h264-opus.mkv", CodecIds.Opus, false)]
     [InlineData("h264-mp3.mp4", null, true)]
     [InlineData("h264-mp3-mov.mp4", null, true)]
     [InlineData("mkv-h264-mp3.mkv", null, true)]

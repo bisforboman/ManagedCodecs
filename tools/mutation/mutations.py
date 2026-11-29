@@ -102,6 +102,33 @@ MUTATIONS = [
          find="DtdProcessing = DtdProcessing.Prohibit,", replace="DtdProcessing = DtdProcessing.Parse,",
          tests="FullyQualifiedName~OnvifTests.RefusesDocumentsWithADocumentTypeDeclaration"),
 
+    # ---- Opus (docs/decisions/2026-11-29-opus-decoder.md): rules only some streams reach, and what FFmpeg does.
+    # Matroska's CodecDelay dropped at an Opus stream's start, as libavformat does (FFmpeg's trimmed output).
+    dict(file="src/ManagedCodecs.Containers/Matroska/MatroskaDemuxer.cs",
+         find="                    skipStart += PaddingSamples(track.CodecDelay, 48000);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopusTrimmed&DisplayName~opus-celt-stereo"),
+    # A silent frame reads nothing more (RFC 6716 4.3.1): its bits all count as read.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="            dec.SkipToEnd();\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-silence"),
+    # Anti-collapse (4.3.5): transient frames' empty short blocks filled.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-transient"),
+    # Intensity stereo's 180-degree phase shift (RFC 8251 10 lets it go; libopus applies it, and the samples' references
+    # with it).
+    dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
+         find="                    y[j] = -y[j];\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-24k"),
+    # Dual stereo ends at the intensity band: the folding source becomes the channels' mean.
+    dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
+         find="                    norm[j] = 0.5f * (norm[j] + norm2[j]);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-10ms"),
+    # A mono frame after stereo predicts its energies from the louder channel's (vector 07 switches between them).
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.PassesOpusCompare&DisplayName~07"),
+
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them
     # (Picture.List1Touched, PictureDecoder.ResetInter): without the marking, a B picture decoded into arrays a P

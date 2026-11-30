@@ -12,8 +12,11 @@ namespace ManagedCodecs.Tests.Opus;
 /// </summary>
 public class OpusVectorTests
 {
-    /// <summary>The vectors this decoder takes so far: those of CELT packets only.</summary>
-    public static TheoryData<string> CeltVectors() => new(Available("01", "07", "11"));
+    /// <summary>The vectors this decoder takes so far: those of CELT packets only, and of SILK only.</summary>
+    public static TheoryData<string> CeltVectors() => new(Available(Decodable));
+
+    /// <summary>The vectors of CELT packets alone (01, 07, 11) or SILK alone (02 to 04: narrowband, mediumband, wideband).</summary>
+    private static readonly string[] Decodable = ["01", "02", "03", "04", "07", "08", "09", "11"];
 
     /// <summary>
     /// The bitstreams with final ranges: those vectors, and RFC 6716's encoder's own of what they lack
@@ -23,7 +26,7 @@ public class OpusVectorTests
     {
         // Names relative to samples/ (test names cut long paths short, and filters go by them).
         var data = new TheoryData<string>();
-        foreach (var vector in Available("01", "07", "11"))
+        foreach (var vector in Available(Decodable))
         {
             data.Add($"opus/testvector{vector}");
         }
@@ -41,7 +44,7 @@ public class OpusVectorTests
     public static TheoryData<string> WithOutput()
     {
         var data = new TheoryData<string>();
-        foreach (var vector in Available("01", "07", "11"))
+        foreach (var vector in Available(Decodable))
         {
             data.Add($"opus/testvector{vector}");
         }
@@ -87,6 +90,66 @@ public class OpusVectorTests
             Assert.True(Math.Abs(ours - theirs) <= 1, $"Sample {i / 4}, channel {(i / 2) % 2}: {ours}, the reference's {theirs}.");
         }
     }
+
+    /// <summary>SILK alone is integer throughout, its resampler the reference's: every sample the reference decoder's.</summary>
+    [Theory]
+    [MemberData(nameof(SilkVectors))]
+    public void SilkVectorsMatchTheReferenceDecoderExactly(string vector)
+    {
+        var decoded = Decode(Path.Combine(VectorDirectory!, $"testvector{vector}.bit"));
+        var reference = File.ReadAllBytes(Path.Combine(VectorDirectory!, $"testvector{vector}.dec"));
+        Assert.Equal(reference.Length, decoded.Length);
+        int first = decoded.AsSpan().CommonPrefixLength(reference);
+        Assert.True(first == reference.Length, $"Sample {first / 4}, channel {(first / 2) % 2} differs first.");
+    }
+
+    /// <summary>
+    /// Vector 12's SILK packets before its first hybrid one (386, 20 ms each): narrowband, mediumband and wideband in
+    /// turn, the internal rate and resampler changing mid-stream. Every final range and sample the reference's.
+    /// </summary>
+    [Fact]
+    public void Vector12sSilkPartMatchesTheReferenceDecoderExactly()
+    {
+        if (VectorDirectory is null || !File.Exists(Path.Combine(VectorDirectory, "testvector12.bit")))
+        {
+            return;
+        }
+
+        var decoder = new OpusDecoder(2);
+        var reference = File.ReadAllBytes(Path.Combine(VectorDirectory, "testvector12.dec"));
+        int at = 0;
+        int packet = 0;
+        var bandwidths = new HashSet<int>();
+        foreach (var (data, finalRange) in PacketsOf(Path.Combine(VectorDirectory, "testvector12.bit")))
+        {
+            int config = data[0] >> 3;
+            if (config >= 12)
+            {
+                break;
+            }
+
+            bandwidths.Add(OpusPacket.Bandwidth(config));
+            var frame = decoder.Decode(data);
+            Assert.True(finalRange == decoder.FinalRange, $"Packet {packet}: final range {decoder.FinalRange:x8}, the encoder's {finalRange:x8}.");
+            for (int i = 0; i < frame.SampleCount; i++, at += 4)
+            {
+                for (int c = 0; c < 2; c++)
+                {
+                    int ours = (int)Math.Round(frame.Samples[c][i] * 32768.0);
+                    int theirs = BinaryPrimitives.ReadInt16LittleEndian(reference.AsSpan(at + (2 * c)));
+                    Assert.True(ours == theirs, $"Packet {packet}, sample {i}, channel {c}: {ours}, the reference's {theirs}.");
+                }
+            }
+
+            packet++;
+        }
+
+        Assert.Equal(386, packet);
+        Assert.Equal(3, bandwidths.Count);
+    }
+
+    /// <summary>The vectors of SILK packets alone.</summary>
+    public static TheoryData<string> SilkVectors() => new(Available("02", "03", "04"));
 
     [Theory]
     [MemberData(nameof(CeltVectors))]

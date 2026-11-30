@@ -11,7 +11,11 @@ namespace ManagedCodecs.Tests.Opus;
 /// </summary>
 public class OpusUnitTests
 {
-    private static readonly string[] Tools = ["Silence", "Padding", "Transient", "AntiCollapse", "Intensity", "DualStereo", "PostFilter", "Boost", "Mono", "Stereo"];
+    private static readonly string[] Tools =
+    [
+        "Silence", "Padding", "Transient", "AntiCollapse", "Intensity", "DualStereo", "PostFilter", "Boost", "Mono", "Stereo",
+        "SilkNb", "SilkMb", "SilkWb", "Inactive", "Unvoiced", "Voiced", "MidOnly", "Lbrr", "Redundant",
+    ];
 
     /// <summary>A sample's name and the statistic it is named for.</summary>
     public static TheoryData<string, string> NamedSamples() => new()
@@ -30,6 +34,15 @@ public class OpusUnitTests
         { "opus-celt-silence.webm", "Silence" },
         { "opus-celt-24k.webm", "Intensity" },
         { "opus-celt-10ms.webm", "DualStereo" },
+        { "opus-silk-nb.webm", "SilkNb" },
+        { "opus-silk-mb.webm", "SilkMb" },
+        { "opus-silk-wb-stereo.webm", "SilkWb" },
+        { "opus-silk-wb-stereo.webm", "MidOnly" },
+        { "opus-silk-nb.webm", "Voiced" },
+        { "opus-silk-nb.webm", "Unvoiced" },
+        { "opus-silk-nb.webm", "Inactive" },
+        { "opus-silk-fec.webm", "Lbrr" },
+        { "opus-silk-to-celt.webm", "Redundant" },
     };
 
     [Theory]
@@ -62,7 +75,7 @@ public class OpusUnitTests
     [Fact]
     public void TheSamplesAndVectorsReachEveryTool()
     {
-        var all = TestSamples.WithReference(".opus.f32").Where(OpusConformanceTests.IsCelt).Select(DecodeSample).ToList();
+        var all = TestSamples.WithReference(".opus.f32").Where(OpusConformanceTests.IsDecodable).Select(DecodeSample).ToList();
         if (all.Count == 0)
         {
             return;
@@ -257,11 +270,22 @@ public class OpusUnitTests
     }
 
     [Fact]
-    public void RefusesSilkAndHybridPacketsByName()
+    public void RefusesHybridPacketsByName()
     {
         var decoder = new OpusDecoder(1);
-        Assert.Throws<NotSupportedException>(() => decoder.Decode([1 << 3, 0, 0]));
         Assert.Throws<NotSupportedException>(() => decoder.Decode([13 << 3, 0, 0]));
+    }
+
+    [Fact]
+    public void DecodesASilkPacketOfEachFrameSize()
+    {
+        // Configurations 8 to 11: wideband SILK of 10, 20, 40 and 60 ms (a frame of zero bytes past the TOC decodes too).
+        var decoder = new OpusDecoder(2);
+        int[] samples = [480, 960, 1920, 2880];
+        for (int config = 8; config < 12; config++)
+        {
+            Assert.Equal(samples[config - 8], decoder.Decode([(byte)(config << 3), 0, 0]).SampleCount);
+        }
     }
 
     [Fact]
@@ -298,13 +322,13 @@ public class OpusUnitTests
         Assert.Equal((1, 2, 312, 48000u, (short)-256, 0), (head[8], head[9], BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(10)), BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(12)), BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(16)), head[18]));
     }
 
-    /// <summary>Random and cut-short packets: only InvalidDataException comes out (or NotSupportedException for SILK and hybrid).</summary>
+    /// <summary>Random and cut-short packets: only InvalidDataException comes out (or NotSupportedException for hybrid).</summary>
     [Fact]
     public void MalformedInputThrowsOnlyInvalidData()
     {
         var random = new Random(7);
         var decoder = new OpusDecoder(2);
-        for (int i = 0; i < 2000; i++)
+        for (int i = 0; i < 20000; i++)
         {
             var packet = new byte[random.Next(1, 300)];
             random.NextBytes(packet);
@@ -368,6 +392,15 @@ public class OpusUnitTests
         "Boost" => s.BoostedBands,
         "Mono" => s.MonoFrames,
         "Stereo" => s.StereoFrames,
+        "SilkNb" => s.SilkBandwidths[0],
+        "SilkMb" => s.SilkBandwidths[1],
+        "SilkWb" => s.SilkBandwidths[2],
+        "Inactive" => s.SilkSignalTypes[0],
+        "Unvoiced" => s.SilkSignalTypes[1],
+        "Voiced" => s.SilkSignalTypes[2],
+        "MidOnly" => s.MidOnlyFrames,
+        "Lbrr" => s.LbrrFrames,
+        "Redundant" => s.RedundantFrames,
         _ => throw new ArgumentOutOfRangeException(nameof(tool)),
     };
 }

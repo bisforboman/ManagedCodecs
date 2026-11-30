@@ -130,6 +130,36 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
+    # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; vectors 02 to 04 have both).
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            channels[1].ResetPrediction();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+    # A side frame after a skipped one codes its first gain on its own, without LTP scaling.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="? SilkChannelDecoder.CodeIndependentlyNoLtpScaling", replace="? SilkChannelDecoder.CodeConditionally",
+         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+    # Stereo after mono: the side channel's resampler starts where the mid's is ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            channels[1].Resampler = channels[0].Resampler.Clone();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+    # ... and mono just after stereo resamples the right channel through its own resampler.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            if (stereoToMono)\n", replace="            if (false)\n",
+         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+    # LBRR frames are read past in a normal decode (libopus's in-band FEC).
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="                channels[n].SkipLbrrFrame(ref dec, i, condCoding);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
+    # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant[(ch * Short)..], pcm[(ch * (n - Short))..], Short, ch);\n",
+         replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
+    # ... and the CELT frame after it continues from the redundant frame's state, not reset.
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="        bool transition = _prevMode == OpusMode.Silk && !_prevRedundancy;\n",
+         replace="        bool transition = _prevMode == OpusMode.Silk;\n",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
 
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them

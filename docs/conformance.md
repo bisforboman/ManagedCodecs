@@ -2138,30 +2138,42 @@ every base run): about 0.9% of the frame. `h264-high-default.mp4` (I, P and B) m
 
 ## Opus
 
-`OpusDecoder` (ManagedCodecs.Opus), CELT so far (docs/decisions/2026-11-29-opus-decoder.md). Conformance as RFC 6716
-defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and the range decoder's final
-state after each packet equal to the encoder's.
+`OpusDecoder` (ManagedCodecs.Opus), CELT and SILK so far (docs/decisions/2026-11-29-opus-decoder.md). Conformance as
+RFC 6716 defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and the range
+decoder's final state after each packet equal to the encoder's.
 
 - **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): 01, 07 and 11, the CELT-only
-  ones (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding). Every packet ends at the
-  encoder's final range; each passes `opus_compare` (99.9, 99.8 and 99.8%, where RFC 6716's own decoder scores 99.8,
-  99.6 and 99.7); and every 16-bit sample is within one step of the `.dec` reference (with intensity stereo's phase
-  shift, as libopus decodes), over 99.9% of them equal.
+  ones (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding); 02, 03 and 04, the SILK-only
+  ones (narrowband, mediumband, wideband; 10 to 60 ms, mono and stereo); 08 and 09, SILK then CELT. Every packet ends at
+  the encoder's final range and each passes `opus_compare` (01, 07, 11: 99.9, 99.8 and 99.8%, where RFC 6716's own
+  decoder scores 99.8, 99.6 and 99.7). SILK is integer and its resampler the reference's, so 02 to 04 are the `.dec`
+  reference bit for bit; the others within one 16-bit step of it (with intensity stereo's phase shift, as libopus
+  decodes), over 99.9% of the samples equal. Vector 12's SILK packets before its first hybrid one (narrowband,
+  mediumband and wideband in turn) are the reference's bit for bit too.
 - **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
   constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
   ranges, and the splice within one step.
-- **libopus** (`OpusConformanceTests`): 20 samples of libopus (lowdelay, CELT only) and FFmpeg's own encoder, in WebM,
+- **libopus** (`OpusConformanceTests`): 28 samples of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
+  60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame) and FFmpeg's own encoder, in WebM,
   Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are
   16-bit: every difference measured 2^-16, their rounding, plus about 1e-7).
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
-  tool the decoder counts; the packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on
-  small codebooks; the FFT against its definition; malformed and cut packets end in `InvalidDataException`.
+  tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, redundant frames among them); the
+  packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on small codebooks; the FFT
+  against its definition; malformed and cut packets end in `InvalidDataException`.
+- **SILK's parts** (`SilkUnitTests`): the fixed-point steps against 64-bit arithmetic, the approximate divisions,
+  logarithms and square root within their error, NLSF stabilization's spacings, the stability test on known filters,
+  every stabilized NLSF vector a stable filter, the resampler's gain.
 - **Tables** (`CeltTablesTests`): the band edges and the static allocation, extracted from the RFC's code, against its
-  prose Tables 55 and 57.
+  prose Tables 55 and 57. SILK's tables are written by `tools/opus-silk-tables.py` from the same code; the bit-exact
+  vectors check them.
 - **Mutations**: Matroska's codec delay, the silence flag, anti-collapse, the phase shift, dual stereo's end at the
-  intensity band, a mono frame's energy prediction after stereo, each caught.
-- **Not checked**: the band energy cap of RFC 8251 8 (no stream reaches it), a lost packet's concealment (not normative;
-  a fading overlap here), more than two channels.
+  intensity band, a mono frame's energy prediction after stereo; SILK's side channel reset after mid-only frames, the
+  side frame's coding after a skipped one, the resamplers at mono-stereo switches, LBRR frames read past, the fade into
+  a redundant CELT frame and the CELT state kept after it, each caught.
+- **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
+  reaches them), a lost packet's concealment (not normative; a fading overlap after CELT, silence after SILK), the
+  fade at a switch without a redundant frame (from a concealment), more than two channels.
 
 ## AAC
 

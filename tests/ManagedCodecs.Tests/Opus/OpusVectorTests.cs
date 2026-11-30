@@ -94,10 +94,10 @@ public class OpusVectorTests
     /// <summary>SILK alone is integer throughout, its resampler the reference's: every sample the reference decoder's.</summary>
     [Theory]
     [MemberData(nameof(SilkVectors))]
-    public void SilkVectorsMatchTheReferenceDecoderExactly(string vector)
+    public void SilkMatchesTheReferenceDecoderExactly(string name)
     {
-        var decoded = Decode(Path.Combine(VectorDirectory!, $"testvector{vector}.bit"));
-        var reference = File.ReadAllBytes(Path.Combine(VectorDirectory!, $"testvector{vector}.dec"));
+        var decoded = Decode(TestSamples.PathOf(name + ".bit"));
+        var reference = File.ReadAllBytes(TestSamples.PathOf(name + ".dec"));
         Assert.Equal(reference.Length, decoded.Length);
         int first = decoded.AsSpan().CommonPrefixLength(reference);
         Assert.True(first == reference.Length, $"Sample {first / 4}, channel {(first / 2) % 2} differs first.");
@@ -148,8 +148,22 @@ public class OpusVectorTests
         Assert.Equal(3, bandwidths.Count);
     }
 
-    /// <summary>The vectors of SILK packets alone.</summary>
-    public static TheoryData<string> SilkVectors() => new(Available("02", "03", "04"));
+    /// <summary>The vectors of SILK packets alone, and the RFC encoder's SILK splice (stereo, mono, stereo).</summary>
+    public static TheoryData<string> SilkVectors()
+    {
+        var data = new TheoryData<string>();
+        foreach (var vector in Available("02", "03", "04"))
+        {
+            data.Add($"opus/testvector{vector}");
+        }
+
+        if (TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus-rfc", "silk-switch.dec")))
+        {
+            data.Add("opus-rfc/silk-switch");
+        }
+
+        return data;
+    }
 
     [Theory]
     [MemberData(nameof(CeltVectors))]

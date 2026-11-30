@@ -130,22 +130,22 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
-    # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; vectors 02 to 04 have both).
+    # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; the RFC encoder's splice).
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            channels[1].ResetPrediction();\n", replace="",
-         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
     # A side frame after a skipped one codes its first gain on its own, without LTP scaling.
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="? SilkChannelDecoder.CodeIndependentlyNoLtpScaling", replace="? SilkChannelDecoder.CodeConditionally",
-         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
     # Stereo after mono: the side channel's resampler starts where the mid's is ...
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            channels[1].Resampler = channels[0].Resampler.Clone();\n", replace="",
-         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
     # ... and mono just after stereo resamples the right channel through its own resampler.
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            if (stereoToMono)\n", replace="            if (false)\n",
-         tests="FullyQualifiedName~OpusVectorTests.SilkVectorsMatchTheReferenceDecoderExactly"),
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
     # LBRR frames are read past in a normal decode (libopus's in-band FEC).
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="                channels[n].SkipLbrrFrame(ref dec, i, condCoding);\n", replace="",

@@ -135,6 +135,6 @@ What came of it:
   conformance allows. A lost frame is concealed by the last frame's mode; a switch without a redundant frame fades
   from that concealment.
 - **Players:** `MediaPlayer` and `AudioPlayer` play Opus of one or two channels (Playback depends on the Opus package
-  now); `SkippedAudioCodec` names what still isn't decoded (FLAC, Vorbis). `LivePlayer` waits for slice 4 (RTP).
+  now); `SkippedAudioCodec` names what still isn't decoded (AC-3, Vorbis). `LivePlayer` waits for slice 4 (RTP).
 - **Not yet:** LBRR frames used to recover a lost packet (in-band FEC needs the next packet before the lost one is
   played: a player's job, with a packet's delay), CELT's pitch-based concealment.

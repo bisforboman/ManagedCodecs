@@ -2178,7 +2178,7 @@ the range decoder's final state after each packet equal to the encoder's.
   a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
   range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
   expansion, glue, comfort noise and forgotten gain clamp, each caught.
-- **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; FLAC is named as skipped.
+- **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
   reaches them); CELT's concealment of a lost packet (not normative; a fading overlap here, not the reference's pitch
   repetition, so a lossy CELT or hybrid stream differs from the reference decoder there) and the fade at a switch

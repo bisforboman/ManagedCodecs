@@ -986,9 +986,10 @@ ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:samp
 # Opus beside H.264 (A_OPUS), which MediaPlayer plays.
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
   -c:a libopus samples/mkv-h264-opus.mkv
-# FLAC beside H.264 (A_FLAC): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names.
+# AC-3 beside H.264 (A_AC3): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names. (Not FLAC:
+# FFmpeg cuts its CodecPrivate down to the STREAMINFO block, which MatroskaConformanceTests would then compare.)
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
-  -c:a flac samples/mkv-h264-flac.mkv
+  -c:a ac3 samples/mkv-h264-ac3.mkv
 # MJPEG (V_MJPEG) with a sample aspect ratio of 4:3, written as DisplayWidth and DisplayHeight, and the BT.709 colour
 # description in a Colour element.
 ff -f lavfi -i testsrc2=size=160x120:rate=25,setsar=4/3 -t 0.4 -c:v mjpeg -pix_fmt yuvj420p -q:v 5 -color_primaries bt709 \

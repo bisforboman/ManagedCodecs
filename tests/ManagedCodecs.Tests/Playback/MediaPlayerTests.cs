@@ -104,11 +104,11 @@ public class MediaPlayerTests
     }
 
     /// <summary>
-    /// Audio it doesn't decode plays as none and is named, for the engines' warning: FLAC in Matroska (its Codec ID). AAC,
+    /// Audio it doesn't decode plays as none and is named, for the engines' warning: AC-3 in Matroska (its Codec ID). AAC,
     /// MP3 (in MP4, QuickTime's '.mp3' entry and Matroska) and Opus play, and they and a file without audio name nothing.
     /// </summary>
     [Theory]
-    [InlineData("mkv-h264-flac.mkv", "A_FLAC", false)]
+    [InlineData("mkv-h264-ac3.mkv", "A_AC3", false)]
     [InlineData("mkv-h264-opus.mkv", null, true)]
     [InlineData("h264-mp3.mp4", null, true)]
     [InlineData("h264-mp3-mov.mp4", null, true)]

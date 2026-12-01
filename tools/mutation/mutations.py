@@ -114,7 +114,7 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~celt-silence"),
     # Anti-collapse (4.3.5): transient frames' empty short blocks filled.
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
-         find="            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);\n", replace="",
+         find="            AntiCollapse(x, collapseMasks, lm, c2, n, start, end, pulses, _rng);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-transient"),
     # Intensity stereo's 180-degree phase shift (RFC 8251 10 lets it go; libopus applies it, and the samples' references
     # with it).
@@ -152,13 +152,13 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
     # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
-         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant[(ch * Short)..], pcm[(ch * (n - Short))..], Short, ch);\n",
+         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant.AsSpan(ch * Short), pcm[(ch * (n - Short))..], Short, ch);\n",
          replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
     # ... and the CELT frame after it continues from the redundant frame's state, not reset.
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
-         find="        bool transition = _prevMode == OpusMode.Silk && !_prevRedundancy;\n",
-         replace="        bool transition = _prevMode == OpusMode.Silk;\n",
+         find="            if (_prevMode is { } last && mode != last && !_prevRedundancy)\n",
+         replace="            if (_prevMode is { } last && mode != last)\n",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
     # Hybrid (RFC 6716 4.5): no pitch post-filter in a frame starting at band 17, so its bits are not read.
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",

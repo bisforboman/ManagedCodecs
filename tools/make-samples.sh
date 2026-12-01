@@ -828,6 +828,12 @@ for ms in 10 40 60; do silk "opus-silk-${ms}ms.webm" -ac 1 -b:a 12k -cutoff 8000
 silk opus-silk-fec.webm -ac 1 -b:a 24k -cutoff 8000 -fec 1 -packet_loss 20
 # SILK, then CELT as the rate allows: a switch with a redundant CELT frame (RFC 6716 4.5.1).
 silk opus-silk-to-celt.webm -ac 2 -b:a 28k -cutoff 8000
+# Hybrid (slice 3): SILK below 8 kHz and CELT above, the first 20 or so packets, then CELT as libopus judges the signal
+# music (a switch from hybrid). Fullband stereo, super-wideband mono, and 10 ms frames.
+hybrid() { ff -f lavfi -i "$opusspeech" "${@:2}" -c:a libopus -application voip "samples/$1"; }
+hybrid opus-hybrid-fb.webm -ac 2 -b:a 24k
+hybrid opus-hybrid-swb.webm -ac 1 -b:a 24k -cutoff 12000
+hybrid opus-hybrid-10ms.webm -ac 2 -b:a 32k -frame_duration 10
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
@@ -977,9 +983,12 @@ ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:samp
 # MP3 (A_MPEG/L3, CodecIds.Mp3), demuxed and not decoded.
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 1 -c:v libx264 \
   -c:a libmp3lame -b:a 64k samples/mkv-h264-mp3.mkv
-# Opus beside H.264 (A_OPUS): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names.
+# Opus beside H.264 (A_OPUS), which MediaPlayer plays.
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
   -c:a libopus samples/mkv-h264-opus.mkv
+# FLAC beside H.264 (A_FLAC): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names.
+ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
+  -c:a flac samples/mkv-h264-flac.mkv
 # MJPEG (V_MJPEG) with a sample aspect ratio of 4:3, written as DisplayWidth and DisplayHeight, and the BT.709 colour
 # description in a Colour element.
 ff -f lavfi -i testsrc2=size=160x120:rate=25,setsar=4/3 -t 0.4 -c:v mjpeg -pix_fmt yuvj420p -q:v 5 -color_primaries bt709 \

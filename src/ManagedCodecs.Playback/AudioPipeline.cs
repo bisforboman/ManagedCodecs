@@ -1,6 +1,7 @@
 using ManagedCodecs.Aac;
 using ManagedCodecs.Containers;
 using ManagedCodecs.Mp3;
+using ManagedCodecs.Opus;
 
 namespace ManagedCodecs.Playback;
 
@@ -10,20 +11,35 @@ namespace ManagedCodecs.Playback;
 /// </summary>
 internal static class AudioPipeline
 {
-    /// <summary>Whether a stream of <paramref name="codec"/> plays: AAC, MP3, PCM, IMA and Microsoft ADPCM, G.726.</summary>
-    public static bool CanPlay(string? codec) =>
-        codec is CodecIds.Aac or CodecIds.Mp3 or CodecIds.AdpcmImaWav or CodecIds.AdpcmMs or CodecIds.AdpcmG726 or CodecIds.AdpcmG726Le || PcmDecoder.CanDecode(codec);
+    /// <summary>
+    /// Whether <paramref name="audio"/> plays: AAC, MP3, Opus (one or two channels), PCM, IMA and Microsoft ADPCM,
+    /// G.726.
+    /// </summary>
+    public static bool CanPlay(AudioStreamInfo audio) => audio.Codec switch
+    {
+        CodecIds.Aac or CodecIds.Mp3 or CodecIds.AdpcmImaWav or CodecIds.AdpcmMs or CodecIds.AdpcmG726 or CodecIds.AdpcmG726Le => true,
+        CodecIds.Opus => OpusChannels(audio) is 1 or 2,
+        var codec => PcmDecoder.CanDecode(codec),
+    };
 
     /// <summary>A decoder for <paramref name="audio"/>, whose codec <see cref="CanPlay"/>.</summary>
     public static IAudioDecoder CreateDecoder(AudioStreamInfo audio) => audio switch
     {
         { Codec: CodecIds.Mp3 } => new Mp3Decoder(audio),
+        { Codec: CodecIds.Opus } => new OpusDecoder(audio),
         { Codec: var codec } when PcmDecoder.CanDecode(codec) => new PcmDecoder(audio),
         { Codec: CodecIds.AdpcmImaWav } => new ImaAdpcmDecoder(audio),
         { Codec: CodecIds.AdpcmMs } => new MsAdpcmDecoder(audio),
         { Codec: CodecIds.AdpcmG726 or CodecIds.AdpcmG726Le } => new G726Decoder(audio),
         _ => new AacDecoder(audio),
     };
+
+    /// <summary>An Opus stream's channels: its OpusHead's (RFC 7845 5.1), else the container's.</summary>
+    private static int OpusChannels(AudioStreamInfo audio)
+    {
+        var head = audio.CodecPrivate.Span;
+        return head.Length >= 10 && head[..8].SequenceEqual("OpusHead"u8) ? head[9] : audio.Channels;
+    }
 
     /// <summary>
     /// A frame's samples as interleaved stereo: mono on both, stereo as it is, and more channels downmixed as FFmpeg's

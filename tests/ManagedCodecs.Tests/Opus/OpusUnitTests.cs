@@ -14,7 +14,7 @@ public class OpusUnitTests
     private static readonly string[] Tools =
     [
         "Silence", "Padding", "Transient", "AntiCollapse", "Intensity", "DualStereo", "PostFilter", "Boost", "Mono", "Stereo",
-        "SilkNb", "SilkMb", "SilkWb", "Inactive", "Unvoiced", "Voiced", "MidOnly", "Lbrr", "Redundant",
+        "SilkNb", "SilkMb", "SilkWb", "Inactive", "Unvoiced", "Voiced", "MidOnly", "Lbrr", "Redundant", "Hybrid",
     ];
 
     /// <summary>A sample's name and the statistic it is named for.</summary>
@@ -43,6 +43,10 @@ public class OpusUnitTests
         { "opus-silk-nb.webm", "Inactive" },
         { "opus-silk-fec.webm", "Lbrr" },
         { "opus-silk-to-celt.webm", "Redundant" },
+        { "opus-hybrid-fb.webm", "Hybrid" },
+        { "opus-hybrid-swb.webm", "Hybrid" },
+        { "opus-hybrid-10ms.webm", "Hybrid" },
+        { "opus-hybrid-fb.webm", "Redundant" },
     };
 
     [Theory]
@@ -401,6 +405,7 @@ public class OpusUnitTests
         "MidOnly" => s.MidOnlyFrames,
         "Lbrr" => s.LbrrFrames,
         "Redundant" => s.RedundantFrames,
+        "Hybrid" => s.HybridFrames,
         _ => throw new ArgumentOutOfRangeException(nameof(tool)),
     };
 }

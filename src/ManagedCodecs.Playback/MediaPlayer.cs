@@ -108,7 +108,7 @@ public sealed class MediaPlayer : IDisposable
 
             Video = video;
             var chosen = PlayedAudio.Choose(demuxer, _options);
-            _played = chosen is not null && AudioPipeline.CanPlay(chosen.Track.Codec) ? chosen : null;
+            _played = chosen is not null && AudioPipeline.CanPlay(chosen.Track) ? chosen : null;
             _played?.Select(demuxer);
             Audio = _played?.Track;
             SkippedAudioCodec = _played is null ? chosen?.Track.Codec : null;
@@ -127,7 +127,8 @@ public sealed class MediaPlayer : IDisposable
 
     /// <summary>
     /// The audio stream played, or null for none: the file has no audio, or audio this library doesn't decode (only
-    /// AAC, MP3, PCM in AVI, QuickTime, Matroska and MXF, and IMA and Microsoft ADPCM), and plays silent. Of several
+    /// AAC, MP3, Opus of one or two channels, PCM in AVI, QuickTime, Matroska and MXF, and IMA and Microsoft ADPCM),
+    /// and plays silent. Of several
     /// tracks, the one <see cref="PlaybackOptions.AudioTrack"/> names (the first unasked); of an MXF file's pair of mono
     /// tracks played as left and right, the left one.
     /// </summary>
@@ -135,7 +136,7 @@ public sealed class MediaPlayer : IDisposable
 
     /// <summary>
     /// The codec of the file's audio when it isn't played (<see cref="Audio"/> is null): a <see cref="CodecIds"/> value
-    /// (none of the decoded ones), or the container's own name for it (<c>A_OPUS</c>). Null when the audio plays
+    /// (none of the decoded ones), or the container's own name for it (<c>A_VORBIS</c>). Null when the audio plays
     /// or there is none. For a warning, so that a video playing silent says why.
     /// </summary>
     public string? SkippedAudioCodec { get; }

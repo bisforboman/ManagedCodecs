@@ -91,7 +91,9 @@ internal static class SilkMath
             return a32;
         }
 
-        return rot < 0 ? (int)BitOperations.RotateLeft(x, -rot) : (int)BitOperations.RotateRight(x, rot);
+        // Shifts, not BitOperations' rotates: the Unity build's netstandard2.1 has none.
+        int m = -rot;
+        return rot < 0 ? (int)((x << m) | (x >> (32 - m))) : (int)((x << (32 - rot)) | (x >> rot));
     }
 
     /// <summary>Leading zeros, and the 7 bits after the leading one.</summary>

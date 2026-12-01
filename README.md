@@ -122,7 +122,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   and `AudioPlayer` play it. Checked as RFC 6716 defines conformance: RFC 8251's twelve test vectors end every packet at the encoder's
   final range, pass `opus_compare` and come out within one 16-bit step of the reference decoder's output (SILK's bit
   for bit, and a lossy SILK stream's too); every sample of libopus's samples is within one 16-bit step of its output.
-  Not yet: RTP (`LivePlayer`), Ogg, more than two channels (docs/decisions/2026-11-29-opus-decoder.md).
+  `LivePlayer` plays it over RTP (RFC 7587), lost packets concealed. Not yet: Ogg, more than two channels
+  (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
   1, 3, 6 and 7 and WAVE_FORMAT_EXTENSIBLE), QuickTime ('raw ', 'sowt', 'twos', 'in24', 'in32', 'fl32', 'fl64',
@@ -149,7 +150,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
-- Opus: RTP for `LivePlayer` (slice 4), Ogg and multichannel (5): docs/decisions/2026-11-29-opus-decoder.md.
+- Opus: Ogg and multichannel (slice 5), LBRR frames for a lost packet: docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
@@ -580,8 +581,8 @@ if (player.TakeLatest() is { } frame)
   (docs/decisions/2026-11-27-live-onvif.md). `mcdec --onvif` lists them. Checked against a simulated camera and an
   independent WS-Discovery responder, not yet against a real camera (docs/conformance.md, ONVIF).
 - **Sound:** `new RtspSource(uri) { Audio = true }` plays the camera's sound too: the first audio track of its SDP
-  that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law) or G.726,
-  set up beside the video on the
+  that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law), G.726
+  or Opus (RFC 7587's `opus/48000/2`, WebRTC's sound), set up beside the video on the
   same transport. `player.TakeAudio()` returns it as float stereo chunks, in order, for the application's sound output
   (as `MediaPlayer.TakeAudio()` does).
   - Lip sync is the application's, by capture times: the picture and the sound each come as soon as they are decoded,
@@ -592,7 +593,8 @@ if (player.TakeLatest() is { } frame)
   - Half a second waits at most. Past that the oldest chunk is dropped (`LiveStatistics.DroppedAudioFrames`), so a
     sound that plays slower than the camera sends never falls further behind.
   - Sound never stops the picture: a camera that refuses the audio's SETUP plays without it (`Error` says why), audio
-    of another kind (Opus, LATM with its config in the stream) is named by `SkippedAudioCodec`, and lost packets are a gap in the sound.
+    of another kind (AMR, LATM with its config in the stream) is named by `SkippedAudioCodec`, and lost packets are a gap in the sound
+    (Opus's concealed by the decoder, up to 100 ms after a gap).
   - Off by default: without `Audio` the session is for the video alone.
   - **Sound only:** a stream with an audio track and no H.264 or JPEG one plays with `Audio` on, the sound as the
     session's one track: its packets make the player `Playing` and are what `StallTimeout` watches, and `TakeLatest()`

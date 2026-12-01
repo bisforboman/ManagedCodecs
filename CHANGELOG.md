@@ -21,8 +21,10 @@ run time.
   twelve test vectors (SILK's output bit-exact) and libopus. `CodecIds.Opus` for Matroska's A_OPUS (which kept its
   Codec ID before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is
   dropped at the start, as FFmpeg does (docs/decisions/2026-11-29-opus-decoder.md).
-- Playback: `MediaPlayer` and `AudioPlayer` play Opus of one or two channels (WebM's usual sound), which they skipped
-  before; `SkippedAudioCodec` no longer names it. ManagedCodecs.Playback now depends on ManagedCodecs.Opus.
+- Playback: `MediaPlayer` and `AudioPlayer` play Opus of one or two channels (WebM's usual sound), and `LivePlayer`
+  plays it over RTP (RFC 7587's `opus/48000/2`, WebRTC's sound), its lost packets concealed by the decoder; all three
+  skipped it before, and `SkippedAudioCodec` no longer names it. ManagedCodecs.Playback now depends on
+  ManagedCodecs.Opus.
 - Playback: ONVIF cameras found and their streams' RTSP URLs asked for. `OnvifDiscovery.FindAsync` probes the
   machine's networks (WS-Discovery, ONVIF Core 7), and `OnvifDevice.GetStreamsAsync` asks a camera for each media
   profile's URL, encoding and size (GetProfiles, GetStreamUri), with HTTP Digest or the WS-Security UsernameToken

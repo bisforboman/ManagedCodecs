@@ -372,9 +372,10 @@ carries the requests in base64, one cookie joining them (docs/decisions/2026-11-
 
 ### Audio over RTSP
 
-With `RtspSource.Audio`, `LivePlayer` sets up the camera's first AAC or G.711 audio track beside the video
-(docs/decisions/2026-11-15-live-rtsp-audio.md). It adds no decoding of its own (`AacDecoder`, `PcmDecoder`), so the
-checks are of the packets and the player.
+With `RtspSource.Audio`, `LivePlayer` sets up the camera's first AAC, G.711, G.726 or Opus audio track beside the
+video (docs/decisions/2026-11-15-live-rtsp-audio.md; Opus: docs/decisions/2026-11-29-opus-decoder.md, slice 4). It adds
+no decoding of its own (`AacDecoder`, `PcmDecoder`, `G726Decoder`, `OpusDecoder`), so the checks are of the packets and
+the player.
 
 | Recording (make-samples.sh, `-c copy -f rtp`) | Packetizer | What it has |
 |---|---|---|
@@ -384,6 +385,7 @@ checks are of the packets and the player.
 | `wav-alaw-codes.rtp` | FFmpeg, RFC 3551 | A-law mono as the static payload type 8, no `a=rtpmap` |
 | `wav-mulaw-codes.rtp` | the same | µ-law stereo as `PCMU/8000/2` |
 | `aac-stereo-48k-latm.rtp` | FFmpeg, `-rtpflags latm`: RFC 6416's `MP4A-LATM`, `cpresent=0` | AAC LC, an access unit an audioMuxElement, an element a packet |
+| `rtp-opus-hybrid.rtp`, `rtp-opus-silk.rtp` | FFmpeg, RFC 7587: `opus/48000/2`, `sprop-stereo=1` | an Opus packet a packet: hybrid that turns into CELT, and SILK stereo (libopus voip samples) |
 | `gstreamer/aac-single.rtp` (committed, tools/gst-audio-record.py) | GStreamer 1.24's `rtpmp4gpay`, RFC 3640, `mode=AAC-hbr` | AAC LC (FFmpeg's encoder through `avenc_aac`), one access unit a packet |
 | `gstreamer/aac-fragmented.rtp` | the same with `mtu=200` | every access unit over 3 to 5 packets: 163 packets for 41 |
 | `gstreamer/alaw.rtp`, `gstreamer/mulaw.rtp` | GStreamer's `rtppcmapay`, `rtppcmupay` | the static payload types 8 and 0 with no `a=rtpmap`, 1024 samples a packet |
@@ -406,21 +408,24 @@ checks are of the packets and the player.
     ones; and through `LivePlayer`, interleaved sound alone as the decoder's chunks in order. The tests' packetizer
     and the depacketizer share one reading of the RFC.
   - The SDP's audio track: the static types 0 and 8, `PCMA` with a rate, `MPEG4-GENERIC` with its parameters in any
-    case and order, the first format that plays across tracks, and what doesn't play by name (`MP4A-LATM`, a payload
-    type with no `a=rtpmap`, `MPEG4-GENERIC` in another mode, or without a `config`).
+    case and order, `opus/48000/2` in any case (and refused at another clock rate), the first format that plays across
+    tracks, and what doesn't play by name (`MP4A-LATM` with its config in the stream, a payload type with no
+    `a=rtpmap`, `MPEG4-GENERIC` in another mode, or without a `config`).
 - **`LiveRtspAudioTests`** runs `RtspTestServer` with a video and an audio recording as two tracks:
   - In lockstep, every chunk taken is the decoder's for the access units in order (AAC LC over the connection and
-    over UDP, HE-AAC, A-law, µ-law over UDP), and the audio's SETUP is in the video's session, on channels 2 and 3 or
-    a port pair of its own.
+    over UDP, HE-AAC, A-law, µ-law over UDP, Opus hybrid and CELT over the connection and SILK over UDP), and the
+    audio's SETUP is in the video's session, on channels 2 and 3 or a port pair of its own.
   - Without `Audio` there is one SETUP and no sound, even from a server that sends it.
   - The audio's SETUP refused, LATM with its config in the stream (`cpresent=1`), and a `config` the decoder refuses:
     the video plays, `Audio` is null, and
     `Error` or `SkippedAudioCodec` says why.
   - 94 frames never taken leave the newest 23 (0.49 s) and count 71 dropped.
   - A lost packet and a frame the decoder rejects are counted, and the sound goes on.
+  - Opus's lost packets are concealed: before the packet after a gap, the decoder's concealment of one packet for each
+    lost, five at most (a gap of six concealed as five).
   - Video that stalls while audio still comes reconnects, over the connection and over UDP.
 - **Mutation entries:** no audio SETUP without `Audio`, the audio's packets not counting against a stall (both
-  transports), the queue's bound, and a fragmented unit ending where another starts.
+  transports), the queue's bound, a fragmented unit ending where another starts, and Opus's concealment.
 - **mediamtx 1.21.3, nightly** (tools/rtsp-nightly.py): a 640x360 H.264 clip with AAC LC sound (pink noise, FFmpeg's
   encoder without PNS), pushed by FFmpeg, served over the connection and with `rtspTransports: [udp]`.
   `mcdec --live --audio` checks each chunk taken against the clip's decoded audio. A frame's samples depend on the

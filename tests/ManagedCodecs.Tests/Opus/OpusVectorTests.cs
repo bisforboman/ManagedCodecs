@@ -16,7 +16,7 @@ public class OpusVectorTests
     public static TheoryData<string> CeltVectors() => new(Available(Decodable));
 
     /// <summary>The vectors of CELT packets alone (01, 07, 11) or SILK alone (02 to 04: narrowband, mediumband, wideband).</summary>
-    private static readonly string[] Decodable = ["01", "02", "03", "04", "07", "08", "09", "11"];
+    private static readonly string[] Decodable = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
 
     /// <summary>
     /// The bitstreams with final ranges: those vectors, and RFC 6716's encoder's own of what they lack
@@ -148,7 +148,10 @@ public class OpusVectorTests
         Assert.Equal(3, bandwidths.Count);
     }
 
-    /// <summary>The vectors of SILK packets alone, and the RFC encoder's SILK splice (stereo, mono, stereo).</summary>
+    /// <summary>
+    /// The vectors of SILK packets alone, and the RFC encoder's SILK splice (stereo, mono, stereo) and SILK with lost
+    /// packets (its concealment is the reference's too).
+    /// </summary>
     public static TheoryData<string> SilkVectors()
     {
         var data = new TheoryData<string>();
@@ -157,9 +160,12 @@ public class OpusVectorTests
             data.Add($"opus/testvector{vector}");
         }
 
-        if (TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus-rfc", "silk-switch.dec")))
+        foreach (var name in new[] { "silk-switch", "silk-loss" })
         {
-            data.Add("opus-rfc/silk-switch");
+            if (TestSamples.Directory is { } samples && File.Exists(Path.Combine(samples, "opus-rfc", name + ".dec")))
+            {
+                data.Add($"opus-rfc/{name}");
+            }
         }
 
         return data;

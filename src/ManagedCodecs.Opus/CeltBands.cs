@@ -110,9 +110,23 @@ internal ref struct CeltBands
                 b = Math.Max(0, Math.Min(16383, Math.Min(bands._remainingBits + 1, pulses[i] + currBalance)));
             }
 
-            if ((m * edges[i]) - n >= m * edges[start] && (updateLowband || lowbandOffset == 0))
+            // RFC 8251 9 (hybrid folding): the second band folds from the first even when the first is narrower, part
+            // of it repeated to fill the width (nothing to copy when the bands are as wide, as at CELT's start).
+            if (((m * edges[i]) - n >= m * edges[start] || i == start + 1) && (updateLowband || lowbandOffset == 0))
             {
                 lowbandOffset = i;
+            }
+
+            if (i == start + 1)
+            {
+                int n1 = m * (edges[start + 1] - edges[start]);
+                int n2 = m * (edges[start + 2] - edges[start + 1]);
+                int offset = m * edges[start];
+                norm.Slice(offset + (2 * n1) - n2, n2 - n1).CopyTo(norm[(offset + n1)..]);
+                if (channels == 2)
+                {
+                    norm2.Slice(offset + (2 * n1) - n2, n2 - n1).CopyTo(norm2[(offset + n1)..]);
+                }
             }
 
             int tfChange = tfRes[i];
@@ -131,7 +145,7 @@ internal ref struct CeltBands
                 }
 
                 int foldEnd = lowbandOffset - 1;
-                while (m * edges[++foldEnd] < effectiveLowband + n)
+                while (++foldEnd < i && m * edges[foldEnd] < effectiveLowband + n)
                 {
                 }
 

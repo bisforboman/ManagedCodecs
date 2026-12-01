@@ -96,9 +96,41 @@ internal sealed class CeltDecoder
     /// </summary>
     public void Decode(ReadOnlySpan<byte> data, int streamChannels, int end, int n, Span<float> pcm)
     {
+        if (data.Length <= 1)
+        {
+            DecodeLost(n, pcm);
+            return;
+        }
+
+        var dec = new RangeDecoder(data);
+        Decode(ref dec, data.Length, 0, streamChannels, end, n, pcm);
+    }
+
+    /// <summary>
+    /// A lost frame (not normative: 4.4): nothing decoded, so the previous frame's overlap fades out; <paramref name="n"/>
+    /// samples a channel.
+    /// </summary>
+    public void DecodeLost(int n, Span<float> pcm)
+    {
+        int lm = n switch { 120 => 0, 240 => 1, 480 => 2, 960 => 3, _ => throw new ArgumentOutOfRangeException(nameof(n)) };
+        for (int c = 0; c < _channels; c++)
+        {
+            Array.Copy(_decodeMem[c], n, _decodeMem[c], 0, DecodeBufferSize - n);
+        }
+
+        Synthesize(new float[_channels * n], false, lm, n, _channels, 0, 0, 0, pcm);
+        _rng = 0;
+    }
+
+    /// <summary>
+    /// Decodes one frame from <paramref name="dec"/>, which may have read SILK's part of the frame already (hybrid, RFC
+    /// 6716 4.5): <paramref name="len"/> bytes in all, bands from <paramref name="start"/> (0, or 17 in hybrid) below
+    /// <paramref name="end"/>, otherwise as <see cref="Decode(ReadOnlySpan{byte}, int, int, int, Span{float})"/>.
+    /// </summary>
+    public void Decode(ref RangeDecoder dec, int len, int start, int streamChannels, int end, int n, Span<float> pcm)
+    {
         int lm = n switch { 120 => 0, 240 => 1, 480 => 2, 960 => 3, _ => throw new ArgumentOutOfRangeException(nameof(n)) };
         int m = 1 << lm;
-        const int Start = 0;
         int cc = _channels;
         int c2 = streamChannels;
         var edges = CeltTables.BandEdges;
@@ -114,16 +146,6 @@ internal sealed class CeltDecoder
             Array.Copy(_decodeMem[c], n, _decodeMem[c], 0, DecodeBufferSize - n);
         }
 
-        if (data.Length <= 1)
-        {
-            // A lost frame (not normative: 4.4): nothing decoded, so the previous frame's overlap fades out.
-            Statistics.LostFrames++;
-            Synthesize(freq, false, lm, n, cc, 0, 0, 0, pcm);
-            _rng = 0;
-            return;
-        }
-
-        var dec = new RangeDecoder(data);
         if (c2 == 1)
         {
             // A mono frame after stereo: the louder of the two energies as the prediction.
@@ -133,7 +155,6 @@ internal sealed class CeltDecoder
             }
         }
 
-        int len = data.Length;
         int totalBits = len * 8;
         int tell = dec.Tell;
         bool silence = tell >= totalBits || (tell == 1 && dec.BitLogp(15));
@@ -145,11 +166,11 @@ internal sealed class CeltDecoder
             tell = len * 8;
         }
 
-        // The pitch post-filter's period, gain and taps (4.3.7.1).
+        // The pitch post-filter's period, gain and taps (4.3.7.1); none in hybrid frames.
         float postfilterGain = 0;
         int postfilterPitch = 0;
         int postfilterTapset = 0;
-        if (tell + 16 <= totalBits)
+        if (start == 0 && tell + 16 <= totalBits)
         {
             if (dec.BitLogp(1))
             {
@@ -181,10 +202,10 @@ internal sealed class CeltDecoder
         }
 
         bool intraEnergy = tell + 3 <= totalBits && dec.BitLogp(3);
-        DecodeCoarseEnergy(ref dec, Start, end, intraEnergy, c2, lm);
+        DecodeCoarseEnergy(ref dec, start, end, intraEnergy, c2, lm);
 
         Span<int> tfRes = stackalloc int[Bands];
-        DecodeTf(ref dec, Start, end, isTransient, tfRes, lm);
+        DecodeTf(ref dec, start, end, isTransient, tfRes, lm);
 
         tell = dec.Tell;
         int spread = 2; // SPREAD_NORMAL
@@ -201,7 +222,7 @@ internal sealed class CeltDecoder
         int dynallocLogp = 6;
         totalBits <<= BitRes;
         tell = dec.TellFrac;
-        for (int i = Start; i < end; i++)
+        for (int i = start; i < end; i++)
         {
             int width = (c2 * (edges[i + 1] - edges[i])) << lm;
 
@@ -239,7 +260,7 @@ internal sealed class CeltDecoder
         Span<int> pulses = stackalloc int[Bands];
         Span<int> fineQuant = stackalloc int[Bands];
         Span<int> finePriority = stackalloc int[Bands];
-        int codedBands = CeltAllocation.Compute(Start, end, offsets, cap, allocTrim, out int intensity, out bool dualStereo, bits, out int balance, pulses, fineQuant, finePriority, c2, lm, ref dec);
+        int codedBands = CeltAllocation.Compute(start, end, offsets, cap, allocTrim, out int intensity, out bool dualStereo, bits, out int balance, pulses, fineQuant, finePriority, c2, lm, ref dec);
         if (intensity > 0 && intensity < codedBands)
         {
             Statistics.IntensityFrames++;
@@ -250,23 +271,24 @@ internal sealed class CeltDecoder
             Statistics.DualStereoFrames++;
         }
 
-        DecodeFineEnergy(ref dec, Start, end, fineQuant, c2);
+        DecodeFineEnergy(ref dec, start, end, fineQuant, c2);
 
         Span<byte> collapseMasks = stackalloc byte[c2 * Bands];
-        _rng = CeltBands.DecodeAll(ref dec, Start, end, x.AsSpan(0, n), c2 == 2 ? x.AsSpan(n, n) : default, collapseMasks, pulses, isTransient, spread, dualStereo, intensity, tfRes, (len * (8 << BitRes)) - antiCollapseRsv, balance, lm, codedBands, _rng);
+        _rng = CeltBands.DecodeAll(ref dec, start, end, x.AsSpan(0, n), c2 == 2 ? x.AsSpan(n, n) : default, collapseMasks, pulses, isTransient, spread, dualStereo, intensity, tfRes, (len * (8 << BitRes)) - antiCollapseRsv, balance, lm, codedBands, _rng);
 
         bool antiCollapseOn = antiCollapseRsv > 0 && dec.Bits(1) != 0;
-        FinaliseEnergy(ref dec, Start, end, fineQuant, finePriority, (len * 8) - dec.Tell, c2);
+        FinaliseEnergy(ref dec, start, end, fineQuant, finePriority, (len * 8) - dec.Tell, c2);
         if (antiCollapseOn)
         {
             Statistics.AntiCollapseFrames++;
-            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);
+            AntiCollapse(x, collapseMasks, lm, c2, n, start, end, pulses, _rng);
         }
 
-        // log2Amp: each band's amplitude from its log energy (RFC 8251 8: capped at 2^32, against overflow).
+        // log2Amp: each band's amplitude from its log energy (RFC 8251 8: capped at 2^32, against overflow); none below
+        // the start band.
         for (int c = 0; c < c2; c++)
         {
-            for (int i = 0; i < end; i++)
+            for (int i = start; i < end; i++)
             {
                 float lg = Math.Min(32f, _oldBandE[(c * Bands) + i] + CeltTables.EnergyMeans[i]);
                 bandE[(c * Bands) + i] = OpusMath.Exp2(lg);
@@ -334,6 +356,12 @@ internal sealed class CeltDecoder
 
         for (int c = 0; c < 2; c++)
         {
+            for (int i = 0; i < start; i++)
+            {
+                _oldBandE[(c * Bands) + i] = 0;
+                _oldLogE[(c * Bands) + i] = _oldLogE2[(c * Bands) + i] = -28f;
+            }
+
             for (int i = end; i < Bands; i++)
             {
                 _oldBandE[(c * Bands) + i] = 0;

@@ -57,6 +57,30 @@ internal sealed class SilkChannelDecoder
     private int _ecPrevLagIndex;
     private SilkNlsfCodebook _codebook = SilkNlsfCodebook.NarrowAndMedium;
     private int _prevSignalType;
+    private int _lossCount;
+
+    // Packet loss concealment (silk_PLC_struct; RFC 6716 4.4, not normative: the reference's).
+    private readonly short[] _plcLtpCoefQ14 = new short[LtpOrder];
+    private readonly short[] _plcPrevLpcQ12 = new short[MaxLpcOrder];
+    private readonly int[] _plcPrevGainQ16 = new int[2];
+    private int _plcPitchLQ8;
+    private bool _plcLastFrameLost;
+    private int _plcRandSeed;
+    private short _plcRandScaleQ14;
+    private int _plcConcEnergy;
+    private int _plcConcEnergyShift;
+    private int _plcPrevLtpScaleQ14;
+    private int _plcFsKHz;
+    private int _plcSubframes;
+    private int _plcSubframeLength;
+
+    // Comfort noise (silk_CNG_struct): its excitation, smoothed NLSFs and gain, kept up while frames come, used when lost.
+    private readonly int[] _cngExcBufQ14 = new int[MaxFrameLength];
+    private readonly short[] _cngSmoothNlsfQ15 = new short[MaxLpcOrder];
+    private readonly int[] _cngSynthState = new int[MaxLpcOrder];
+    private int _cngSmoothGainQ16;
+    private int _cngRandSeed;
+    private int _cngFsKHz;
     private int _resamplerInputKHz; // the internal rate the resampler was set up for (0: none yet)
 
     // The frame's quantization indices (SideInfoIndices).
@@ -141,6 +165,49 @@ internal sealed class SilkChannelDecoder
         Array.Clear(VadFlags);
         Array.Clear(LbrrFlags);
         LbrrFlag = false;
+        _lossCount = 0;
+        Array.Clear(_plcLtpCoefQ14);
+        Array.Clear(_plcPrevLpcQ12);
+        _plcLastFrameLost = false;
+        _plcRandSeed = 0;
+        _plcRandScaleQ14 = 0;
+        _plcConcEnergy = 0;
+        _plcConcEnergyShift = 0;
+        _plcPrevLtpScaleQ14 = 0;
+        _plcFsKHz = 0;
+        Array.Clear(_cngExcBufQ14);
+        Array.Clear(_cngSynthState);
+        _cngFsKHz = 0;
+        ResetConcealment();
+        ResetComfortNoise();
+    }
+
+    /// <summary>The last gain index forgotten after a loss, so the energy does not bounce back (dec_API.c).</summary>
+    public void ForgetGain() => _lastGainIndex = 10;
+
+    /// <summary>silk_PLC_Reset.</summary>
+    private void ResetConcealment()
+    {
+        _plcPitchLQ8 = FrameLength << 7;
+        _plcPrevGainQ16[0] = 1 << 16;
+        _plcPrevGainQ16[1] = 1 << 16;
+        _plcSubframeLength = 20;
+        _plcSubframes = 2;
+    }
+
+    /// <summary>silk_CNG_Reset: the smoothed NLSFs evenly spaced.</summary>
+    private void ResetComfortNoise()
+    {
+        int step = short.MaxValue / (_lpcOrder + 1);
+        int acc = 0;
+        for (int i = 0; i < _lpcOrder; i++)
+        {
+            acc += step;
+            _cngSmoothNlsfQ15[i] = (short)acc;
+        }
+
+        _cngSmoothGainQ16 = 0;
+        _cngRandSeed = 3176576;
     }
 
     /// <summary>Clears what a side channel predicts from, for its first frame after mid-only ones (dec_API.c).</summary>
@@ -202,14 +269,42 @@ internal sealed class SilkChannelDecoder
         DecodePulses(ref dec);
         DecodeParameters(condCoding);
         DecodeCore(output);
+        CheckConcealmentRate();
+        UpdateConcealment();
+        _lossCount = 0;
         _prevSignalType = _signalType;
         _firstFrameAfterReset = false;
+        FinishFrame(output);
+    }
 
-        // The output history (the LTP's re-whitening input).
+    /// <summary>silk_decode_frame for a lost frame: <see cref="FrameLength"/> samples concealed (4.4; not normative).</summary>
+    public void DecodeLost(Span<short> output)
+    {
+        _ltpScaleQ14 = 0;
+        CheckConcealmentRate();
+        Conceal(output);
+        _lossCount++;
+        FinishFrame(output);
+    }
+
+    /// <summary>The output history (the LTP's re-whitening input), the glue after a loss, comfort noise, the last lag.</summary>
+    private void FinishFrame(Span<short> output)
+    {
         int moved = _ltpMemLength - FrameLength;
         Array.Copy(_outBuf, FrameLength, _outBuf, 0, moved);
         output[..FrameLength].CopyTo(_outBuf.AsSpan(moved));
+        GlueFrames(output[..FrameLength]);
+        ComfortNoise(output[..FrameLength]);
         _lagPrev = _pitchL[Subframes - 1];
+    }
+
+    private void CheckConcealmentRate()
+    {
+        if (SampleRateKHz != _plcFsKHz)
+        {
+            ResetConcealment();
+            _plcFsKHz = SampleRateKHz;
+        }
     }
 
     /// <summary>silk_decode_indices (RFC 6716 4.2.7.3 to 4.2.7.7).</summary>
@@ -443,6 +538,13 @@ internal sealed class SilkChannelDecoder
         }
 
         nlsfQ15[.._lpcOrder].CopyTo(_prevNlsfQ15);
+        if (_lossCount > 0)
+        {
+            // The first frame after a loss: its filters' bandwidth widened a little.
+            const int BweAfterLossQ16 = 63570;
+            SilkLpc.BandwidthExpand(_predCoefQ12[0].AsSpan(0, _lpcOrder), BweAfterLossQ16);
+            SilkLpc.BandwidthExpand(_predCoefQ12[1].AsSpan(0, _lpcOrder), BweAfterLossQ16);
+        }
 
         if (_signalType == Voiced)
         {
@@ -560,8 +662,19 @@ internal sealed class SilkChannelDecoder
             }
 
             _prevGainQ16 = gainQ16;
+
+            // After a voiced loss, an unvoiced frame's first half keeps a weak pitch, to avoid an abrupt change.
+            int signalType = _signalType;
+            if (_lossCount > 0 && _prevSignalType == Voiced && _signalType != Voiced && k < 2)
+            {
+                bQ14.Clear();
+                bQ14[LtpOrder / 2] = 4096; // 0.25 in Q14
+                signalType = Voiced;
+                _pitchL[k] = _lagPrev;
+            }
+
             int lag = 0;
-            if (_signalType == Voiced)
+            if (signalType == Voiced)
             {
                 lag = _pitchL[k];
 
@@ -597,7 +710,7 @@ internal sealed class SilkChannelDecoder
 
             int[] residual;
             int residualAt;
-            if (_signalType == Voiced)
+            if (signalType == Voiced)
             {
                 // Long-term prediction: five taps around the lag.
                 int lagAt = sLtpBufIndex - lag + (LtpOrder / 2);
@@ -643,5 +756,372 @@ internal sealed class SilkChannelDecoder
         }
 
         Array.Copy(sLpc, _sLpcQ14, MaxLpcOrder);
+    }
+
+    /// <summary>silk_PLC_update: what a loss would conceal from, after a good frame: its strongest pitch pulse, filter and gains.</summary>
+    private void UpdateConcealment()
+    {
+        int ltpGainQ14 = 0;
+        if (_signalType == Voiced)
+        {
+            // The last subframe holding a pitch pulse: its LTP taps, if the strongest, and its lag.
+            for (int j = 0; j * _subframeLength < _pitchL[Subframes - 1]; j++)
+            {
+                if (j == Subframes)
+                {
+                    break;
+                }
+
+                int sub = Subframes - 1 - j;
+                int gain = 0;
+                for (int i = 0; i < LtpOrder; i++)
+                {
+                    gain += _ltpCoefQ14[(sub * LtpOrder) + i];
+                }
+
+                if (gain > ltpGainQ14)
+                {
+                    ltpGainQ14 = gain;
+                    _ltpCoefQ14.AsSpan(sub * LtpOrder, LtpOrder).CopyTo(_plcLtpCoefQ14);
+                    _plcPitchLQ8 = _pitchL[sub] << 8;
+                }
+            }
+
+            // One centre tap of the summed gain, kept between 0.7 and 0.95.
+            Array.Clear(_plcLtpCoefQ14);
+            _plcLtpCoefQ14[LtpOrder / 2] = (short)ltpGainQ14;
+            if (ltpGainQ14 < 11469)
+            {
+                int scaleQ10 = (11469 << 10) / Math.Max(ltpGainQ14, 1);
+                for (int i = 0; i < LtpOrder; i++)
+                {
+                    _plcLtpCoefQ14[i] = (short)(Smulbb(_plcLtpCoefQ14[i], scaleQ10) >> 10);
+                }
+            }
+            else if (ltpGainQ14 > 15565)
+            {
+                int scaleQ14 = (15565 << 14) / Math.Max(ltpGainQ14, 1);
+                for (int i = 0; i < LtpOrder; i++)
+                {
+                    _plcLtpCoefQ14[i] = (short)(Smulbb(_plcLtpCoefQ14[i], scaleQ14) >> 14);
+                }
+            }
+        }
+        else
+        {
+            _plcPitchLQ8 = (SampleRateKHz * 18) << 8;
+            Array.Clear(_plcLtpCoefQ14);
+        }
+
+        _predCoefQ12[1].AsSpan(0, _lpcOrder).CopyTo(_plcPrevLpcQ12);
+        _plcPrevLtpScaleQ14 = _ltpScaleQ14;
+        _plcPrevGainQ16[0] = _gainsQ16[Subframes - 2];
+        _plcPrevGainQ16[1] = _gainsQ16[Subframes - 1];
+        _plcSubframeLength = _subframeLength;
+        _plcSubframes = Subframes;
+    }
+
+    /// <summary>
+    /// silk_PLC_conceal: a lost frame from the last good one's pitch (its LTP taps fading) and a noise of its own
+    /// excitation, through its filter with bandwidth expansion, at its last gain.
+    /// </summary>
+    private void Conceal(Span<short> frame)
+    {
+        ReadOnlySpan<short> harmonicAttenuationQ15 = [32440, 31130]; // 0.99, 0.95
+        ReadOnlySpan<short> randomAttenuationVoicedQ15 = [31130, 26214]; // 0.95, 0.8
+        ReadOnlySpan<short> randomAttenuationUnvoicedQ15 = [32440, 29491]; // 0.99, 0.9
+        const int RandBufSize = 128;
+        int prevGain0Q10 = _plcPrevGainQ16[0] >> 6;
+        int prevGain1Q10 = _plcPrevGainQ16[1] >> 6;
+        if (_firstFrameAfterReset)
+        {
+            Array.Clear(_plcPrevLpcQ12);
+        }
+
+        // The noise: the last two subframes' excitation, the quieter one's region.
+        int length = _plcSubframeLength;
+        Span<short> excBuf = stackalloc short[2 * MaxSubframeLength];
+        for (int k = 0; k < 2; k++)
+        {
+            for (int i = 0; i < length; i++)
+            {
+                int q14 = _excQ14[i + ((k + _plcSubframes - 2) * length)];
+                excBuf[(k * length) + i] = (short)Sat16(Smulww(q14, k == 0 ? prevGain0Q10 : prevGain1Q10) >> 8);
+            }
+        }
+
+        var (energy1, shift1) = SumSqrShift(excBuf[..length]);
+        var (energy2, shift2) = SumSqrShift(excBuf.Slice(length, length));
+        int randAt = (energy1 >> shift2) < (energy2 >> shift1)
+            ? Math.Max(0, ((_plcSubframes - 1) * length) - RandBufSize)
+            : Math.Max(0, (_plcSubframes * length) - RandBufSize);
+
+        var bQ14 = _plcLtpCoefQ14;
+        short randScaleQ14 = _plcRandScaleQ14;
+        int attenuation = Math.Min(1, _lossCount);
+        int harmGainQ15 = harmonicAttenuationQ15[attenuation];
+        int randGainQ15 = _prevSignalType == Voiced ? randomAttenuationVoicedQ15[attenuation] : randomAttenuationUnvoicedQ15[attenuation];
+        SilkLpc.BandwidthExpand(_plcPrevLpcQ12.AsSpan(0, _lpcOrder), 64881); // 0.99 in Q16
+        Span<short> aQ12 = stackalloc short[MaxLpcOrder];
+        _plcPrevLpcQ12.AsSpan(0, _lpcOrder).CopyTo(aQ12);
+
+        if (_lossCount == 0)
+        {
+            // The first lost frame: less noise after a voiced one, or after a filter of high gain.
+            randScaleQ14 = 1 << 14;
+            if (_prevSignalType == Voiced)
+            {
+                for (int i = 0; i < LtpOrder; i++)
+                {
+                    randScaleQ14 -= bQ14[i];
+                }
+
+                randScaleQ14 = Math.Max((short)3277, randScaleQ14); // 0.2
+                randScaleQ14 = (short)(Smulbb(randScaleQ14, _plcPrevLtpScaleQ14) >> 14);
+            }
+            else
+            {
+                int invGainQ30 = SilkLpc.InversePredictionGain(_plcPrevLpcQ12.AsSpan(0, _lpcOrder), _lpcOrder);
+                int downScaleQ30 = Math.Min((1 << 30) >> 3, invGainQ30);
+                downScaleQ30 = Math.Max((1 << 30) >> 8, downScaleQ30);
+                downScaleQ30 <<= 3;
+                randGainQ15 = Smulwb(downScaleQ30, randGainQ15) >> 14;
+            }
+        }
+
+        int seed = _plcRandSeed;
+        int lag = RshiftRound(_plcPitchLQ8, 8);
+        int bufIndex = _ltpMemLength;
+
+        // The LTP's history re-whitened by the last filter and scaled by the last gain.
+        var sLtp = _sLtp;
+        var sLtpQ14 = _sLtpQ15;
+        int idx = _ltpMemLength - lag - _lpcOrder - (LtpOrder / 2);
+        SilkLpc.AnalysisFilter(sLtp.AsSpan(idx), _outBuf.AsSpan(idx), aQ12, _ltpMemLength - idx, _lpcOrder);
+        int invGainQ30b = Math.Min(Inverse32VarQ(_plcPrevGainQ16[1], 46), int.MaxValue >> 1);
+        for (int i = idx + _lpcOrder; i < _ltpMemLength; i++)
+        {
+            sLtpQ14[i] = Smulwb(invGainQ30b, sLtp[i]);
+        }
+
+        // LTP synthesis: the pitch fading, the lag drifting up, the noise fading.
+        for (int k = 0; k < Subframes; k++)
+        {
+            int predAt = bufIndex - lag + (LtpOrder / 2);
+            for (int i = 0; i < _subframeLength; i++)
+            {
+                int ltpPredQ12 = 2;
+                ltpPredQ12 = Smlawb(ltpPredQ12, sLtpQ14[predAt], bQ14[0]);
+                ltpPredQ12 = Smlawb(ltpPredQ12, sLtpQ14[predAt - 1], bQ14[1]);
+                ltpPredQ12 = Smlawb(ltpPredQ12, sLtpQ14[predAt - 2], bQ14[2]);
+                ltpPredQ12 = Smlawb(ltpPredQ12, sLtpQ14[predAt - 3], bQ14[3]);
+                ltpPredQ12 = Smlawb(ltpPredQ12, sLtpQ14[predAt - 4], bQ14[4]);
+                predAt++;
+                seed = Rand(seed);
+                int r = (seed >> 25) & (RandBufSize - 1);
+                sLtpQ14[bufIndex] = Smlawb(ltpPredQ12, _excQ14[randAt + r], randScaleQ14) << 2;
+                bufIndex++;
+            }
+
+            for (int j = 0; j < LtpOrder; j++)
+            {
+                bQ14[j] = (short)(Smulbb(harmGainQ15, bQ14[j]) >> 15);
+            }
+
+            randScaleQ14 = (short)(Smulbb(randScaleQ14, randGainQ15) >> 15);
+            _plcPitchLQ8 = Smlawb(_plcPitchLQ8, _plcPitchLQ8, 655); // 0.01 in Q16
+            _plcPitchLQ8 = Math.Min(_plcPitchLQ8, (18 * SampleRateKHz) << 8);
+            lag = RshiftRound(_plcPitchLQ8, 8);
+        }
+
+        // LPC synthesis, in place after the LPC state, at the last gain.
+        int lpcAt = _ltpMemLength - MaxLpcOrder;
+        _sLpcQ14.CopyTo(sLtpQ14, lpcAt);
+        for (int i = 0; i < FrameLength; i++)
+        {
+            int lpcPredQ10 = _lpcOrder >> 1;
+            for (int j = 0; j < _lpcOrder; j++)
+            {
+                lpcPredQ10 = Smlawb(lpcPredQ10, sLtpQ14[lpcAt + MaxLpcOrder + i - j - 1], aQ12[j]);
+            }
+
+            sLtpQ14[lpcAt + MaxLpcOrder + i] += lpcPredQ10 << 4;
+            frame[i] = (short)Sat16(RshiftRound(Smulww(sLtpQ14[lpcAt + MaxLpcOrder + i], prevGain1Q10), 8));
+        }
+
+        Array.Copy(sLtpQ14, lpcAt + FrameLength, _sLpcQ14, 0, MaxLpcOrder);
+        _plcRandSeed = seed;
+        _plcRandScaleQ14 = randScaleQ14;
+        for (int i = 0; i < 4; i++)
+        {
+            _pitchL[i] = lag;
+        }
+    }
+
+    /// <summary>silk_PLC_glue_frames: a good frame after concealed ones fades in from their energy if louder.</summary>
+    private void GlueFrames(Span<short> frame)
+    {
+        if (_lossCount > 0)
+        {
+            (_plcConcEnergy, _plcConcEnergyShift) = SumSqrShift(frame);
+            _plcLastFrameLost = true;
+            return;
+        }
+
+        if (_plcLastFrameLost)
+        {
+            var (energy, shift) = SumSqrShift(frame);
+            if (shift > _plcConcEnergyShift)
+            {
+                _plcConcEnergy >>= shift - _plcConcEnergyShift;
+            }
+            else if (shift < _plcConcEnergyShift)
+            {
+                energy >>= _plcConcEnergyShift - shift;
+            }
+
+            if (energy > _plcConcEnergy)
+            {
+                int lz = Clz32(_plcConcEnergy) - 1;
+                _plcConcEnergy <<= lz;
+                energy >>= Math.Max(24 - lz, 0);
+                int fracQ24 = _plcConcEnergy / Math.Max(energy, 1);
+                int gainQ16 = SqrtApprox(fracQ24) << 4;
+                int slopeQ16 = (((1 << 16) - gainQ16) / frame.Length) << 2; // 4x steeper: no onset missed after DTX
+                for (int i = 0; i < frame.Length; i++)
+                {
+                    frame[i] = (short)Smulwb(gainQ16, frame[i]);
+                    gainQ16 += slopeQ16;
+                    if (gainQ16 > 1 << 16)
+                    {
+                        break;
+                    }
+                }
+            }
+        }
+
+        _plcLastFrameLost = false;
+    }
+
+    /// <summary>silk_CNG: the comfort noise's estimate kept up in inactive frames, and noise added to concealed ones.</summary>
+    private void ComfortNoise(Span<short> frame)
+    {
+        if (SampleRateKHz != _cngFsKHz)
+        {
+            ResetComfortNoise();
+            _cngFsKHz = SampleRateKHz;
+        }
+
+        if (_lossCount == 0 && _prevSignalType == NoVoiceActivity)
+        {
+            // Smoothed NLSFs, the loudest subframe's excitation, smoothed gains.
+            for (int i = 0; i < _lpcOrder; i++)
+            {
+                _cngSmoothNlsfQ15[i] += (short)Smulwb(_prevNlsfQ15[i] - _cngSmoothNlsfQ15[i], 16348);
+            }
+
+            int maxGain = 0;
+            int loudest = 0;
+            for (int i = 0; i < Subframes; i++)
+            {
+                if (_gainsQ16[i] > maxGain)
+                {
+                    maxGain = _gainsQ16[i];
+                    loudest = i;
+                }
+            }
+
+            Array.Copy(_cngExcBufQ14, 0, _cngExcBufQ14, _subframeLength, (Subframes - 1) * _subframeLength);
+            Array.Copy(_excQ14, loudest * _subframeLength, _cngExcBufQ14, 0, _subframeLength);
+            for (int i = 0; i < Subframes; i++)
+            {
+                _cngSmoothGainQ16 += Smulwb(_gainsQ16[i] - _cngSmoothGainQ16, 4634);
+            }
+        }
+
+        if (_lossCount == 0)
+        {
+            Array.Clear(_cngSynthState, 0, _lpcOrder);
+            return;
+        }
+
+        // Noise from the stored excitation at the smoothed gain, through the smoothed filter, added.
+        int length = frame.Length;
+        var signal = new int[MaxFrameLength + MaxLpcOrder];
+        int mask = 255;
+        while (mask > length)
+        {
+            mask >>= 1;
+        }
+
+        int seed = _cngRandSeed;
+        for (int i = 0; i < length; i++)
+        {
+            seed = Rand(seed);
+            int index = (seed >> 24) & mask;
+            signal[MaxLpcOrder + i] = (short)Sat16(Smulww(_cngExcBufQ14[index], _cngSmoothGainQ16 >> 4));
+        }
+
+        _cngRandSeed = seed;
+        Span<short> aQ12 = stackalloc short[MaxLpcOrder];
+        SilkLpc.NlsfToLpc(aQ12, _cngSmoothNlsfQ15, _lpcOrder);
+        _cngSynthState.CopyTo(signal, 0);
+        for (int i = 0; i < length; i++)
+        {
+            int sumQ6 = _lpcOrder >> 1;
+            for (int j = 0; j < _lpcOrder; j++)
+            {
+                sumQ6 = Smlawb(sumQ6, signal[MaxLpcOrder + i - j - 1], aQ12[j]);
+            }
+
+            signal[MaxLpcOrder + i] += sumQ6 << 4;
+            frame[i] = (short)Sat16(frame[i] + RshiftRound(sumQ6, 6));
+        }
+
+        Array.Copy(signal, length, _cngSynthState, 0, MaxLpcOrder);
+    }
+
+    /// <summary>silk_sum_sqr_shift: the energy of 16-bit samples, right-shifted (by an even count) to fit 31 bits with a spare.</summary>
+    private static (int Energy, int Shift) SumSqrShift(ReadOnlySpan<short> x)
+    {
+        int energy = 0;
+        int shift = 0;
+        int len = x.Length - 1;
+        int i;
+        for (i = 0; i < len; i += 2)
+        {
+            energy += (x[i] * x[i]) + (x[i + 1] * x[i + 1]);
+            if (energy < 0)
+            {
+                // The reference leaves i where it is: the next loop counts this pair again, scaled down.
+                energy = (int)((uint)energy >> 2);
+                shift = 2;
+                break;
+            }
+        }
+
+        for (; i < len; i += 2)
+        {
+            int tmp = (x[i] * x[i]) + (x[i + 1] * x[i + 1]);
+            energy = (int)((uint)energy + ((uint)tmp >> shift));
+            if (energy < 0)
+            {
+                energy = (int)((uint)energy >> 2);
+                shift += 2;
+            }
+        }
+
+        if (i == len)
+        {
+            energy = (int)((uint)energy + ((uint)(x[i] * x[i]) >> shift));
+        }
+
+        if ((energy & 0xC0000000) != 0)
+        {
+            energy = (int)((uint)energy >> 2);
+            shift += 2;
+        }
+
+        return (energy, shift);
     }
 }

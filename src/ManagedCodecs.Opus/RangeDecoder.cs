@@ -22,7 +22,7 @@ internal ref struct RangeDecoder
     /// <summary>Fractional bits of <see cref="TellFrac"/> (RFC 6716 4.1.6: 1/8 bit).</summary>
     public const int BitRes = 3;
 
-    private readonly ReadOnlySpan<byte> _data;
+    private ReadOnlySpan<byte> _data;
     private int _offset;
     private int _endOffset;
     private uint _endWindow;
@@ -241,6 +241,12 @@ internal ref struct RangeDecoder
         Update(fl, Math.Min(fl + fs, 32768), 32768);
         return value;
     }
+
+    /// <summary>
+    /// Takes <paramref name="bytes"/> off the data's end (a redundant CELT frame's, RFC 6716 4.5.1): raw bits come from
+    /// before them, and reads past the rest give zeros.
+    /// </summary>
+    public void Shrink(int bytes) => _data = _data[..^bytes];
 
     /// <summary>Counts every bit of the data as read (a silent CELT frame, 4.3.1): what follows decodes to its defaults.</summary>
     public void SkipToEnd() => _totalBits += (_data.Length * 8) - Tell;

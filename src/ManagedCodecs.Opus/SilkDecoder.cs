@@ -5,7 +5,7 @@ namespace ManagedCodecs.Opus;
 /// <summary>
 /// SILK (RFC 6716 4.2): a packet's frames, mono or mid-side stereo, decoded and resampled to 48 kHz as 16-bit samples
 /// (the reference's silk_Decode, one 10 or 20 ms frame a call). Its LBRR (redundant) frames are read past: they are for
-/// a decoder that lost the packet before, which this one does not conceal from yet.
+/// a decoder that lost the packet before; a lost frame is concealed instead, by the reference's concealment.
 /// </summary>
 internal sealed class SilkDecoder
 {
@@ -46,12 +46,13 @@ internal sealed class SilkDecoder
     }
 
     /// <summary>
-    /// silk_Decode without loss: the next 10 or 20 ms of an Opus frame of <paramref name="payloadMs"/> (10 to 60 ms),
+    /// silk_Decode: the next 10 or 20 ms of an Opus frame of <paramref name="payloadMs"/> (10 to 60 ms),
     /// coded at <paramref name="internalKHz"/> in <paramref name="streamChannels"/> channels, into
     /// <paramref name="output"/> (interleaved, <paramref name="apiChannels"/> channels at 48 kHz). The first call of a
-    /// frame sets <paramref name="newPacket"/>. Returns the samples a channel written.
+    /// frame sets <paramref name="newPacket"/>; a <paramref name="lost"/> frame is concealed (4.4; not normative: the
+    /// reference's concealment), reading nothing. Returns the samples a channel written.
     /// </summary>
-    public int Decode(ref RangeDecoder dec, int internalKHz, int payloadMs, int streamChannels, int apiChannels, bool newPacket, Span<short> output)
+    public int Decode(ref RangeDecoder dec, int internalKHz, int payloadMs, int streamChannels, int apiChannels, bool newPacket, bool lost, Span<short> output)
     {
         var channels = _channels;
         if (newPacket)
@@ -96,7 +97,7 @@ internal sealed class SilkDecoder
         _apiChannels = apiChannels;
         _internalChannels = streamChannels;
 
-        if (channels[0].FramesDecoded == 0)
+        if (!lost && channels[0].FramesDecoded == 0)
         {
             ReadPacketHeader(ref dec, streamChannels);
         }
@@ -105,7 +106,13 @@ internal sealed class SilkDecoder
         Span<int> msPredQ13 = stackalloc int[2];
         bool decodeOnlyMiddle = false;
         int frame = channels[0].FramesDecoded;
-        if (streamChannels == 2)
+        if (streamChannels == 2 && lost)
+        {
+            // A lost frame keeps the last predictors.
+            msPredQ13[0] = _predPrevQ13[0];
+            msPredQ13[1] = _predPrevQ13[1];
+        }
+        else if (streamChannels == 2)
         {
             DecodeStereoPrediction(ref dec, msPredQ13);
             if (!channels[1].VadFlags[frame])
@@ -128,7 +135,16 @@ internal sealed class SilkDecoder
         for (int n = 0; n < streamChannels; n++)
         {
             var samples = _internal[n].AsSpan(2);
-            if (n == 0 || !decodeOnlyMiddle)
+            if (lost && (n == 0 || !_prevDecodeOnlyMiddle))
+            {
+                channels[n].DecodeLost(samples);
+                length = channels[n].FrameLength;
+            }
+            else if (lost)
+            {
+                samples[..length].Clear();
+            }
+            else if (n == 0 || !decodeOnlyMiddle)
             {
                 int frameIndex = channels[0].FramesDecoded - n;
                 int condCoding = frameIndex <= 0
@@ -185,7 +201,20 @@ internal sealed class SilkDecoder
             }
         }
 
-        _prevDecodeOnlyMiddle = decodeOnlyMiddle;
+        if (lost)
+        {
+            // The next good frame's first gain not held near the last one's: the energy can't bounce back up after
+            // losses while it was falling.
+            for (int n = 0; n < _internalChannels; n++)
+            {
+                channels[n].ForgetGain();
+            }
+        }
+        else
+        {
+            _prevDecodeOnlyMiddle = decodeOnlyMiddle;
+        }
+
         return outputLength;
     }
 

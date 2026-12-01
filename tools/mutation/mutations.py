@@ -114,7 +114,7 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~celt-silence"),
     # Anti-collapse (4.3.5): transient frames' empty short blocks filled.
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
-         find="            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);\n", replace="",
+         find="            AntiCollapse(x, collapseMasks, lm, c2, n, start, end, pulses, _rng);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-transient"),
     # Intensity stereo's 180-degree phase shift (RFC 8251 10 lets it go; libopus applies it, and the samples' references
     # with it).
@@ -152,14 +152,47 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
     # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
-         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant[(ch * Short)..], pcm[(ch * (n - Short))..], Short, ch);\n",
+         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant.AsSpan(ch * Short), pcm[(ch * (n - Short))..], Short, ch);\n",
          replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
     # ... and the CELT frame after it continues from the redundant frame's state, not reset.
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
-         find="        bool transition = _prevMode == OpusMode.Silk && !_prevRedundancy;\n",
-         replace="        bool transition = _prevMode == OpusMode.Silk;\n",
+         find="            if (_prevMode is { } last && mode != last && !_prevRedundancy)\n",
+         replace="            if (_prevMode is { } last && mode != last)\n",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
+    # Hybrid (RFC 6716 4.5): no pitch post-filter in a frame starting at band 17, so its bits are not read.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="        if (start == 0 && tell + 16 <= totalBits)\n", replace="        if (tell + 16 <= totalBits)\n",
+         tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~testvector05"),
+    # A hybrid frame's redundant bytes come off the range decoder's end, so CELT's raw bits come from before them.
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="                dec.Shrink(redundancyBytes);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders"),
+    # RFC 8251 9's hybrid folding: the second band folds from the first, though narrower.
+    dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
+         find=" || i == start + 1) && (updateLowband", replace=") && (updateLowband",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
+    # Hybrid to SILK: CELT's upper band fades out through a silent frame (vector 12 switches so).
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            _celt.Decode([0xFF, 0xFF], streamChannels, end, Short, pcm[..(Short * ch)]);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
+    # SILK's concealment, which the reference computes in integers (the RFC encoder's lossy stream, samples/opus-rfc/):
+    # the first good frame's bandwidth expansion after a loss ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="            SilkLpc.BandwidthExpand(_predCoefQ12[0].AsSpan(0, _lpcOrder), BweAfterLossQ16);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... its fade in from the concealed frames' energy ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="        GlueFrames(output[..FrameLength]);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... comfort noise added to concealed frames ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="            frame[i] = (short)Sat16(frame[i] + RshiftRound(sumQ6, 6));\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... and the gain clamp forgotten after a loss.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="                channels[n].ForgetGain();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
 
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them

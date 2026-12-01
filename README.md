@@ -1,7 +1,7 @@
 # ManagedCodecs
 
 Pure managed C# media codecs: no native binaries, Native AOT friendly, and running on WebAssembly too. Decoders for
-MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), AAC LC and HE-AAC, MP3 and Opus (CELT and SILK), with AVI, MP4, Matroska/WebM, raw
+MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), AAC LC and HE-AAC, MP3 and Opus, with AVI, MP4, Matroska/WebM, raw
 AAC (ADTS) and raw MP3 demuxing, every one checked against FFmpeg sample by sample: video **bit-exact**, AAC LC and MP3 within 2^-17 of FFmpeg's float
 output. H.264 decodes
 on several threads if asked, and every decoder has an async API.
@@ -38,7 +38,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Unity` | The netstandard2.1 build for Unity (Mono, IL2CPP): every decoder's sources (and Thumbnails' and Playback's) in one assembly, without the vector paths, 1 to 3.4 times slower on CoreCLR; the `ManagedCodecs.Unity` package (see Unity) |
 | `src/ManagedCodecs.Aac` | `AacDecoder`: AAC LC (mono to 7.1, M/S, intensity, PNS, TNS), within 5e-7 of FFmpeg's float output; HE-AAC (spectral band replication) |
 | `src/ManagedCodecs.Mp3` | `Mp3Decoder`: MPEG audio Layer III at every MPEG-1, MPEG-2 and MPEG-2.5 rate (mono to joint stereo, the bit reservoir), within 2e-6 of FFmpeg's float output |
-| `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus's CELT and SILK modes (RFC 6716, from its prose and its normative reference code), the RFC's test vectors' final ranges and output (SILK's bit-exact), and within one 16-bit step of libopus |
+| `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus in all three modes, CELT, SILK and hybrid (RFC 6716, from its prose and its normative reference code), the RFC's twelve test vectors' final ranges and output (SILK's bit-exact), and within one 16-bit step of libopus |
 | `src/Shared` | Source files linked into several codec projects (the VLC decoder, powers and cosines with the same bits on every runtime) |
 | `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading and HE-AAC's channels) |
 | `tools/ManagedCodecs.Godot` | A Godot 4 (.NET) node that plays a video into an `ImageTexture` and an `AudioStreamGenerator` with `ManagedCodecs.Playback`, as an addon (`addons/managedcodecs/`, a global class) to copy into a game; CI builds it with the Godot .NET SDK, Godot has not run it |
@@ -113,16 +113,16 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   under 2e-6, LAME and shine streams). The MP4 edit list trims the priming (LAME's 1105 samples), Matroska's
   DiscardPadding the end. `MediaPlayer` plays it (In-game video); raw `.mp3` files gapless by their LAME tag (`Mp3Demuxer`);
   AVI's in both its chunk layouts. Not yet: free-format bitrates, Layers I and II (docs/decisions/2026-11-08-mp3-decoder.md).
-- **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): its CELT mode, the music and fullband one (2.5 to 20 ms
-  frames, every bandwidth, mono and stereo with intensity and dual stereo, transients, the pitch post-filter, packets of
-  up to 48 frames), and its SILK mode, the speech one (narrowband, mediumband and wideband, 10 to 60 ms, mono and
-  mid-side stereo, LBRR frames read past), with the switches between them (redundant CELT frames); at 48 kHz, from WebM,
-  Matroska and MP4 (`CodecIds.Opus`; Matroska's codec delay and the MP4 edit list trim the pre-skip). Checked as RFC
-  6716 defines conformance: RFC 8251's CELT and SILK test vectors (01 to 04, 07 to 09, 11) end every packet at the
-  encoder's final range and pass `opus_compare`; SILK's output is the reference decoder's bit for bit, CELT's within one
-  16-bit step; every sample of libopus's samples is within one 16-bit step of its output. Not yet: hybrid (SILK and
-  CELT together: `NotSupportedException` by name), SILK's loss concealment, RTP, Ogg, more than two channels;
-  `MediaPlayer` and `LivePlayer` skip it until hybrid (docs/decisions/2026-11-29-opus-decoder.md).
+- **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): all three modes. CELT, the music and fullband one (2.5 to
+  20 ms frames, every bandwidth, mono and stereo with intensity and dual stereo, transients, the pitch post-filter,
+  packets of up to 48 frames); SILK, the speech one (narrowband, mediumband and wideband, 10 to 60 ms, mono and mid-side
+  stereo, LBRR frames read past); hybrid (SILK below 8 kHz, CELT above); the switches between them (redundant CELT
+  frames) and lost packets concealed (SILK's concealment and comfort noise the reference's). At 48 kHz, from WebM,
+  Matroska and MP4 (`CodecIds.Opus`; Matroska's codec delay and the MP4 edit list trim the pre-skip); `MediaPlayer`
+  and `AudioPlayer` play it. Checked as RFC 6716 defines conformance: RFC 8251's twelve test vectors end every packet at the encoder's
+  final range, pass `opus_compare` and come out within one 16-bit step of the reference decoder's output (SILK's bit
+  for bit, and a lossy SILK stream's too); every sample of libopus's samples is within one 16-bit step of its output.
+  Not yet: RTP (`LivePlayer`), Ogg, more than two channels (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
   1, 3, 6 and 7 and WAVE_FORMAT_EXTENSIBLE), QuickTime ('raw ', 'sowt', 'twos', 'in24', 'in32', 'fl32', 'fl64',
@@ -137,8 +137,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   and 4-bit IMA and Microsoft ADPCM, which `PcmDecoder`, `ImaAdpcmDecoder` and `MsAdpcmDecoder` decode exactly as
   FFmpeg, others by their format tag such as `0x0031` for GSM 6.10; docs/decisions/2026-11-08-avi-audio.md), MP4 (video and audio tracks, fragmented files too, edit lists of several edits),
   Matroska and WebM (video and audio tracks, every kind of lacing, BlockGroups, live files of unknown size, header
-  stripping and zlib, the display rotation, DiscardPadding; VP9, AV1, Opus and other codecs this library doesn't decode
-  by their Codec IDs; MP3 as `CodecIds.Mp3` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
+  stripping and zlib, the display rotation, DiscardPadding; VP9, AV1 and other codecs this library doesn't decode
+  by their Codec IDs; MP3 and Opus as `CodecIds.Mp3` and `CodecIds.Opus` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
   tag, as FFmpeg's), `.wav` files (`WavDemuxer`: PCM, IMA ADPCM and MP3, packets as FFmpeg's, seeking by packet), MXF
   (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, H.264 and PCM decoded, ProRes, DNxHR and MPEG-2 named; issue #469) and raw H.264 (`.h264`,
   `.264`: access units as FFmpeg's parser cuts them, timed by the SPS's VUI, seeking to IDR pictures;
@@ -149,7 +149,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
-- Opus: hybrid and SILK's concealment (slice 3), RTP for `LivePlayer` (4), Ogg and multichannel (5): docs/decisions/2026-11-29-opus-decoder.md.
+- Opus: RTP for `LivePlayer` (slice 4), Ogg and multichannel (5): docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
@@ -495,8 +495,8 @@ while (player.TakeAudio() is { } audio) { /* audio.Samples at audio.SampleRate t
   FFmpeg's scaler (tools/ManagedCodecs.MonoGame.Sample/README.md); the fast path is checked against the formula on random
   samples of every 8-bit layout.
 - **Speed:** on 4 vCPUs at 2.1 GHz, 1080p24 and 1080p30 keep up, decoding and conversion included (mcplay's README).
-- **Audio it doesn't decode** (Opus, Vorbis, GSM 6.10, ...; AAC, MP3, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
-  `SkippedAudioCodec` names it (the container's Codec ID, such as `A_OPUS`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
+- **Audio it doesn't decode** (Vorbis, AC-3, GSM 6.10, ...; AAC, MP3, Opus, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
+  `SkippedAudioCodec` names it (the container's Codec ID, such as `A_AC3`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
   mcplay samples print one.
 - **Not a media player:** no seeking and no clock of its own (pause by stopping the clock you pass); `Loop` plays the
   file again from its start, its frames' times running on.

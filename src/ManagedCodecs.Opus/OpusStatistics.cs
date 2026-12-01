@@ -35,6 +35,9 @@ internal sealed class OpusStatistics
     /// <summary>Packets with padding (code 3).</summary>
     public int PaddedPackets { get; set; }
 
+    /// <summary>Hybrid frames (SILK below 8 kHz, CELT above).</summary>
+    public int HybridFrames { get; set; }
+
     /// <summary>SILK frames (10 to 60 ms each).</summary>
     public int SilkFrames { get; set; }
 

@@ -19,7 +19,7 @@ public class MediaPlayerTests
     // Long enough for a loaded CI runner; a frame of these samples decodes in well under a millisecond.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(30);
 
-    public static TheoryData<string> Samples() => ["h264-audio-edits.mp4", "testsrc-420.avi", "h264-mp3.mp4", "mkv-h264-mp3.mkv"];
+    public static TheoryData<string> Samples() => ["h264-audio-edits.mp4", "testsrc-420.avi", "h264-mp3.mp4", "mkv-h264-mp3.mkv", "mkv-h264-opus.mkv"];
 
     // Audio in AVI: MP3 a frame a chunk and in the CBR layout, and AAC. (FFmpeg's muxer drops their second video frame
     // while interleaving the audio, so they are not for the tests that tick at the first frames' spacing.)
@@ -104,11 +104,12 @@ public class MediaPlayerTests
     }
 
     /// <summary>
-    /// Audio it doesn't decode plays as none and is named, for the engines' warning: Opus in Matroska. AAC and MP3 (in MP4,
-    /// QuickTime's '.mp3' entry and Matroska) play, and they and a file without audio name nothing.
+    /// Audio it doesn't decode plays as none and is named, for the engines' warning: AC-3 in Matroska (its Codec ID). AAC,
+    /// MP3 (in MP4, QuickTime's '.mp3' entry and Matroska) and Opus play, and they and a file without audio name nothing.
     /// </summary>
     [Theory]
-    [InlineData("mkv-h264-opus.mkv", CodecIds.Opus, false)]
+    [InlineData("mkv-h264-ac3.mkv", "A_AC3", false)]
+    [InlineData("mkv-h264-opus.mkv", null, true)]
     [InlineData("h264-mp3.mp4", null, true)]
     [InlineData("h264-mp3-mov.mp4", null, true)]
     [InlineData("mkv-h264-mp3.mkv", null, true)]
@@ -378,6 +379,7 @@ public class MediaPlayerTests
         {
             { Codec: CodecIds.Aac } audio => new AacDecoder(audio),
             { Codec: CodecIds.Mp3 } audio => new Mp3Decoder(audio),
+            { Codec: CodecIds.Opus } audio => new ManagedCodecs.Opus.OpusDecoder(audio),
             { Codec: CodecIds.AdpcmImaWav } audio => new ImaAdpcmDecoder(audio),
             { Codec: CodecIds.AdpcmMs } audio => new MsAdpcmDecoder(audio),
             { Codec: CodecIds.AdpcmG726 } audio => new G726Decoder(audio),

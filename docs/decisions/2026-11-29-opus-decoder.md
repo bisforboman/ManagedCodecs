@@ -118,3 +118,23 @@ What came of it:
   SILK guards against wrapping (6, 7) are in, but no valid stream reaches them.
 - **Tables** come from the RFC's code by `tools/opus-silk-tables.py`; the bit-exact vectors check every one a stream
   reaches.
+
+## Outcome of slice 3 (2026-12-01)
+
+**Done: hybrid, concealment, and the players.**
+
+- **Hybrid** (RFC 6716 4.5): SILK at 16 kHz, then CELT from band 17 on the same range decoder, no pitch post-filter;
+  the redundancy flag and length (4.5.1), the redundant bytes taken off the decoder's end before CELT's raw bits; the
+  silent CELT frame that fades CELT out at a switch from hybrid to SILK; RFC 8251 9's hybrid folding. All twelve RFC
+  8251 vectors pass: every final range, `opus_compare`, and within one 16-bit step of the reference output.
+- **Concealment** (4.4, not normative): SILK's is the reference's (silk/PLC.c and CNG.c: pitch repetition from the last
+  good frame, a noise of its own excitation, comfort noise, the glue into the next good frame and that frame's
+  bandwidth expansion), integer like the rest of SILK, so a SILK stream with lost packets from RFC 6716's encoder
+  decodes to the reference decoder's output bit for bit. CELT's stays the fading overlap of slice 1, not the
+  reference's pitch-based concealment: a lossy CELT or hybrid stream differs from the reference there, which
+  conformance allows. A lost frame is concealed by the last frame's mode; a switch without a redundant frame fades
+  from that concealment.
+- **Players:** `MediaPlayer` and `AudioPlayer` play Opus of one or two channels (Playback depends on the Opus package
+  now); `SkippedAudioCodec` names what still isn't decoded (AC-3, Vorbis). `LivePlayer` waits for slice 4 (RTP).
+- **Not yet:** LBRR frames used to recover a lost packet (in-band FEC needs the next packet before the lost one is
+  played: a player's job, with a packet's delay), CELT's pitch-based concealment.

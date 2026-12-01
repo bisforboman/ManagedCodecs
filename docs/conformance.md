@@ -2138,27 +2138,32 @@ every base run): about 0.9% of the frame. `h264-high-default.mp4` (I, P and B) m
 
 ## Opus
 
-`OpusDecoder` (ManagedCodecs.Opus), CELT and SILK so far (docs/decisions/2026-11-29-opus-decoder.md). Conformance as
-RFC 6716 defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and the range
-decoder's final state after each packet equal to the encoder's.
+`OpusDecoder` (ManagedCodecs.Opus), all three modes: CELT, SILK and hybrid (docs/decisions/2026-11-29-opus-decoder.md).
+Conformance as RFC 6716 defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and
+the range decoder's final state after each packet equal to the encoder's.
 
-- **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): 01, 07 and 11, the CELT-only
-  ones (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding); 02, 03 and 04, the SILK-only
-  ones (narrowband, mediumband, wideband; 10 to 60 ms, mono and stereo); 08 and 09, SILK then CELT. Every packet ends at
-  the encoder's final range and each passes `opus_compare` (01, 07, 11: 99.9, 99.8 and 99.8%, where RFC 6716's own
-  decoder scores 99.8, 99.6 and 99.7). SILK is integer and its resampler the reference's, so 02 to 04 are the `.dec`
-  reference bit for bit; the others within one 16-bit step of it (with intensity stereo's phase shift, as libopus
-  decodes), over 99.9% of the samples equal. Vector 12's SILK packets before its first hybrid one (narrowband,
-  mediumband and wideband in turn) are the reference's bit for bit too.
+- **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): all twelve. 01, 07 and 11 are
+  CELT only (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding); 02, 03 and 04 SILK only
+  (narrowband, mediumband, wideband; 10 to 60 ms, mono and stereo); 05 and 06 hybrid (super-wideband and fullband);
+  08 and 09 SILK then CELT; 10 CELT and hybrid in turn; 12 SILK and hybrid in turn. Every packet ends at the encoder's
+  final range and each passes `opus_compare` (01, 07, 11: 99.9, 99.8 and 99.8%, where RFC 6716's own decoder scores
+  99.8, 99.6 and 99.7). SILK is integer and its resampler the reference's, so 02 to 04 are the `.dec` reference bit
+  for bit, as are vector 12's 386 SILK packets before its first hybrid one; the others within one 16-bit step of it
+  (with intensity stereo's phase shift, as libopus decodes).
 - **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
   constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
-  ranges, and the splice within one step.
-- **libopus** (`OpusConformanceTests`): 28 samples of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
-  60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame) and FFmpeg's own encoder, in WebM,
+  ranges, and the splice within one step. A SILK splice (60 ms stereo packets with mid-only frames, 20 ms mono ones at
+  the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
+  falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
+  next good frame included.
+- **libopus** (`OpusConformanceTests`): 31 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
+  60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
+  super-wideband, 10 and 20 ms, switching to CELT) and FFmpeg's own encoder, in WebM,
   Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are
   16-bit: every difference measured 2^-16, their rounding, plus about 1e-7).
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
-  tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, redundant frames among them); the
+  tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, hybrid and redundant frames among
+  them); the
   packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on small codebooks; the FFT
   against its definition; malformed and cut packets end in `InvalidDataException`.
 - **SILK's parts** (`SilkUnitTests`): the fixed-point steps against 64-bit arithmetic, the approximate divisions,
@@ -2170,10 +2175,15 @@ decoder's final state after each packet equal to the encoder's.
 - **Mutations**: Matroska's codec delay, the silence flag, anti-collapse, the phase shift, dual stereo's end at the
   intensity band, a mono frame's energy prediction after stereo; SILK's side channel reset after mid-only frames, the
   side frame's coding after a skipped one, the resamplers at mono-stereo switches, LBRR frames read past, the fade into
-  a redundant CELT frame and the CELT state kept after it, each caught.
+  a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
+  range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
+  expansion, glue, comfort noise and forgotten gain clamp, each caught.
+- **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
-  reaches them), a lost packet's concealment (not normative; a fading overlap after CELT, silence after SILK), the
-  fade at a switch without a redundant frame (from a concealment), more than two channels.
+  reaches them); CELT's concealment of a lost packet (not normative; a fading overlap here, not the reference's pitch
+  repetition, so a lossy CELT or hybrid stream differs from the reference decoder there) and the fade at a switch
+  without a redundant frame, which starts from a concealment; LBRR frames used to recover a lost packet (read past
+  only); more than two channels.
 
 ## AAC
 

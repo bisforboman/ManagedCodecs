@@ -17,6 +17,12 @@
 #     (-forcemono: stereo to mono at the same internal rate, the right channel through its own resampler), then stereo
 #     again; and the reference decoder's output. The vectors switch channels only with other changes, and libopus's
 #     encoder writes no such stereo packets at these rates.
+#   silk-loss.bit and .dec: SILK with packets lost (zero-length, as opus_demo marks them): 20 ms wideband stereo, then
+#     10 ms narrowband mono, then a loud tone that drops to a quiet one in wideband mono (the three packets at the drop
+#     lost: the next good frame's gain is not held near the loud one's; with two, the encoder's own limit on a first
+#     gain's fall keeps it within the clamp), 18 of 302 packets dropped, alone and in runs of up to four, and the
+#     reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
+#     for sample, with comfort noise, the glue into the next good frame and that frame's bandwidth expansion.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=samples/opus-rfc
@@ -52,4 +58,25 @@ ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3)|if(between(t\,0.25\,0.75)\
 "$demo" -e voip 48000 2 12000 -bandwidth WB -forcemono "$tmp/speech.pcm" "$tmp/silk-mono.bit" > /dev/null 2>&1
 cat "$tmp/silk-stereo.bit" "$tmp/silk-mono.bit" "$tmp/silk-stereo.bit" > "$out/silk-switch.bit"
 "$demo" -d 48000 2 "$out/silk-switch.bit" "$out/silk-switch.dec" > /dev/null 2>&1
+"$demo" -e voip 48000 2 24000 -bandwidth WB "$tmp/speech.pcm" "$tmp/loss-stereo.bit" > /dev/null 2>&1
+"$demo" -e voip 48000 1 12000 -bandwidth NB -framesize 10 "$tmp/speech.pcm" "$tmp/loss-mono.bit" > /dev/null 2>&1
+ff -f lavfi -i "aevalsrc=(0.5*lt(t\,0.5)+0.003)*sin(2*PI*300*t):d=1:s=48000" -f s16le -ac 1 "$tmp/drop.pcm"
+"$demo" -e voip 48000 1 16000 -bandwidth WB "$tmp/drop.pcm" "$tmp/loss-drop.bit" > /dev/null 2>&1
+# The three streams, then the dropped packets' lengths and final ranges set to 0.
+python3 -I -c '
+import struct, sys
+packets = []
+for path in sys.argv[1:4]:
+    d = open(path, "rb").read()
+    p = 0
+    while p < len(d):
+        n = struct.unpack(">I", d[p:p + 4])[0]
+        packets.append(d[p:p + 8 + n])
+        p += 8 + n
+drop = {3, 10, 11, 12, 20, 33, 34, 51, 60, 61, 62, 63, 80, 81, 95, 252 + 24, 252 + 25, 252 + 26}
+with open(sys.argv[4], "wb") as f:
+    for i, packet in enumerate(packets):
+        f.write(struct.pack(">II", 0, 0) if i in drop else packet)
+' "$tmp/loss-stereo.bit" "$tmp/loss-mono.bit" "$tmp/loss-drop.bit" "$out/silk-loss.bit"
+"$demo" -d 48000 2 "$out/silk-loss.bit" "$out/silk-loss.dec" > /dev/null 2>&1
 ls -l "$out"

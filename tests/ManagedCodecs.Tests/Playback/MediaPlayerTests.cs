@@ -379,6 +379,7 @@ public class MediaPlayerTests
         {
             { Codec: CodecIds.Aac } audio => new AacDecoder(audio),
             { Codec: CodecIds.Mp3 } audio => new Mp3Decoder(audio),
+            { Codec: CodecIds.Opus } audio => new ManagedCodecs.Opus.OpusDecoder(audio),
             { Codec: CodecIds.AdpcmImaWav } audio => new ImaAdpcmDecoder(audio),
             { Codec: CodecIds.AdpcmMs } audio => new MsAdpcmDecoder(audio),
             { Codec: CodecIds.AdpcmG726 } audio => new G726Decoder(audio),

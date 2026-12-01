@@ -2153,7 +2153,7 @@ the range decoder's final state after each packet equal to the encoder's.
 - **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
   constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
   ranges, and the splice within one step.
-- **libopus** (`OpusConformanceTests`): 31 samples of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
+- **libopus** (`OpusConformanceTests`): 31 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT) and FFmpeg's own encoder, in WebM,
   Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are

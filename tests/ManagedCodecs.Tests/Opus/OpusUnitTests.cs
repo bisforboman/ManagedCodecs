@@ -79,7 +79,7 @@ public class OpusUnitTests
     [Fact]
     public void TheSamplesAndVectorsReachEveryTool()
     {
-        var all = TestSamples.WithReference(".opus.f32").Where(OpusConformanceTests.IsDecodable).Select(DecodeSample).ToList();
+        var all = TestSamples.WithReference(".opus.f32").Where(OpusConformanceTests.IsOpus).Select(DecodeSample).ToList();
         if (all.Count == 0)
         {
             return;
@@ -274,13 +274,6 @@ public class OpusUnitTests
     }
 
     [Fact]
-    public void RefusesHybridPacketsByName()
-    {
-        var decoder = new OpusDecoder(1);
-        Assert.Throws<NotSupportedException>(() => decoder.Decode([13 << 3, 0, 0]));
-    }
-
-    [Fact]
     public void DecodesASilkPacketOfEachFrameSize()
     {
         // Configurations 8 to 11: wideband SILK of 10, 20, 40 and 60 ms (a frame of zero bytes past the TOC decodes too).
@@ -326,7 +319,7 @@ public class OpusUnitTests
         Assert.Equal((1, 2, 312, 48000u, (short)-256, 0), (head[8], head[9], BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(10)), BinaryPrimitives.ReadUInt32LittleEndian(head.AsSpan(12)), BinaryPrimitives.ReadInt16LittleEndian(head.AsSpan(16)), head[18]));
     }
 
-    /// <summary>Random and cut-short packets: only InvalidDataException comes out (or NotSupportedException for hybrid).</summary>
+    /// <summary>Random and cut-short packets: only InvalidDataException comes out.</summary>
     [Fact]
     public void MalformedInputThrowsOnlyInvalidData()
     {
@@ -341,9 +334,6 @@ public class OpusUnitTests
                 decoder.Decode(packet);
             }
             catch (InvalidDataException)
-            {
-            }
-            catch (NotSupportedException)
             {
             }
         }

@@ -351,8 +351,8 @@ public sealed class OpusDecoder : IAudioDecoder
         short[]? silk = null;
         if (mode != OpusMode.Celt)
         {
-            // SILK conceals at least 10 ms a call, as many calls as the frame takes.
-            silk = new short[n * Channels];
+            // SILK conceals at least 10 ms a call, as many calls as the frame takes: past a shorter frame's end, unused.
+            silk = new short[Math.Max(n, 480) * Channels];
             var none = new RangeDecoder(default);
             int payloadMs = Math.Max(10, n / 48);
             for (int decoded = 0; decoded < n;)

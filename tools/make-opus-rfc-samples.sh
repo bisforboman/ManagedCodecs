@@ -18,9 +18,10 @@
 #     again; and the reference decoder's output. The vectors switch channels only with other changes, and libopus's
 #     encoder writes no such stereo packets at these rates.
 #   silk-loss.bit and .dec: SILK with packets lost (zero-length, as opus_demo marks them): 20 ms wideband stereo, then
-#     10 ms narrowband mono, then a loud tone that drops to a quiet one in wideband mono (the two packets at the drop
-#     lost: the next good frame's gain is not held near the loud one's), 17 of 302 packets dropped, alone and in runs
-#     of up to four, and the reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
+#     10 ms narrowband mono, then a loud tone that drops to a quiet one in wideband mono (the three packets at the drop
+#     lost: the next good frame's gain is not held near the loud one's; with two, the encoder's own limit on a first
+#     gain's fall keeps it within the clamp), 18 of 302 packets dropped, alone and in runs of up to four, and the
+#     reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
 #     for sample, with comfort noise, the glue into the next good frame and that frame's bandwidth expansion.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -72,7 +73,7 @@ for path in sys.argv[1:4]:
         n = struct.unpack(">I", d[p:p + 4])[0]
         packets.append(d[p:p + 8 + n])
         p += 8 + n
-drop = {3, 10, 11, 12, 20, 33, 34, 51, 60, 61, 62, 63, 80, 81, 95, 252 + 24, 252 + 25}
+drop = {3, 10, 11, 12, 20, 33, 34, 51, 60, 61, 62, 63, 80, 81, 95, 252 + 24, 252 + 25, 252 + 26}
 with open(sys.argv[4], "wb") as f:
     for i, packet in enumerate(packets):
         f.write(struct.pack(">II", 0, 0) if i in drop else packet)

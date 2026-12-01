@@ -2152,7 +2152,10 @@ the range decoder's final state after each packet equal to the encoder's.
   (with intensity stereo's phase shift, as libopus decodes).
 - **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
   constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
-  ranges, and the splice within one step.
+  ranges, and the splice within one step. A SILK splice (60 ms stereo packets with mid-only frames, 20 ms mono ones at
+  the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
+  falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
+  next good frame included.
 - **libopus** (`OpusConformanceTests`): 31 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT) and FFmpeg's own encoder, in WebM,

@@ -11,6 +11,12 @@
 #     stereo again (spliced; a packet's final range depends on its own bytes alone), and the reference decoder's output,
 #     48 kHz stereo 16-bit: a mono frame after stereo predicts its energies from the louder channel's (RFC 6716
 #     4.3.2.1), which no vector reaches (07 switches once, to stereo) nor libopus's encoder does at a constant rate.
+#   silk-switch.bit and .dec: wideband SILK, 60 ms stereo packets at 29 kbit/s, where some frames are mid-only (below
+#     29 kbit/s the RFC's encoder codes every one so, above 30 none): a side frame after mid-only ones in a packet
+#     restarts the side's prediction and codes its first gain without LTP scaling. Then 20 ms mono packets
+#     (-forcemono: stereo to mono at the same internal rate, the right channel through its own resampler), then stereo
+#     again; and the reference decoder's output. The vectors switch channels only with other changes, and libopus's
+#     encoder writes no such stereo packets at these rates.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=samples/opus-rfc
@@ -39,4 +45,11 @@ ff -f lavfi -i "sine=frequency=500:duration=0.3:sample_rate=48000" -f s16le -ac 
 python3 -I -c 'import struct, sys; d = open(sys.argv[1], "rb").read(); n = struct.unpack(">I", d[:4])[0]; open(sys.argv[2], "wb").write(d[8 + n:])' "$tmp/mono.bit" "$tmp/mono-inter.bit"
 cat "$tmp/stereo.bit" "$tmp/mono-inter.bit" "$tmp/stereo.bit" > "$out/celt-switch.bit"
 "$demo" -d 48000 2 "$out/celt-switch.bit" "$out/celt-switch.dec" > /dev/null 2>&1
+v="(0.3*sin(2*PI*(140+20*sin(2*PI*3*t))*t)+0.2*sin(2*PI*2*(140+20*sin(2*PI*3*t))*t))"
+ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3)|if(between(t\,0.25\,0.75)\,$v*gt(sin(2*PI*1.5*t)\,-0.3)\,0.25*sin(2*PI*(180+30*sin(2*PI*2*t))*t)):d=1:s=48000" \
+  -f s16le -ac 2 "$tmp/speech.pcm"
+"$demo" -e voip 48000 2 29000 -bandwidth WB -framesize 60 "$tmp/speech.pcm" "$tmp/silk-stereo.bit" > /dev/null 2>&1
+"$demo" -e voip 48000 2 12000 -bandwidth WB -forcemono "$tmp/speech.pcm" "$tmp/silk-mono.bit" > /dev/null 2>&1
+cat "$tmp/silk-stereo.bit" "$tmp/silk-mono.bit" "$tmp/silk-stereo.bit" > "$out/silk-switch.bit"
+"$demo" -d 48000 2 "$out/silk-switch.bit" "$out/silk-switch.dec" > /dev/null 2>&1
 ls -l "$out"

@@ -92,3 +92,29 @@ decisions below (2026-11-29).
   the start, as libavformat does.
 - **Not yet in the players:** `MediaPlayer` and `LivePlayer` still skip Opus. A stream that switches to SILK would fail
   in them until slice 3.
+
+## Outcome of slice 2 (2026-11-30)
+
+**Done: SILK.** Narrowband, mediumband and wideband, 10 to 60 ms, mono and mid-side stereo, written from RFC 6716 4.2
+with its code read as the RFC's text. The owner decided two things first (2026-11-30):
+
+- **The resampler is the reference's**, written from RFC 6716's code (silk/resampler*.c, with RFC 8251 5's buffer
+  correction): RFC 6716 4.2.9 leaves resampling to the implementation, but with the reference's, SILK's output is the
+  reference decoder's bit for bit. Every ratio to 48 kHz takes the same path (2x all-pass upsampling, then a 12-phase
+  FIR), so only that path is written. README's License section says so.
+- **SILK whole, then hybrid**: this slice is SILK in every bandwidth and frame size; hybrid stays slice 3.
+
+What came of it:
+
+- **Bit-exact.** SILK is integer in the reference's float build too: vectors 02, 03 and 04 decode to their `.dec`
+  references sample for sample, and vector 12's SILK packets before its first hybrid one (three bandwidths in turn).
+  Every packet of 02 to 04 and 08 and 09 ends at the encoder's final range.
+- **Mode switches** are here, as far as they need no SILK concealment: the redundant CELT frames (4.5.1) in both
+  directions, CELT's state kept after a SILK-to-CELT redundant frame, and SILK reset after CELT. Vectors 08 and 09
+  (SILK, then CELT) pass. A switch without a redundant frame fades from a concealment (4.5.2, not normative): CELT's
+  fading overlap, or silence where SILK's concealment would be.
+- **Not yet:** SILK's packet loss concealment and comfort noise (a lost packet after SILK is silence; without loss they
+  change nothing, so the vectors don't see them), LBRR frames used for a lost packet (read past), hybrid. RFC 8251's
+  SILK guards against wrapping (6, 7) are in, but no valid stream reaches them.
+- **Tables** come from the RFC's code by `tools/opus-silk-tables.py`; the bit-exact vectors check every one a stream
+  reaches.

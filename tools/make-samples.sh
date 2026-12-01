@@ -813,6 +813,21 @@ celt "$opusnoise" opus-celt.mp4 -ac 2 -b:a 96k
 # FFmpeg's own encoder, stereo and mono, in Matroska and MP4.
 ff -f lavfi -i "$opusnoise" -ac 2 -c:a opus -strict -2 -b:a 96k samples/opus-ffmpeg-stereo.mkv
 ff -f lavfi -i "$opustones" -ac 1 -c:a opus -strict -2 -b:a 48k samples/opus-ffmpeg-mono.mp4
+# Opus's SILK mode (slice 2): libopus with -application voip at speech rates, a voiced signal (harmonics of a gliding
+# pitch, gated: voiced, unvoiced and inactive frames). -cutoff picks the bandwidth, so the internal rate.
+opusspeech="aevalsrc=(0.3*sin(2*PI*(140+20*sin(2*PI*3*t))*t)+0.2*sin(2*PI*2*(140+20*sin(2*PI*3*t))*t)+0.1*sin(2*PI*3*(140+20*sin(2*PI*3*t))*t))*gt(sin(2*PI*1.5*t)\,-0.3)|(0.25*sin(2*PI*(180+30*sin(2*PI*2*t))*t)+0.15*sin(2*PI*3*(180+30*sin(2*PI*2*t))*t))*gt(sin(2*PI*1.1*t)\,-0.2):d=2:s=48000"
+silk() { ff -f lavfi -i "$opusspeech" "${@:2}" -c:a libopus -application voip "samples/$1"; }
+# Narrowband and mediumband (8 and 12 kHz, LPC order 10), mono: libopus codes a stereo input in mono at these rates.
+silk opus-silk-nb.webm -ac 2 -b:a 12k -cutoff 4000
+silk opus-silk-mb.webm -ac 2 -b:a 12k -cutoff 6000
+# Wideband stereo (16 kHz, order 16): mid-side prediction, mid-only frames where the side is silent.
+silk opus-silk-wb-stereo.webm -ac 2 -b:a 20k -cutoff 8000
+# 10 ms frames (two subframes), and 40 and 60 ms packets (two and three SILK frames in one range-coded frame).
+for ms in 10 40 60; do silk "opus-silk-${ms}ms.webm" -ac 1 -b:a 12k -cutoff 8000 -frame_duration "$ms"; done
+# In-band FEC: LBRR frames in each packet (read past without loss).
+silk opus-silk-fec.webm -ac 1 -b:a 24k -cutoff 8000 -fec 1 -packet_loss 20
+# SILK, then CELT as the rate allows: a switch with a redundant CELT frame (RFC 6716 4.5.1).
+silk opus-silk-to-celt.webm -ac 2 -b:a 28k -cutoff 8000
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,

@@ -125,7 +125,7 @@ internal ref struct RangeDecoder
     }
 
     /// <summary>ec_dec_icdf (4.1.3.3): a symbol from an inverse cumulative table, its total 2^<paramref name="ftb"/>.</summary>
-    public int Icdf(ReadOnlySpan<byte> icdf, int ftb)
+    public int Icdf(scoped ReadOnlySpan<byte> icdf, int ftb)
     {
         uint s = _range;
         uint d = _value;

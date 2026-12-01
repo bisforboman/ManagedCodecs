@@ -61,6 +61,28 @@ internal sealed class CeltDecoder
         Array.Fill(_oldLogE2, -28f);
     }
 
+    /// <summary>OPUS_RESET_STATE: the state of a new decoder (at a mode switch, RFC 6716 4.5.2).</summary>
+    public void Reset()
+    {
+        foreach (var memory in _decodeMem)
+        {
+            Array.Clear(memory);
+        }
+
+        Array.Clear(_oldBandE);
+        Array.Clear(_backgroundLogE);
+        Array.Clear(_preemphMem);
+        Array.Fill(_oldLogE, -28f);
+        Array.Fill(_oldLogE2, -28f);
+        _rng = 0;
+        _postfilterPeriod = 0;
+        _postfilterPeriodOld = 0;
+        _postfilterGain = 0;
+        _postfilterGainOld = 0;
+        _postfilterTapset = 0;
+        _postfilterTapsetOld = 0;
+    }
+
     /// <summary>The range decoder's final state after the last frame (the reference's final range, for tests).</summary>
     public uint FinalRange { get; private set; }
 

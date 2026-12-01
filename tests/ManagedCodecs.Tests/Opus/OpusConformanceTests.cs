@@ -6,7 +6,7 @@ namespace ManagedCodecs.Tests.Opus;
 /// <summary>
 /// Decodes the Opus track of every sample with a name.opus.f32 reference (libopus's float output through FFmpeg, every
 /// packet whole) and name.opus.trim.f32 (the pre-skip dropped, as FFmpeg gives it), and compares sample values. Samples
-/// with SILK or hybrid packets (FFmpeg's own Opus samples at libopus's default application) wait for slice 2.
+/// with hybrid packets (libopus's default application at speech rates) wait for slice 3.
 /// </summary>
 /// <remarks>
 /// Both decoders are float implementations of one normative algorithm, whose integer decisions (energies' quantization,
@@ -19,9 +19,9 @@ public class OpusConformanceTests
 {
     private const double Tolerance = 1.0 / (1 << 15);
 
-    public static TheoryData<string> Samples() => new(TestSamples.WithReference(".opus.f32").Where(IsCelt));
+    public static TheoryData<string> Samples() => new(TestSamples.WithReference(".opus.f32").Where(IsDecodable));
 
-    public static TheoryData<string> TrimmedSamples() => new(TestSamples.WithReference(".opus.trim.f32").Where(IsCelt));
+    public static TheoryData<string> TrimmedSamples() => new(TestSamples.WithReference(".opus.trim.f32").Where(IsDecodable));
 
     /// <summary>Every packet decoded whole: every sample as libopus's, no more and no fewer.</summary>
     [Theory]
@@ -71,12 +71,13 @@ public class OpusConformanceTests
     }
 
     /// <summary>Whether every packet of a sample's Opus track is CELT (TOC configurations 16 to 31).</summary>
-    internal static bool IsCelt(string sampleName)
+    /// <summary>Whether a sample's packets are CELT or SILK only: hybrid ones wait for slice 3.</summary>
+    internal static bool IsDecodable(string sampleName)
     {
         using var demuxer = Demuxer.Open(TestSamples.PathOf(sampleName));
         var audio = demuxer.Audio;
         return audio is not null && audio.Codec == CodecIds.Opus
-            && demuxer.ReadPackets().Where(p => p.StreamIndex == audio.StreamIndex).All(p => p.Data.Length == 0 || p.Data.Span[0] >> 3 >= 16);
+            && demuxer.ReadPackets().Where(p => p.StreamIndex == audio.StreamIndex).All(p => p.Data.Length == 0 || p.Data.Span[0] >> 3 is < 12 or >= 16);
     }
 
     /// <summary>The largest difference of <paramref name="frame"/> from the reference's samples at <paramref name="position"/>.</summary>

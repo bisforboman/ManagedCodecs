@@ -34,4 +34,25 @@ internal sealed class OpusStatistics
 
     /// <summary>Packets with padding (code 3).</summary>
     public int PaddedPackets { get; set; }
+
+    /// <summary>SILK frames (10 to 60 ms each).</summary>
+    public int SilkFrames { get; set; }
+
+    /// <summary>SILK frames by bandwidth: narrowband, mediumband, wideband.</summary>
+    public int[] SilkBandwidths { get; } = new int[3];
+
+    /// <summary>SILK frames by signal type: inactive, unvoiced, voiced.</summary>
+    public int[] SilkSignalTypes { get; } = new int[3];
+
+    /// <summary>SILK LBRR (redundant, lower-rate) frames read past.</summary>
+    public int LbrrFrames { get; set; }
+
+    /// <summary>Stereo SILK frames with the mid channel alone coded.</summary>
+    public int MidOnlyFrames { get; set; }
+
+    /// <summary>Redundant CELT frames at mode switches (RFC 6716 4.5.1).</summary>
+    public int RedundantFrames { get; set; }
+
+    /// <summary>Mode switches without a redundant frame, faded from a concealment (4.5.2).</summary>
+    public int Transitions { get; set; }
 }

@@ -116,12 +116,26 @@ public class DownmixTests
 
         Assert.Null(player.Error);
         Assert.Equal(expected.Length, played.Count);
+
+        // Opus's decoder is within one 16-bit step of libopus's a channel (OpusConformanceTests), which the downmix's
+        // weights add up: the bound is that step times the largest sum of a side's weights. The others decode as
+        // FFmpeg's do, within float rounding.
+        double tolerance = Tolerance;
+        if (name.EndsWith(".opus", StringComparison.Ordinal))
+        {
+            using var demuxer = ManagedCodecs.Containers.Demuxer.Open(TestSamples.PathOf(name));
+            int channels = demuxer.Audio!.Channels;
+            ulong mask = channels switch { 6 => 0x3F, 8 => 0x63F, _ => 0 };
+            var weights = Downmix.Weights(mask, channels)!;
+            tolerance = Math.Max(weights.Sum(w => Math.Abs(w.Left)), weights.Sum(w => Math.Abs(w.Right))) / 32768.0;
+        }
+
         double worst = 0;
         for (int i = 0; i < expected.Length; i++)
         {
             worst = Math.Max(worst, Math.Abs(expected[i] - played[i]));
         }
 
-        Assert.True(worst <= Tolerance, $"Off by {worst:E3}.");
+        Assert.True(worst <= tolerance, $"Off by {worst:E3}, the tolerance {tolerance:E3}.");
     }
 }

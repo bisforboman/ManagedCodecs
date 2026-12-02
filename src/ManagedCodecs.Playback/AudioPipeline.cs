@@ -12,13 +12,13 @@ namespace ManagedCodecs.Playback;
 internal static class AudioPipeline
 {
     /// <summary>
-    /// Whether <paramref name="audio"/> plays: AAC, MP3, Opus (one or two channels), PCM, IMA and Microsoft ADPCM,
-    /// G.726.
+    /// Whether <paramref name="audio"/> plays: AAC, MP3, Opus (one to eight channels, channel mapping family 0 or 1), PCM,
+    /// IMA and Microsoft ADPCM, G.726.
     /// </summary>
     public static bool CanPlay(AudioStreamInfo audio) => audio.Codec switch
     {
         CodecIds.Aac or CodecIds.Mp3 or CodecIds.AdpcmImaWav or CodecIds.AdpcmMs or CodecIds.AdpcmG726 or CodecIds.AdpcmG726Le => true,
-        CodecIds.Opus => OpusChannels(audio) is 1 or 2,
+        CodecIds.Opus => OpusPlays(audio),
         var codec => PcmDecoder.CanDecode(codec),
     };
 
@@ -34,11 +34,19 @@ internal static class AudioPipeline
         _ => new AacDecoder(audio),
     };
 
-    /// <summary>An Opus stream's channels: its OpusHead's (RFC 7845 5.1), else the container's.</summary>
-    private static int OpusChannels(AudioStreamInfo audio)
+    /// <summary>
+    /// Whether an Opus stream decodes: its OpusHead's (RFC 7845 5.1) channel mapping family 0 with one or two channels,
+    /// or 1 with up to eight; without an OpusHead, the container's one or two channels.
+    /// </summary>
+    private static bool OpusPlays(AudioStreamInfo audio)
     {
         var head = audio.CodecPrivate.Span;
-        return head.Length >= 10 && head[..8].SequenceEqual("OpusHead"u8) ? head[9] : audio.Channels;
+        if (head.Length >= 19 && head[..8].SequenceEqual("OpusHead"u8))
+        {
+            return head[18] switch { 0 => head[9] is 1 or 2, 1 => head[9] is >= 1 and <= 8, _ => false };
+        }
+
+        return audio.Channels is 1 or 2;
     }
 
     /// <summary>

@@ -99,7 +99,16 @@ internal readonly ref struct OpusPacket
     /// at most).
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is empty or malformed (3.4).</exception>
-    public static OpusPacket Parse(ReadOnlySpan<byte> packet, Span<(int Offset, int Length)> frames)
+    public static OpusPacket Parse(ReadOnlySpan<byte> packet, Span<(int Offset, int Length)> frames) => Parse(packet, frames, false, out _);
+
+    /// <summary>
+    /// Parses a packet at the start of <paramref name="packet"/>; a <paramref name="selfDelimited"/> one (RFC 6716
+    /// Appendix B: every stream but the last of a multistream packet, RFC 7845 5.1.1) has one more size, its last
+    /// frame's (every frame's in CBR), so that what follows it is another packet. <paramref name="length"/> is the
+    /// bytes it takes, its padding included.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The packet is empty or malformed (3.4).</exception>
+    public static OpusPacket Parse(ReadOnlySpan<byte> packet, Span<(int Offset, int Length)> frames, bool selfDelimited, out int length)
     {
         if (packet.Length < 1)
         {
@@ -114,6 +123,8 @@ internal readonly ref struct OpusPacket
         int len = packet.Length - 1;
         int count;
         int lastSize;
+        bool cbr = false;
+        int padding = 0;
         switch (toc & 3)
         {
             case 0:
@@ -125,7 +136,8 @@ internal readonly ref struct OpusPacket
             case 1:
                 // Two frames of equal size (3.2.3).
                 count = 2;
-                if ((len & 1) != 0)
+                cbr = true;
+                if (!selfDelimited && (len & 1) != 0)
                 {
                     throw new InvalidDataException("An Opus code 1 packet has an odd number of bytes for its two frames (RFC 6716 3.2.3, R3).");
                 }
@@ -181,6 +193,7 @@ internal readonly ref struct OpusPacket
                             p = packet[at++];
                             len--;
                             len -= p == 255 ? 254 : p;
+                            padding += p == 255 ? 254 : p;
                         }
                         while (p == 255);
                     }
@@ -213,6 +226,11 @@ internal readonly ref struct OpusPacket
                             throw new InvalidDataException("An Opus packet's frames are longer than the packet (RFC 6716 3.2.5, R7).");
                         }
                     }
+                    else if (selfDelimited)
+                    {
+                        cbr = true; // the size comes after
+                        lastSize = 0;
+                    }
                     else
                     {
                         // CBR: equal frames filling what is left.
@@ -232,6 +250,27 @@ internal readonly ref struct OpusPacket
                 }
         }
 
+        if (selfDelimited)
+        {
+            // Appendix B: the last frame's size (every frame's, in CBR), coded as the others are.
+            int bytes = ParseSize(packet[at..], out int size);
+            len -= bytes;
+            if (size < 0 || size > len || (cbr ? size * count > len : size > lastSize))
+            {
+                throw new InvalidDataException("A self-delimited Opus packet's last frame is longer than its data (RFC 6716 Appendix B).");
+            }
+
+            at += bytes;
+            lastSize = size;
+            if (cbr)
+            {
+                for (int i = 0; i < count - 1; i++)
+                {
+                    frames[i] = (0, size);
+                }
+            }
+        }
+
         if (lastSize > MaxFrameBytes)
         {
             throw new InvalidDataException($"An Opus frame of {lastSize} bytes is over 1275 (RFC 6716 3.2.1, R2).");
@@ -245,7 +284,8 @@ internal readonly ref struct OpusPacket
             offset += frames[i].Length;
         }
 
-        return new OpusPacket(packet, config, stereo, frames[..count]);
+        length = selfDelimited ? offset + padding : packet.Length;
+        return new OpusPacket(packet[..length], config, stereo, frames[..count]);
     }
 
     /// <summary>A frame length (3.2.1): one byte below 252, else two (b0 + 4 b1); -1 where the data runs out.</summary>

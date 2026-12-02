@@ -127,7 +127,7 @@ public sealed class MediaPlayer : IDisposable
 
     /// <summary>
     /// The audio stream played, or null for none: the file has no audio, or audio this library doesn't decode (only
-    /// AAC, MP3, Opus of one or two channels, PCM in AVI, QuickTime, Matroska and MXF, and IMA and Microsoft ADPCM),
+    /// AAC, MP3, Opus of up to eight channels, PCM in AVI, QuickTime, Matroska and MXF, and IMA and Microsoft ADPCM),
     /// and plays silent. Of several
     /// tracks, the one <see cref="PlaybackOptions.AudioTrack"/> names (the first unasked); of an MXF file's pair of mono
     /// tracks played as left and right, the left one.

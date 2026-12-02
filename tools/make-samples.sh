@@ -845,6 +845,10 @@ ff -f lavfi -i "$opustones" -ac 1 -c:a libopus -b:a 32k samples/opus-ogg-mono.op
 ff -f lavfi -i "$opussix" -af "channelmap=channel_layout=5.1" -c:a libopus -b:a 192k samples/opus-ogg-5_1.opus
 ff -f lavfi -i "$opuseight" -af "channelmap=channel_layout=7.1" -c:a libopus -b:a 256k samples/opus-ogg-7_1.opus
 ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k -frame_duration 120 samples/opus-ogg-120ms.opus
+# The 5.1 stream remuxed into Matroska (its CodecPrivate the OpusHead with the mapping table) and MP4 ('dOps', its
+# fields big-endian), for the decoder's mapping from either.
+ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mkv-5_1.mkv
+ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mp4-5_1.mp4
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
@@ -1345,6 +1349,10 @@ for f in samples/aac-5.1.mp4 samples/aac-7.1.mp4 samples/aac-adts-5.1-id3.aac sa
   samples/aac-3.0.aac samples/aac-mp4-3.0.mp4 samples/aac-4.0.aac samples/aac-adts-7.1.aac samples/aac-quad-pce.aac samples/wav-pcm-s16-6ch.wav samples/wav-pcm-quad.wav samples/wav-pcm-7.1.wav \
   samples/mkv-pcm-4ch.mkv samples/mkv-pcm-8ch.mkv; do
   ff -i "$f" -map 0:a:0 -ac 2 -f f32le "${f%.*}.stereo.f32"
+done
+# Opus 5.1 and 7.1 the same, decoded by libopus (FFmpeg's default Opus decoder is its own).
+for f in samples/opus-ogg-5_1.opus samples/opus-ogg-7_1.opus; do
+  ff -c:a libopus -i "$f" -map 0:a:0 -ac 2 -f f32le "${f%.*}.stereo.f32"
 done
 # Opus: name.opus.f32, every packet decoded whole by libopus (the reference implementation; no pre-skip dropped, MP4's
 # edit list ignored), and name.opus.trim.f32, as FFmpeg gives it by default (the pre-skip dropped).

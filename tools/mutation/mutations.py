@@ -174,12 +174,12 @@ MUTATIONS = [
          find="                channels[n].SkipLbrrFrame(ref dec, i, condCoding);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
     # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            SmoothFade(pcm[(ch * (n - Short))..], redundant.AsSpan(ch * Short), pcm[(ch * (n - Short))..], Short, ch);\n",
          replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
     # ... and the CELT frame after it continues from the redundant frame's state, not reset.
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            if (_prevMode is { } last && mode != last && !_prevRedundancy)\n",
          replace="            if (_prevMode is { } last && mode != last)\n",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
@@ -188,7 +188,7 @@ MUTATIONS = [
          find="        if (start == 0 && tell + 16 <= totalBits)\n", replace="        if (tell + 16 <= totalBits)\n",
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~testvector05"),
     # A hybrid frame's redundant bytes come off the range decoder's end, so CELT's raw bits come from before them.
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="                dec.Shrink(redundancyBytes);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders"),
     # RFC 8251 9's hybrid folding: the second band folds from the first, though narrower.
@@ -196,7 +196,7 @@ MUTATIONS = [
          find=" || i == start + 1) && (updateLowband", replace=") && (updateLowband",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
     # Hybrid to SILK: CELT's upper band fades out through a silent frame (vector 12 switches so).
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            _celt.Decode([0xFF, 0xFF], streamChannels, end, Short, pcm[..(Short * ch)]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
     # LivePlayer conceals lost Opus packets with the decoder, before the packet after the gap (RFC 6716 4.4).

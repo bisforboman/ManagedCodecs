@@ -130,6 +130,29 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
+    # Opus multichannel (RFC 7845 5.1.1): the mapping's channels in WAVE's order, as FFmpeg's libopus decoding gives them.
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            _sources[c] = vorbis[order[c]];\n", replace="            _sources[c] = vorbis[c];\n",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ogg-5_1"),
+    # A self-delimited CBR packet's one size is every frame's (RFC 6716 Appendix B).
+    dict(file="src/ManagedCodecs.Opus/OpusPacket.cs",
+         find="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n                    frames[i] = (0, size);\n",
+         replace="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n",
+         tests="FullyQualifiedName~OpusUnitTests.DecodesSelfDelimitedStreams"),
+    # Ogg: a page whose CRC is wrong is skipped with its packets ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            if (Crc(page) != BinaryPrimitives.ReadUInt32LittleEndian(page[22..]))\n",
+         replace="            if (false)\n",
+         tests="FullyQualifiedName~OggDemuxerTests.ADamagedPageIsSkippedWithItsPackets"),
+    # ... a stream of one page starts at 0, not counted back from its (trimmed) end, as FFmpeg's demuxer does ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="firstGranule = (flags & 4) != 0 ? audio.Count == 0 ? 0 : SumSamples(audio) : granule;",
+         replace="firstGranule = granule;",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket&DisplayName~opus-ogg-120ms"),
+    # ... and the last page's granule position trims the last packet.
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="                skipEnd = (int)Math.Min(samples, time + samples - lastGranule);\n", replace="",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket"),
     # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; the RFC encoder's splice).
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            channels[1].ResetPrediction();\n", replace="",

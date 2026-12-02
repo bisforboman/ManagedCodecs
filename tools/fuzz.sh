@@ -22,7 +22,7 @@ if [[ ! -d $work/seeds ]]; then
   dotnet "$build/ManagedCodecs.Fuzz.dll" --seeds samples "$work/seeds"
 fi
 
-for library in Core Containers Mjpeg H264 Aac Mp3 Thumbnails; do
+for library in Core Containers Mjpeg H264 Aac Mp3 Opus Thumbnails; do
   sharpfuzz "$build/ManagedCodecs.$library.dll" > /dev/null
 done
 

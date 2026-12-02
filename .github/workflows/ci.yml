@@ -86,13 +86,27 @@ jobs:
       - name: Pack
         run: dotnet pack ManagedCodecs.slnx -c Release --no-build -warnaserror -o artifacts
 
+      # A test that runs 10 minutes is taken as hung: the run aborts and names the test it was in (under "The active
+      # test run was aborted"), and leaves a mini dump of the test host and the order the tests ran in, uploaded
+      # below, rather than the job reaching its timeout with no clue (one no-intrinsics step on ARM64 printed nothing
+      # for 36 minutes, 2026-12-01; its re-run passed in 5).
       - name: Test
-        run: dotnet test ManagedCodecs.slnx -c Release --no-build
+        run: dotnet test ManagedCodecs.slnx -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type mini --results-directory TestResults
 
       - name: Test without hardware intrinsics
-        run: dotnet test ManagedCodecs.slnx -c Release --no-build
+        run: dotnet test ManagedCodecs.slnx -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type mini --results-directory TestResults
         env:
           DOTNET_EnableHWIntrinsic: 0
+
+      - name: Upload what a hung test left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hang-${{ github.job }}
+          path: |
+            TestResults/**/*.dmp
+            TestResults/**/Sequence_*.xml
+          if-no-files-found: ignore
 
       - name: Test MJPEG without AVX2 (the Vector128 IDCT, which ARM64 runs)
         run: dotnet test ManagedCodecs.slnx -c Release --no-build --filter FullyQualifiedName~Mjpeg
@@ -180,13 +194,27 @@ jobs:
       - name: Build
         run: dotnet build ManagedCodecs.slnx -c Release -warnaserror
 
+      # A test that runs 10 minutes is taken as hung: the run aborts and names the test it was in (under "The active
+      # test run was aborted"), and leaves a mini dump of the test host and the order the tests ran in, uploaded
+      # below, rather than the job reaching its timeout with no clue (one no-intrinsics step on ARM64 printed nothing
+      # for 36 minutes, 2026-12-01; its re-run passed in 5).
       - name: Test
-        run: dotnet test ManagedCodecs.slnx -c Release --no-build
+        run: dotnet test ManagedCodecs.slnx -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type mini --results-directory TestResults
 
       - name: Test without hardware intrinsics
-        run: dotnet test ManagedCodecs.slnx -c Release --no-build
+        run: dotnet test ManagedCodecs.slnx -c Release --no-build --blame-hang-timeout 10m --blame-hang-dump-type mini --results-directory TestResults
         env:
           DOTNET_EnableHWIntrinsic: 0
+
+      - name: Upload what a hung test left
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: hang-${{ github.job }}
+          path: |
+            TestResults/**/*.dmp
+            TestResults/**/Sequence_*.xml
+          if-no-files-found: ignore
 
   # The decoders on WebAssembly (browser-wasm, run by Node), compiled ahead of time as a web app would ship them and
   # interpreted, as the runtime runs them without AOT: tools/wasm-check.sh decodes every sample there and natively and

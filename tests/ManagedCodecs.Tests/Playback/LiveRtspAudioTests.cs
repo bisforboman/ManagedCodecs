@@ -26,6 +26,8 @@ public class LiveRtspAudioTests
     [InlineData("wav-mulaw-codes", true, 8000)] // PCMU/8000/2
     [InlineData("aac-stereo-48k-latm", false, 48000)] // MP4A-LATM
     [InlineData("aac-stereo-48k-latm", true, 48000)]
+    [InlineData("rtp-opus-hybrid", false, 48000)] // opus/48000/2: hybrid, then CELT
+    [InlineData("rtp-opus-silk", true, 48000)] // SILK stereo
     public void PlaysTheAudioAsTheDecoderDecodesIt(string recording, bool udp, int chunkRate)
     {
         var track = RtpAudioDepacketizerTests.Track(recording);
@@ -247,6 +249,72 @@ public class LiveRtspAudioTests
         Assert.Equal((4L, 1L, 1L), (statistics.DecodedAudioFrames, statistics.DamagedAudioFrames, statistics.LostPackets));
         Assert.Equal(LiveState.Playing, player.State);
         Assert.Equal(track.Codec, player.Audio!.Codec);
+    }
+
+    /// <summary>
+    /// Opus conceals lost packets (RFC 6716 4.4): before the packet after a gap, the decoder's concealment of one packet
+    /// for each lost, up to five (100 ms); a longer gap is concealed only that far.
+    /// </summary>
+    [Fact]
+    public void ConcealsLostOpusPackets()
+    {
+        var track = RtpAudioDepacketizerTests.Track("rtp-opus-silk");
+        var all = RtpH264DepacketizerTests.Recording("rtp-opus-silk");
+
+        // 20 packets of 20 ms, 9 lost, 19 chunks: within the half second the player keeps.
+        int[] lost = [3, 10, 11, 13, 14, 15, 16, 17, 18];
+        var packets = all.Take(20).Where((_, i) => !lost.Contains(i)).ToList();
+
+        // What the decoder gives: an empty packet a lost one (five at most after a gap), then the packet.
+        var decoder = new ManagedCodecs.Opus.OpusDecoder(2);
+        var expected = new List<float[]>();
+        int gap = 0;
+        for (int i = 0; i < 20; i++)
+        {
+            if (lost.Contains(i))
+            {
+                gap++;
+                continue;
+            }
+
+            for (int c = 0; c < Math.Min(gap, 5); c++)
+            {
+                expected.Add(AudioPipeline.ToStereo(decoder.Decode(ReadOnlySpan<byte>.Empty)).Samples);
+            }
+
+            gap = 0;
+            var data = all[i].AsSpan(12).ToArray(); // the RTP header: 12 bytes, no CSRC or extension from FFmpeg
+            expected.Add(AudioPipeline.ToStereo(decoder.Decode(data)).Samples);
+        }
+
+        var video = LiveRtspTests.AccessUnits(Slices)[0];
+        using var server = new RtspTestServer(TwoTracks("rtp-opus-silk"), async play =>
+        {
+            foreach (var packet in video)
+            {
+                await play.SendAsync(packet);
+            }
+
+            foreach (var packet in packets)
+            {
+                await play.SendAsync(packet, 2);
+            }
+
+            await Task.Delay(Timeout.Infinite, play.Token);
+        });
+
+        using var player = new LivePlayer(new RtspSource(server.Uri) { Audio = true, StallTimeout = Unstalled });
+        player.Start();
+        WaitFor(player, () => player.Statistics.DecodedAudioFrames == expected.Count ? player : null);
+        foreach (var samples in expected)
+        {
+            Assert.Equal(samples, WaitFor(player, player.TakeAudio).Samples);
+        }
+
+        Assert.Null(player.TakeAudio());
+        Assert.Equal((9L, 0L, 0L), (player.Statistics.LostPackets, player.Statistics.DamagedAudioFrames, player.Statistics.DroppedAudioFrames));
+        Assert.Equal((CodecIds.Opus, 48000, 2), (player.Audio!.Codec, player.Audio.SampleRate, player.Audio.Channels));
+        Assert.Equal(track.Codec, player.Audio.Codec);
     }
 
     [Theory]

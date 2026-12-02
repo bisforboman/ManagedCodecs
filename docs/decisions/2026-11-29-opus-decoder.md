@@ -135,6 +135,21 @@ What came of it:
   conformance allows. A lost frame is concealed by the last frame's mode; a switch without a redundant frame fades
   from that concealment.
 - **Players:** `MediaPlayer` and `AudioPlayer` play Opus of one or two channels (Playback depends on the Opus package
-  now); `SkippedAudioCodec` names what still isn't decoded (AC-3, Vorbis). `LivePlayer` waits for slice 4 (RTP).
+  now); `SkippedAudioCodec` names what still isn't decoded (AC-3, Vorbis). `LivePlayer` waited for slice 4 (RTP).
 - **Not yet:** LBRR frames used to recover a lost packet (in-band FEC needs the next packet before the lost one is
   played: a player's job, with a packet's delay), CELT's pitch-based concealment.
+
+## Outcome of slice 4 (2026-12-01)
+
+**Done: Opus over RTP in `LivePlayer`** (RFC 7587). The SDP's `opus/48000/2` (any case; refused at another clock
+rate) is an Opus track: a packet's payload is one Opus packet, as G.711's is its samples, so the depacketizer is
+G.711's. The decoder is always two channels at 48 kHz, whatever the `stereo` and `sprop-stereo` hints say (RFC 7587 7:
+they are hints; the packets say what each frame codes). `SkippedAudioCodec` no longer names Opus.
+
+One thing beyond the other codecs: **lost packets are concealed.** A gap in the sequence numbers puts an empty packet
+before the next one for each packet lost, at most five (100 ms of 20 ms packets), which the decoder conceals (slice 3);
+a longer outage is a gap, as for the other codecs. The concealed chunks have no capture time (no packet places them).
+
+Checked with FFmpeg's RFC 7587 packetizer on two libopus samples (hybrid that turns into CELT, and SILK stereo),
+through the loopback RTSP server over the connection and over UDP: every chunk the decoder's. A run with nine packets
+lost, alone and in runs of two and six, gives the decoder's concealment in their place.

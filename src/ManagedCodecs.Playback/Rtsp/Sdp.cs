@@ -5,8 +5,9 @@ namespace ManagedCodecs.Playback.Rtsp;
 /// play, in the SDP's order: H.264 (an <c>a=rtpmap</c> naming H264, with its <c>a=fmtp</c> parameters, RFC 6184, 8.1)
 /// or JPEG (RFC 2435: the static payload type 26, or an <c>a=rtpmap</c> naming JPEG)
 /// (docs/decisions/2026-11-12-live-rtsp-jpeg.md, decision 3), and the first audio track it can play: AAC (RFC 3640:
-/// an <c>a=rtpmap</c> naming MPEG4-GENERIC, with its <c>a=fmtp</c>) or G.711 (RFC 3551: the static payload types 0 and
-/// 8, or an <c>a=rtpmap</c> naming PCMU or PCMA) (docs/decisions/2026-11-15-live-rtsp-audio.md, decision 1).
+/// an <c>a=rtpmap</c> naming MPEG4-GENERIC, with its <c>a=fmtp</c>; RFC 6416's MP4A-LATM), G.711 (RFC 3551: the static
+/// payload types 0 and 8, or an <c>a=rtpmap</c> naming PCMU or PCMA), G.726 or Opus (RFC 7587: <c>opus/48000/2</c>)
+/// (docs/decisions/2026-11-15-live-rtsp-audio.md, decision 1).
 /// </summary>
 internal sealed class Sdp
 {
@@ -24,12 +25,12 @@ internal sealed class Sdp
     /// <summary>The first H.264 or JPEG video track, or null when there is none.</summary>
     public SdpVideoTrack? Track { get; }
 
-    /// <summary>The first AAC, G.711 or G.726 audio track, or null when there is none.</summary>
+    /// <summary>The first AAC, G.711, G.726 or Opus audio track, or null when there is none.</summary>
     public SdpAudioTrack? Audio { get; }
 
     /// <summary>
     /// When there is audio but none that plays (<see cref="Audio"/> is null): the first audio format's encoding name
-    /// (<c>MP4A-LATM</c>, <c>opus</c>), or its payload type when it has no <c>a=rtpmap</c>. Else null.
+    /// (<c>AMR</c>), or its payload type when it has no <c>a=rtpmap</c>. Else null.
     /// </summary>
     public string? SkippedAudio { get; }
 
@@ -271,7 +272,8 @@ internal sealed record SdpVideoTrack(SdpCodec Codec, int PayloadType, string? Co
 /// <summary>An audio track of an SDP that plays.</summary>
 /// <param name="Codec">
 /// <see cref="CodecIds.Aac"/>, <see cref="CodecIds.PcmMulaw"/>, <see cref="CodecIds.PcmAlaw"/>,
-/// <see cref="CodecIds.AdpcmG726Le"/> (<c>G726-*</c>) or <see cref="CodecIds.AdpcmG726"/> (<c>AAL2-G726-*</c>).
+/// <see cref="CodecIds.AdpcmG726Le"/> (<c>G726-*</c>), <see cref="CodecIds.AdpcmG726"/> (<c>AAL2-G726-*</c>) or
+/// <see cref="CodecIds.Opus"/>.
 /// </param>
 /// <param name="PayloadType">Its RTP payload type.</param>
 /// <param name="Control">Its <c>a=control</c>, or null.</param>
@@ -307,8 +309,8 @@ internal sealed record SdpAudioTrack(string Codec, int PayloadType, string? Cont
 
     /// <summary>
     /// The track a format describes, or null when it isn't one that plays: an encoding other than MPEG4-GENERIC, MP4A-LATM,
-    /// PCMU, PCMA and G.726's eight names, or MPEG4-GENERIC in a mode other than AAC-hbr and AAC-lbr, or without a size
-    /// field or a config, or G.726 in more than one channel.
+    /// PCMU, PCMA, G.726's eight names and opus, or MPEG4-GENERIC in a mode other than AAC-hbr and AAC-lbr, or without a
+    /// size field or a config, or G.726 in more than one channel, or opus at a clock rate other than 48 kHz.
     /// </summary>
     public static SdpAudioTrack? From(int payloadType, string? control, string? rtpMap, string fmtp)
     {
@@ -345,6 +347,13 @@ internal sealed record SdpAudioTrack(string Codec, int PayloadType, string? Cont
         if (encoding.Equals("MP4A-LATM", StringComparison.OrdinalIgnoreCase))
         {
             return Latm(payloadType, control, rate, channels, fmtp);
+        }
+
+        // Opus (RFC 7587, 7): always "opus/48000/2", whatever the stream codes (mono or stereo, any bandwidth): its
+        // packets say, and the decoder gives two channels at 48 kHz.
+        if (encoding.Equals("opus", StringComparison.OrdinalIgnoreCase))
+        {
+            return rate == 48000 ? new SdpAudioTrack(CodecIds.Opus, payloadType, control, 48000, 2, 0, 0, 0, []) : null;
         }
 
         // G.726 (RFC 3551, 4.5.4): "G726-32" packs its codes from each octet's least significant bit, "AAL2-G726-32" from

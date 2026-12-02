@@ -176,6 +176,10 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
          find="            _celt.Decode([0xFF, 0xFF], streamChannels, end, Short, pcm[..(Short * ch)]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
+    # LivePlayer conceals lost Opus packets with the decoder, before the packet after the gap (RFC 6716 4.4).
+    dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
+         find="                    _audioUnits.Enqueue(new QueuedAudio([], decoder, rtcp, times[0].Timestamp, Concealed));\n", replace="",
+         tests="FullyQualifiedName~LiveRtspAudioTests.ConcealsLostOpusPackets"),
     # SILK's concealment, which the reference computes in integers (the RFC encoder's lossy stream, samples/opus-rfc/):
     # the first good frame's bandwidth expansion after a loss ...
     dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",

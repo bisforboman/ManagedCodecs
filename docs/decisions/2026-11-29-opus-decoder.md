@@ -153,3 +153,26 @@ a longer outage is a gap, as for the other codecs. The concealed chunks have no 
 Checked with FFmpeg's RFC 7587 packetizer on two libopus samples (hybrid that turns into CELT, and SILK stereo),
 through the loopback RTSP server over the connection and over UDP: every chunk the decoder's. A run with nine packets
 lost, alone and in runs of two and six, gives the decoder's concealment in their place.
+
+## Outcome of slice 5 (2026-12-02)
+
+**Done: Ogg and multichannel.** With it, the plan's five slices are done.
+
+- **`OggDemuxer`** (Containers, public; `Demuxer.Open` knows it by "OggS"): RFC 3533's pages, their CRCs checked (a
+  damaged page is skipped with its packets, as FFmpeg resynchronizes), packets put back together across pages; RFC
+  7845's Opus mapping: the OpusHead as the stream's CodecPrivate, the OpusTags read past. Its packets are FFmpeg's:
+  times counted back from the first audio page's granule position (from 0 where that page is the stream's last, as
+  FFmpeg's demuxer does), the pre-skip as the first packet's skip samples, the last page's granule position trimming
+  the last packet. Streams multiplexed beside the Opus one are skipped; a chained file (another stream after the first
+  has ended) is refused by name, as the plan said.
+- **Multichannel** (RFC 7845 5.1.1, channel mapping family 1, up to eight channels): a packet holds a stream's packet
+  each, all but the last self-delimited (RFC 6716 Appendix B), each decoded by a stream decoder of its own
+  (`OpusStreamDecoder`, split out of `OpusDecoder`); a coupled stream gives two channels. The output channels come in
+  WAVE's order with their speakers named (Vorbis's order reordered, as FFmpeg's libopus decoding orders them), so the
+  players downmix them as other multichannel sound. Families 2 and 3 (ambisonics) and 255 are refused by name. The
+  final range of a multistream packet is every stream's XORed, as libopus's.
+- **Players:** `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels, `.opus` files among them.
+- **Checked:** five libopus Ogg files' packets against FFmpeg's; their samples, and the 5.1 stream remuxed into
+  Matroska and MP4, within one 16-bit step of libopus's; 5.1 and 7.1 played as FFmpeg's `-ac 2` downmixes libopus's
+  output; the self-delimited framings by hand-made packets; mutated Ogg files keep the malformed-input contract.
+- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet.

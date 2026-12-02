@@ -1,6 +1,6 @@
 # ManagedCodecs
 
-Pure managed C# media decoders (MJPEG, H.264, AAC LC and HE-AAC, MP3, Opus's CELT; AVI, MP4, Matroska/WebM and ADTS demuxing; thumbnails), no native
+Pure managed C# media decoders (MJPEG, H.264, AAC LC and HE-AAC, MP3, Opus; AVI, MP4, Matroska/WebM, ADTS and Ogg demuxing; thumbnails), no native
 binaries: Native AOT, WebAssembly and Unity too. What each decodes and what is open: README.md, not copied here.
 
 | Topic | Where |
@@ -104,9 +104,9 @@ Read the CLAUDE.md beside the code you work on, also for a codec's samples or to
 - src/ManagedCodecs.Mjpeg: interlaced MJPEG, gray samples, damaged images (FFmpeg as the oracle), the packet-size rule,
   the aspect ratio ffprobe reports.
 - src/ManagedCodecs.Containers: MP4 timestamps and edit lists, fragmented MP4's packet durations, what FFmpeg's
-  Matroska muxer never writes and what ffprobe fills in.
+  Matroska muxer never writes and what ffprobe fills in, Ogg Opus timestamps.
 - src/ManagedCodecs.Opus: what RFC 6716's code decides, the test vectors and RFC-encoded bitstreams, libopus's 16-bit
-  references.
+  references, SILK's bit-exactness, multichannel's channel order.
 - tools/ManagedCodecs.Fuzz: fuzzing with AFL++ and SharpFuzz, reproducing findings.
 - tools/ManagedCodecs.Wasm: the WebAssembly build and its runtime's bugs.
 

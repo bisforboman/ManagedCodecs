@@ -2161,11 +2161,17 @@ the range decoder's final state after each packet equal to the encoder's.
   the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
   falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
   next good frame included.
-- **libopus** (`OpusConformanceTests`): 31 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
+- **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
-  super-wideband, 10 and 20 ms, switching to CELT) and FFmpeg's own encoder, in WebM,
-  Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are
-  16-bit: every difference measured 2^-16, their rounding, plus about 1e-7).
+  super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one
+  also in Matroska and MP4) and FFmpeg's own encoder, whole and with the pre-skip dropped, within one 16-bit step of
+  libopus's output (its values are 16-bit: every difference measured 2^-16, their rounding, plus about 1e-7). The
+  multichannel files show the channels in FFmpeg's order (WAVE's), each its own tone.
+- **Multistream** (`OpusUnitTests`): a self-delimited stream (RFC 6716 Appendix B) in codes 0, 1 (CBR) and 2 before a
+  second, each output channel what its stream decodes to alone, a channel mapped to 255 silent; other mapping
+  families and more than eight channels refused by name, malformed mapping tables and unequal or missing streams
+  refused as malformed. Played (`DownmixTests`), 5.1 and 7.1 come out as FFmpeg's `-ac 2` downmixes libopus's
+  output, within one 16-bit step times the downmix's weights.
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
   tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, hybrid and redundant frames among
   them); the
@@ -2574,6 +2580,25 @@ file's. `SeekTests` checks each sample's reads after a seek as the tail of a rea
 delay (the first packet's SkipSamples) comes only with a read from the first frame; a mutation entry each. FFmpeg's
 `-ss` on such files is not compared (it seeks by bitrate or its parser, not by frames). `AudioPlayerTests` plays every
 .wav, raw MP3 and AAC sample: its decoders' own output, interleaved as stereo, and again on `Loop`.
+
+## Ogg Opus
+
+Ogg Opus files (`OggDemuxer`, RFC 3533 and 7845; docs/decisions/2026-11-29-opus-decoder.md, slice 5) demux packet by
+packet as FFmpeg's demuxer does (`OggDemuxerTests` against name.packets.csv: pts, dts, duration, size and MD5, and the
+skip-samples side data: the pre-skip on the first packet, the end's trim on the last), for five libopus files (mono,
+stereo, 120 ms packets, 5.1, 7.1). Times count back from the first audio page's granule position, except where that
+page is the stream's last: then from 0, as FFmpeg's demuxer does (the 120 ms file is one page; a mutation entry). The
+decoded samples are compared with libopus's in OpusConformanceTests.
+
+- **Built from the samples**, for what libopus's files don't have: a damaged page (its CRC no longer holds: skipped
+  with its packets, the rest as before), the audio cut into pages of 100 bytes (most packets over two or more pages:
+  the same packets and times), another stream multiplexed beside the Opus one (skipped), a chained file (refused by
+  name), a Vorbis file (refused by name); seeking.
+- **The CRC** against a bit-by-bit computation of RFC 3533's definition on random pages, and every page of a libopus
+  file carrying its own.
+- **Malformed input**: two Ogg files in the mutation sweep (`MalformedInputTests`), and the fuzzer's seeds.
+- **Not checked**: an Ogg file from another muxer than FFmpeg's (libopus's own `opusenc` writes the same layout), a
+  chained file's later links (refused).
 
 ## Raw MP3
 

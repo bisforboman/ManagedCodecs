@@ -48,7 +48,14 @@ internal sealed class CeltDecoder
 
     /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), whatever each frame codes.</summary>
     public CeltDecoder(int channels)
+        : this(channels, new OpusStatistics())
     {
+    }
+
+    /// <summary>A decoder for <paramref name="channels"/> output channels, counting into <paramref name="statistics"/>.</summary>
+    public CeltDecoder(int channels, OpusStatistics statistics)
+    {
+        Statistics = statistics;
         _channels = channels;
         _decodeMem = new float[channels][];
         for (int c = 0; c < channels; c++)
@@ -87,7 +94,7 @@ internal sealed class CeltDecoder
     public uint FinalRange { get; private set; }
 
     /// <summary>What the last frames reached (statistics for the conformance tests).</summary>
-    public OpusStatistics Statistics { get; } = new();
+    public OpusStatistics Statistics { get; }
 
     /// <summary>
     /// Decodes one frame: <paramref name="data"/> (empty or one byte: lost, concealed), coded in

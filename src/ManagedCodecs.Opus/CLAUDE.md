@@ -1,7 +1,7 @@
 # Opus: notes for working on the Opus decoder, its samples and its checks
 
 The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies too. The plan, its slices and what is
-left: docs/decisions/2026-11-29-opus-decoder.md (slices 1 to 3, CELT, SILK and hybrid, are done).
+left: docs/decisions/2026-11-29-opus-decoder.md (all five done: CELT, SILK, hybrid, RTP, Ogg and multichannel).
 
 ## The specification is the RFC's code too
 
@@ -56,6 +56,10 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   so the second loop counts that pair again: written as it is, for the concealment's energies to match.
 - At 24 kbit/s RFC 6716's encoder codes every 60 ms stereo frame mid-only, at 30 none: the SILK splice is at 29, where
   some are, so that a side frame follows a skipped one.
+- FFmpeg's default Opus decoder is its own, not libopus: references take `-c:a libopus` before the input (the
+  `.opus.f32` loop and the 5.1 and 7.1 `.stereo.f32` downmixes do).
+- Multichannel output is in WAVE's order, as FFmpeg's libopus decoding reorders RFC 7845's Vorbis order: a 3-channel
+  mapping's centre comes last, not second (a test of a silent centre once looked at the wrong channel).
 - Matroska's Opus `CodecDelay` is dropped at the start by libavformat at the stream, not in packet side data:
   `ffprobe -show_packets` shows no skip on the first packet, but FFmpeg's decoded output starts after it. The demuxer
   gives it as the first packet's `SkipSamples` (MatroskaConformanceTests expects it there for Opus).

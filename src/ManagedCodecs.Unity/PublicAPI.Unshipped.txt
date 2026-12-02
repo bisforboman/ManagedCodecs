@@ -1,5 +1,14 @@
 #nullable enable
 const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
+ManagedCodecs.Containers.OggDemuxer
+ManagedCodecs.Containers.OggDemuxer.Audio.get -> ManagedCodecs.AudioStreamInfo!
+ManagedCodecs.Containers.OggDemuxer.Dispose() -> void
+ManagedCodecs.Containers.OggDemuxer.OggDemuxer(System.IO.Stream! stream, bool leaveOpen = false) -> void
+ManagedCodecs.Containers.OggDemuxer.ReadPacketInfo() -> System.Collections.Generic.IEnumerable<ManagedCodecs.PacketInfo>!
+ManagedCodecs.Containers.OggDemuxer.ReadPackets() -> System.Collections.Generic.IEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.Seek(long pts, int streamIndex) -> void
+ManagedCodecs.Containers.OggDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
 ManagedCodecs.Opus.OpusDecoder
 ManagedCodecs.Opus.OpusDecoder.Channels.get -> int
 ManagedCodecs.Opus.OpusDecoder.Decode(ManagedCodecs.Packet packet) -> ManagedCodecs.AudioFrame!
@@ -25,4 +34,5 @@ ManagedCodecs.Playback.OnvifStream.Uri.get -> System.Uri!
 ManagedCodecs.Playback.OnvifStream.Width.get -> int
 override ManagedCodecs.Playback.OnvifDevice.ToString() -> string!
 override ManagedCodecs.Playback.OnvifStream.ToString() -> string!
+static ManagedCodecs.Containers.OggDemuxer.Open(string! path) -> ManagedCodecs.Containers.OggDemuxer!
 static ManagedCodecs.Playback.OnvifDiscovery.FindAsync(System.TimeSpan wait, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<ManagedCodecs.Playback.OnvifDevice!>!>!

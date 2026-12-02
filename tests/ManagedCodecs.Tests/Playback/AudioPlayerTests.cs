@@ -6,7 +6,7 @@ using ManagedCodecs.Playback;
 namespace ManagedCodecs.Tests.Playback;
 
 /// <summary>
-/// <see cref="AudioPlayer"/>: every audio-only sample (.wav, raw MP3 and AAC) of one or two channels plays its decoder's
+/// <see cref="AudioPlayer"/>: every audio-only sample (.wav, raw MP3 and AAC, Ogg Opus) of one or two channels plays its decoder's
 /// own output, as interleaved stereo in file order (more channels: <see cref="DownmixTests"/>); Loop plays it again; what ends the decoding is kept in Error.
 /// </summary>
 public class AudioPlayerTests
@@ -22,7 +22,7 @@ public class AudioPlayerTests
         foreach (var file in Directory.EnumerateFiles(TestSamples.Directory).Order())
         {
             // More than two channels are downmixed: DownmixTests compares them with FFmpeg's (name.stereo.f32).
-            if (Path.GetExtension(file) is ".wav" or ".mp3" or ".aac" && !File.Exists(TestSamples.ReferenceOf(file, ".stereo.f32")))
+            if (Path.GetExtension(file) is ".wav" or ".mp3" or ".aac" or ".opus" && !File.Exists(TestSamples.ReferenceOf(file, ".stereo.f32")))
             {
                 names.Add(Path.GetFileName(file));
             }
@@ -318,6 +318,7 @@ public class AudioPlayerTests
             CodecIds.AdpcmImaWav => new ImaAdpcmDecoder(audio),
             CodecIds.AdpcmMs => new MsAdpcmDecoder(audio),
             CodecIds.AdpcmG726 => new G726Decoder(audio),
+            CodecIds.Opus => new ManagedCodecs.Opus.OpusDecoder(audio),
             _ => new PcmDecoder(audio),
         };
         var samples = new List<float>();

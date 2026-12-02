@@ -130,6 +130,29 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
+    # Opus multichannel (RFC 7845 5.1.1): the mapping's channels in WAVE's order, as FFmpeg's libopus decoding gives them.
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            _sources[c] = vorbis[order[c]];\n", replace="            _sources[c] = vorbis[c];\n",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ogg-5_1"),
+    # A self-delimited CBR packet's one size is every frame's (RFC 6716 Appendix B).
+    dict(file="src/ManagedCodecs.Opus/OpusPacket.cs",
+         find="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n                    frames[i] = (0, size);\n",
+         replace="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n",
+         tests="FullyQualifiedName~OpusUnitTests.DecodesSelfDelimitedStreams"),
+    # Ogg: a page whose CRC is wrong is skipped with its packets ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            if (Crc(page) != BinaryPrimitives.ReadUInt32LittleEndian(page[22..]))\n",
+         replace="            if (false)\n",
+         tests="FullyQualifiedName~OggDemuxerTests.ADamagedPageIsSkippedWithItsPackets"),
+    # ... a stream of one page starts at 0, not counted back from its (trimmed) end, as FFmpeg's demuxer does ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="firstGranule = (flags & 4) != 0 ? audio.Count == 0 ? 0 : SumSamples(audio) : granule;",
+         replace="firstGranule = granule;",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket&DisplayName~opus-ogg-120ms"),
+    # ... and the last page's granule position trims the last packet.
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="                skipEnd = (int)Math.Min(samples, time + samples - lastGranule);\n", replace="",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket"),
     # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; the RFC encoder's splice).
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            channels[1].ResetPrediction();\n", replace="",
@@ -151,12 +174,12 @@ MUTATIONS = [
          find="                channels[n].SkipLbrrFrame(ref dec, i, condCoding);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
     # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            SmoothFade(pcm[(ch * (n - Short))..], redundant.AsSpan(ch * Short), pcm[(ch * (n - Short))..], Short, ch);\n",
          replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
     # ... and the CELT frame after it continues from the redundant frame's state, not reset.
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            if (_prevMode is { } last && mode != last && !_prevRedundancy)\n",
          replace="            if (_prevMode is { } last && mode != last)\n",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
@@ -165,7 +188,7 @@ MUTATIONS = [
          find="        if (start == 0 && tell + 16 <= totalBits)\n", replace="        if (tell + 16 <= totalBits)\n",
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~testvector05"),
     # A hybrid frame's redundant bytes come off the range decoder's end, so CELT's raw bits come from before them.
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="                dec.Shrink(redundancyBytes);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders"),
     # RFC 8251 9's hybrid folding: the second band folds from the first, though narrower.
@@ -173,7 +196,7 @@ MUTATIONS = [
          find=" || i == start + 1) && (updateLowband", replace=") && (updateLowband",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
     # Hybrid to SILK: CELT's upper band fades out through a silent frame (vector 12 switches so).
-    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
          find="            _celt.Decode([0xFF, 0xFF], streamChannels, end, Short, pcm[..(Short * ch)]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
     # LivePlayer conceals lost Opus packets with the decoder, before the packet after the gap (RFC 6716 4.4).

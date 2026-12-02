@@ -374,6 +374,123 @@ public class OpusUnitTests
         return decoder.Statistics;
     }
 
+    /// <summary>
+    /// A multistream packet (RFC 7845 5.1.1) of two mono streams, the first self-delimited (RFC 6716 Appendix B) in each
+    /// framing that has its own rule: code 0 (one size more), code 1 (one size for both frames), code 2 (the second
+    /// frame's size after the first's). Each output channel is what its stream's packets decode to alone; a channel
+    /// mapped to 255 is silent.
+    /// </summary>
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(2)]
+    public void DecodesSelfDelimitedStreams(int code)
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("opus-ogg-mono.opus")))
+        {
+            return;
+        }
+
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("opus-ogg-mono.opus"));
+        var packets = demuxer.ReadPackets().Select(p => p.Data.ToArray()).Where(p => (p[0] & 3) == 0).Take(12).ToList();
+        Assert.Equal(12, packets.Count);
+
+        // Three channels in Vorbis's order (left, centre, right): left and right from two uncoupled streams, the centre
+        // mapped to 255. In WAVE's order (left, right, centre) they come as streams 0 and 1, then the silent one.
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, 3, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 1, 2, 0, 0, 255, 1];
+        var multi = new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, 3, 0, new Rational(1, 48000), head, 0));
+        var first = new OpusDecoder(1);
+        var second = new OpusDecoder(1);
+        for (int i = 0; i + 2 < packets.Count; i += 3)
+        {
+            byte[] a = packets[i];
+            byte[] b = packets[i + 1];
+            byte[] c = packets[i + 2];
+            byte toc = (byte)(a[0] & ~3);
+            byte[] stream0;
+            var want0 = new List<float>();
+            if (code == 0)
+            {
+                // The first stream: a's frame with its size; the second: b as it is.
+                stream0 = [toc, .. Size(a.Length - 1), .. a[1..]];
+                want0.AddRange(first.Decode(a).Samples[0]);
+            }
+            else if (code == 1)
+            {
+                // Two frames of one size, a's twice: the size once.
+                stream0 = [(byte)(toc | 1), .. Size(a.Length - 1), .. a[1..], .. a[1..]];
+                want0.AddRange(first.Decode(a).Samples[0]);
+                want0.AddRange(first.Decode(a).Samples[0]);
+            }
+            else
+            {
+                // Two frames of their own sizes (a's frame, then c's under a's TOC): the first's size, then the last's.
+                byte[] other = [toc, .. c[1..]];
+                stream0 = [(byte)(toc | 2), .. Size(a.Length - 1), .. Size(other.Length - 1), .. a[1..], .. other[1..]];
+                want0.AddRange(first.Decode(a).Samples[0]);
+                want0.AddRange(first.Decode(other).Samples[0]);
+            }
+
+            // The second stream, not self-delimited: b, or b's frame twice (code 1).
+            byte[] stream1 = code == 0 ? b : [(byte)((b[0] & ~3) | 1), .. b[1..], .. b[1..]];
+            var want1 = new List<float>(second.Decode(b).Samples[0]);
+            if (code != 0)
+            {
+                want1.AddRange(second.Decode(b).Samples[0]);
+            }
+
+            var frame = multi.Decode([.. stream0, .. stream1]);
+            Assert.Equal(3, frame.Channels);
+            Assert.Equal(want0, frame.Samples[0]);
+            Assert.Equal(want1, frame.Samples[1]);
+            Assert.All(frame.Samples[2], sample => Assert.Equal(0f, sample));
+        }
+    }
+
+    [Theory]
+    [InlineData(2, 2, 1, 1, new byte[] { 0, 1 })] // ambisonics: another family
+    [InlineData(255, 2, 1, 1, new byte[] { 0, 1 })] // undefined channels
+    [InlineData(1, 9, 9, 0, new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 })] // more than eight
+    public void RefusesOtherMappingsByName(int family, int channels, int streams, int coupled, byte[] mapping)
+    {
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, (byte)channels, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, (byte)family, (byte)streams, (byte)coupled, .. mapping];
+        Assert.Throws<NotSupportedException>(() => new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, channels, 0, new Rational(1, 48000), head, 0)));
+    }
+
+    [Theory]
+    [InlineData(2, 1, 2, new byte[] { 0, 1 })] // more coupled streams than streams
+    [InlineData(2, 1, 0, new byte[] { 0, 1 })] // a channel mapped past the streams
+    [InlineData(3, 2, 1, new byte[] { 0, 1 })] // the table cut short
+    public void RefusesAMalformedMapping(int channels, int streams, int coupled, byte[] mapping)
+    {
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, (byte)channels, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 1, (byte)streams, (byte)coupled, .. mapping];
+        Assert.Throws<InvalidDataException>(() => new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, channels, 0, new Rational(1, 48000), head, 0)));
+    }
+
+    [Fact]
+    public void RefusesAMultistreamPacketCutShortOrOfUnequalStreams()
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("opus-ogg-mono.opus")))
+        {
+            return;
+        }
+
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("opus-ogg-mono.opus"));
+        var a = demuxer.ReadPackets().Select(p => p.Data.ToArray()).First(p => (p[0] & 3) == 0);
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, 2, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 1, 2, 0, 0, 1];
+        var multi = new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, 2, 0, new Rational(1, 48000), head, 0));
+        byte[] selfDelimited = [a[0], .. Size(a.Length - 1), .. a[1..]];
+
+        // Only the first stream: the second never comes.
+        Assert.Throws<InvalidDataException>(() => multi.Decode(selfDelimited));
+
+        // The second stream twice as long (two frames).
+        Assert.Throws<InvalidDataException>(() => multi.Decode([.. selfDelimited, (byte)((a[0] & ~3) | 1), .. a[1..], .. a[1..]]));
+    }
+
+    // A frame size as RFC 6716 3.2.1 codes it: one byte below 252, else two.
+    private static byte[] Size(int size) => size < 252 ? [(byte)size] : [(byte)(252 + ((size - 252) & 3)), (byte)((size - 252) >> 2)];
+
     private static int Count(OpusStatistics s, string tool) => tool switch
     {
         "Silence" => s.SilenceFrames,

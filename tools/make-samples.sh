@@ -834,6 +834,17 @@ hybrid() { ff -f lavfi -i "$opusspeech" "${@:2}" -c:a libopus -application voip 
 hybrid opus-hybrid-fb.webm -ac 2 -b:a 24k
 hybrid opus-hybrid-swb.webm -ac 1 -b:a 24k -cutoff 12000
 hybrid opus-hybrid-10ms.webm -ac 2 -b:a 32k -frame_duration 10
+# Ogg Opus files (.opus, RFC 7845; slice 5), libopus's: stereo and mono; 5.1 and 7.1 (channel mapping family 1: several
+# Opus streams a packet, the first ones self-delimited; each channel its own tone, to tell them apart); and 120 ms
+# packets (code 3, six frames). OggDemuxerTests compares their packets with FFmpeg's (.packets.csv: times, sizes,
+# hashes, the pre-skip and the end's trim).
+opussix="aevalsrc=0.3*sin(2*PI*300*t)|0.3*sin(2*PI*500*t)|0.3*sin(2*PI*700*t)|0.2*sin(2*PI*90*t)|0.3*sin(2*PI*1100*t)|0.3*sin(2*PI*1300*t):d=1:s=48000"
+opuseight="aevalsrc=0.3*sin(2*PI*300*t)|0.3*sin(2*PI*500*t)|0.3*sin(2*PI*700*t)|0.2*sin(2*PI*90*t)|0.3*sin(2*PI*1100*t)|0.3*sin(2*PI*1300*t)|0.3*sin(2*PI*1700*t)|0.3*sin(2*PI*1900*t):d=1:s=48000"
+ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k samples/opus-ogg-stereo.opus
+ff -f lavfi -i "$opustones" -ac 1 -c:a libopus -b:a 32k samples/opus-ogg-mono.opus
+ff -f lavfi -i "$opussix" -af "channelmap=channel_layout=5.1" -c:a libopus -b:a 192k samples/opus-ogg-5_1.opus
+ff -f lavfi -i "$opuseight" -af "channelmap=channel_layout=7.1" -c:a libopus -b:a 256k samples/opus-ogg-7_1.opus
+ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k -frame_duration 120 samples/opus-ogg-120ms.opus
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
@@ -1337,7 +1348,7 @@ for f in samples/aac-5.1.mp4 samples/aac-7.1.mp4 samples/aac-adts-5.1-id3.aac sa
 done
 # Opus: name.opus.f32, every packet decoded whole by libopus (the reference implementation; no pre-skip dropped, MP4's
 # edit list ignored), and name.opus.trim.f32, as FFmpeg gives it by default (the pre-skip dropped).
-for f in samples/*.mp4 samples/*.mkv samples/*.webm; do
+for f in samples/*.mp4 samples/*.mkv samples/*.webm samples/*.opus; do
   [ "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$f")" = opus ] || continue
   whole=(-flags2 +skip_manual)
   [[ $f == *.mp4 ]] && whole+=(-ignore_editlist 1)
@@ -1377,6 +1388,11 @@ done
 for f in samples/*.wav; do
   ffprobe -v error -show_packets -show_data_hash MD5 -show_entries packet=stream_index,pts,dts,duration,size,flags,data_hash \
     -of csv=p=0 "$f" > "${f%.wav}.packets.csv"
+done
+# Ogg Opus: packets as FFmpeg's demuxer gives them, with their skip-samples side data (the pre-skip and the end's trim).
+for f in samples/*.opus; do
+  ffprobe -v error -show_packets -show_data_hash MD5 -show_entries packet=stream_index,pts,dts,duration,size,flags,data_hash \
+    -of csv=p=0 "$f" > "${f%.opus}.packets.csv"
 done
 # Raw MP3: packets as FFmpeg's demuxer gives them, and in .packets.csv with their skip-samples side data (the gapless
 # trim at both ends).

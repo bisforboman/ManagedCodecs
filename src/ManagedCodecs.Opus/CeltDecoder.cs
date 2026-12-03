@@ -786,6 +786,13 @@ internal sealed class CeltDecoder
     /// </summary>
     private static void CombFilterPlain(float[] y, int yAt, float[] x, int xAt, int t, int n, float g, int tapset)
     {
+        // No filter (its period is 0 then, before any frame set one): a copy.
+        if (g == 0)
+        {
+            Array.Copy(x, xAt, y, yAt, n);
+            return;
+        }
+
         var gains = CombGains;
         float g10 = g * gains[tapset * 3];
         float g11 = g * gains[(tapset * 3) + 1];

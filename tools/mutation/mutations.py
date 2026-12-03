@@ -251,6 +251,39 @@ MUTATIONS = [
          find="                channels[n].ForgetGain();\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
 
+    # CELT's concealment, the reference's (samples/opus-rfc/celt-loss and hybrid-loss): noise from the fifth loss in a
+    # row, and in hybrid ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="if (_lossCount >= 5 || start != 0)", replace="if (start != 0)",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="if (_lossCount >= 5 || start != 0)", replace="if (_lossCount >= 5)",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~hybrid-loss"),
+    # ... the noise's energies falling 1.5 dB at the first loss, then 0.5 ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="float decay = _lossCount == 0 ? 1.5f : .5f;", replace="float decay = .5f;",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~hybrid-loss"),
+    # ... the pitch period faded after the first loss ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="            fade = .8f;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... decaying as the history's last two periods did ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                    decay *= decay;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... no louder than the history ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                else if (s1 < s2)", replace="                else if (false)",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... the overlap folded for the next frame (TDAC) ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                outMem[at + MaxPeriod + i] = window[Overlap - i - 1] * tmp;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... and a decoded frame ends a run of losses.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="        _lossCount = 0;\n        if (dec.Tell", replace="        if (dec.Tell",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them
     # (Picture.List1Touched, PictureDecoder.ResetInter): without the marking, a B picture decoded into arrays a P

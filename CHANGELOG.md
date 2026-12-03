@@ -18,7 +18,8 @@ run time.
 - ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus (RFC 6716) in all three modes, CELT (music and
   fullband, every frame size and bandwidth), SILK (speech, narrowband to wideband, 10 to 60 ms) and hybrid, mono,
   stereo and up to eight channels (RFC 7845's channel mapping family 1), with the switches between them and lost
-  packets concealed or, with `Recover`, recovered from the next packet's in-band FEC (SILK's LBRR frames), to 48 kHz
+  packets concealed as the reference decoder conceals them or, with `Recover`, recovered from the next packet's in-band
+  FEC (SILK's LBRR frames), to 48 kHz
   float; checked against RFC 8251's
   twelve test vectors (SILK's output bit-exact) and libopus. `CodecIds.Opus` for Matroska's A_OPUS (which kept its
   Codec ID before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is

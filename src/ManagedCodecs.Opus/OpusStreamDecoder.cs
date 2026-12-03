@@ -203,7 +203,7 @@ internal sealed class OpusStreamDecoder
 
             if (fec)
             {
-                _celt.DecodeLost(Math.Min(n, 960), pcm);
+                _celt.DecodeLost(Math.Min(n, 960), mode == OpusMode.Hybrid ? 17 : 0, pcm, end);
             }
             else
             {
@@ -304,7 +304,7 @@ internal sealed class OpusStreamDecoder
             {
                 int chunk = Math.Min(960, n - done);
                 chunk = chunk >= 960 ? 960 : chunk >= 480 ? 480 : chunk >= 240 ? 240 : 120;
-                _celt.DecodeLost(chunk, pcm.Slice(done * Channels, chunk * Channels));
+                _celt.DecodeLost(chunk, mode == OpusMode.Hybrid ? 17 : 0, pcm.Slice(done * Channels, chunk * Channels));
                 done += chunk;
             }
         }

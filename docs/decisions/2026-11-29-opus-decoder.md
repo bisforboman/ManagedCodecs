@@ -189,3 +189,19 @@ lost, alone and in runs of two and six, gives the decoder's concealment in their
 - **Checked:** RFC 6716's encoder writes no LBRR frames on request (opus_demo refuses `-loss` when encoding), so
   libopus's are moved into opus_demo's framing with packets dropped, and opus_demo `-inbandfec` decodes them: the
   output is the reference's bit for bit, mono and stereo. LivePlayer's recovery over a libopus FEC recording.
+
+## CELT's concealment (2026-12-03)
+
+- **The reference's** (celt_decode_lost, not normative), in place of slice 1's fading overlap: for the first four losses
+  in a row, the history's pitch (searched over the whole 2048-sample history at half the rate) and an order-24 linear
+  prediction of its last 1024 samples; the last period of the excitation repeated, decaying as the last two did (and
+  by 0.8 a loss after the first), through the predictor, no louder than the history; the history moved on, its
+  overlap folded (TDAC) and pre-filtered as a decoded frame's. From the fifth loss, and always in hybrid (CELT's bands
+  from 17), noise at the last energies, falling 1.5 dB at the first loss and 0.5 after, the background's from the
+  fifth. Written as the reference's float build adds and multiplies (`CeltPitch`): a pitch one sample off changes the
+  whole frame.
+- **Checked** against the reference decoder with RFC 8251's decoder fixes applied (tools/make-opus-rfc-samples.sh
+  patches them in: RFC 6716's decoder lacks section 9's hybrid folding, so it differs from this one on lossless hybrid
+  frames too). Hybrid with lost packets is within one 16-bit step throughout. CELT is outside the lost packets; inside,
+  38 dB and up from the reference (the fading overlap: 0 to 3 dB): the history differs from the reference's in the last
+  bit, as CELT's float output does, and the order-24 prediction of a tone, nearly singular, amplifies that.

@@ -2163,7 +2163,13 @@ the range decoder's final state after each packet equal to the encoder's.
   next good frame included. In-band FEC: libopus's SILK with LBRR frames (20 ms mono narrowband, 20 ms stereo
   wideband, 60 ms mono wideband), 26 of 236 packets dropped, decoded as `opus_demo -inbandfec` does (a packet behind;
   a lost packet from the next one's LBRR frames, `OpusDecoder.Recover`): the reference's output bit for bit
-  (`FecMatchesTheReferenceDecoderExactly`).
+  (`FecMatchesTheReferenceDecoderExactly`). CELT with 26 of 502 packets lost (20 ms stereo, 10 ms mono; alone, in pairs,
+  in runs of eight) and hybrid with 12 of 101, against the reference decoder with RFC 8251's decoder fixes (RFC 6716's
+  lacks 8251 9's hybrid folding, so differs on lossless hybrid frames too): CELT's concealment is the reference's (the
+  last pitch period through an order-24 linear prediction for four losses, then noise; noise in hybrid), float like the
+  rest of CELT. Hybrid is within one step throughout; CELT outside the lost packets too, and each lost one at least
+  30 dB from the reference's (measured 38 dB and up: the prediction amplifies the history's last-bit differences; the
+  fading overlap before it, 0 to 3 dB) (`CeltConcealmentFollowsTheReferenceDecoder`).
 - **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one
@@ -2193,12 +2199,12 @@ the range decoder's final state after each packet equal to the encoder's.
   frame's coding), the fade into
   a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
   range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
-  expansion, glue, comfort noise and forgotten gain clamp, each caught.
+  expansion, glue, comfort noise and forgotten gain clamp; CELT concealment's choice of noise or pitch, the noise's
+  energy decay, the pitch period's fade and decay, the energy limit, TDAC and the loss count's reset, each caught.
 - **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
-  reaches them); CELT's concealment of a lost packet (not normative; a fading overlap here, not the reference's pitch
-  repetition, so a lossy CELT or hybrid stream differs from the reference decoder there) and the fade at a switch
-  without a redundant frame, which starts from a concealment; more than two channels.
+  reaches them); the fade at a switch without a redundant frame, which starts from a concealment; more than two
+  channels.
 
 ## AAC
 

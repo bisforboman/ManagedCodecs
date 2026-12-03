@@ -9,6 +9,15 @@ namespace ManagedCodecs.Opus;
 /// </summary>
 internal sealed class SilkDecoder
 {
+    /// <summary>silk_Decode's lostFlag: a frame decoded as it is ...</summary>
+    public const int Normal = 0;
+
+    /// <summary>... a frame lost, concealed ...</summary>
+    public const int Lost = 1;
+
+    /// <summary>... or a lost frame decoded from the next packet's LBRR frames (FLAG_DECODE_LBRR).</summary>
+    public const int Lbrr = 2;
+
     private const int StereoInterpolationMs = 8;
     private const int MaxFrameLength = 320;
 
@@ -49,11 +58,15 @@ internal sealed class SilkDecoder
     /// silk_Decode: the next 10 or 20 ms of an Opus frame of <paramref name="payloadMs"/> (10 to 60 ms),
     /// coded at <paramref name="internalKHz"/> in <paramref name="streamChannels"/> channels, into
     /// <paramref name="output"/> (interleaved, <paramref name="apiChannels"/> channels at 48 kHz). The first call of a
-    /// frame sets <paramref name="newPacket"/>; a <paramref name="lost"/> frame is concealed (4.4; not normative: the
-    /// reference's concealment), reading nothing. Returns the samples a channel written.
+    /// frame sets <paramref name="newPacket"/>. <paramref name="flag"/> is <see cref="Normal"/>; <see cref="Lost"/>, a frame
+    /// concealed (4.4; not normative: the reference's concealment), reading nothing; or <see cref="Lbrr"/>, the packet's
+    /// LBRR frame decoded in place of the frame lost before it (in-band FEC, 4.2.5), concealed where it has none.
+    /// Returns the samples a channel written.
     /// </summary>
-    public int Decode(ref RangeDecoder dec, int internalKHz, int payloadMs, int streamChannels, int apiChannels, bool newPacket, bool lost, Span<short> output)
+    public int Decode(ref RangeDecoder dec, int internalKHz, int payloadMs, int streamChannels, int apiChannels, bool newPacket, int flag, Span<short> output)
     {
+        bool lost = flag == Lost;
+        bool lbrr = flag == Lbrr;
         var channels = _channels;
         if (newPacket)
         {
@@ -99,23 +112,24 @@ internal sealed class SilkDecoder
 
         if (!lost && channels[0].FramesDecoded == 0)
         {
-            ReadPacketHeader(ref dec, streamChannels);
+            ReadPacketHeader(ref dec, streamChannels, skipLbrr: !lbrr);
         }
 
         // Stereo: the mid-side predictors, and whether the side channel is coded.
         Span<int> msPredQ13 = stackalloc int[2];
         bool decodeOnlyMiddle = false;
         int frame = channels[0].FramesDecoded;
-        if (streamChannels == 2 && lost)
+        if (streamChannels == 2 && (lost || (lbrr && !channels[0].LbrrFlags[frame])))
         {
-            // A lost frame keeps the last predictors.
+            // A frame lost (and without an LBRR frame) keeps the last predictors.
             msPredQ13[0] = _predPrevQ13[0];
             msPredQ13[1] = _predPrevQ13[1];
         }
         else if (streamChannels == 2)
         {
+            // The mid-only flag where the side has no frame: no voice activity, or no LBRR frame of its own.
             DecodeStereoPrediction(ref dec, msPredQ13);
-            if (!channels[1].VadFlags[frame])
+            if (lbrr ? !channels[1].LbrrFlags[frame] : !channels[1].VadFlags[frame])
             {
                 decodeOnlyMiddle = dec.Icdf(SilkTables.StereoOnlyCodeMid, 8) == 1;
             }
@@ -131,29 +145,38 @@ internal sealed class SilkDecoder
             channels[1].ResetPrediction();
         }
 
+        // Whether the side channel is decoded: coded in a normal frame, else as before the loss, or its own LBRR frame.
+        bool hasSide = flag == Normal
+            ? !decodeOnlyMiddle
+            : !_prevDecodeOnlyMiddle || (streamChannels == 2 && lbrr && channels[1].LbrrFlags[channels[1].FramesDecoded]);
         int length = 0;
         for (int n = 0; n < streamChannels; n++)
         {
             var samples = _internal[n].AsSpan(2);
-            if (lost && (n == 0 || !_prevDecodeOnlyMiddle))
-            {
-                channels[n].DecodeLost(samples);
-                length = channels[n].FrameLength;
-            }
-            else if (lost)
-            {
-                samples[..length].Clear();
-            }
-            else if (n == 0 || !decodeOnlyMiddle)
+            if (n == 0 || hasSide)
             {
                 int frameIndex = channels[0].FramesDecoded - n;
                 int condCoding = frameIndex <= 0
                     ? SilkChannelDecoder.CodeIndependently
-                    : n > 0 && _prevDecodeOnlyMiddle
-                        ? SilkChannelDecoder.CodeIndependentlyNoLtpScaling // the LTP state is well defined after a skipped side frame
-                        : SilkChannelDecoder.CodeConditionally;
-                channels[n].DecodeFrame(ref dec, samples, condCoding);
-                Statistics.SilkSignalTypes[channels[n].SignalType]++;
+                    : lbrr
+                        ? channels[n].LbrrFlags[frameIndex - 1] ? SilkChannelDecoder.CodeConditionally : SilkChannelDecoder.CodeIndependently
+                        : n > 0 && _prevDecodeOnlyMiddle
+                            ? SilkChannelDecoder.CodeIndependentlyNoLtpScaling // the LTP state is well defined after a skipped side frame
+                            : SilkChannelDecoder.CodeConditionally;
+                if (flag == Normal || (lbrr && channels[n].LbrrFlags[channels[n].FramesDecoded]))
+                {
+                    channels[n].DecodeFrame(ref dec, samples, condCoding, lbrr);
+                    Statistics.SilkSignalTypes[channels[n].SignalType]++;
+                    if (lbrr)
+                    {
+                        Statistics.RecoveredFrames++;
+                    }
+                }
+                else
+                {
+                    channels[n].DecodeLost(samples);
+                }
+
                 length = channels[n].FrameLength;
             }
             else
@@ -226,8 +249,11 @@ internal sealed class SilkDecoder
         }
     }
 
-    /// <summary>The packet's voice activity and LBRR flags (RFC 6716 4.2.3, 4.2.4), then its LBRR frames read past (4.2.5).</summary>
-    private void ReadPacketHeader(ref RangeDecoder dec, int streamChannels)
+    /// <summary>
+    /// The packet's voice activity and LBRR flags (RFC 6716 4.2.3, 4.2.4), then, unless the LBRR frames are what is
+    /// decoded, those frames read past (4.2.5).
+    /// </summary>
+    private void ReadPacketHeader(ref RangeDecoder dec, int streamChannels, bool skipLbrr)
     {
         var channels = _channels;
         for (int n = 0; n < streamChannels; n++)
@@ -262,6 +288,11 @@ internal sealed class SilkDecoder
                     flags[i] = ((symbol >> i) & 1) != 0;
                 }
             }
+        }
+
+        if (!skipLbrr)
+        {
+            return;
         }
 
         Span<int> unused = stackalloc int[2];

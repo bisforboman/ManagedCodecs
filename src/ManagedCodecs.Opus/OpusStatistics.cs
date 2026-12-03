@@ -50,6 +50,9 @@ internal sealed class OpusStatistics
     /// <summary>SILK LBRR (redundant, lower-rate) frames read past.</summary>
     public int LbrrFrames { get; set; }
 
+    /// <summary>SILK frames recovered from the next packet's LBRR frames (in-band FEC) in place of lost ones.</summary>
+    public int RecoveredFrames { get; set; }
+
     /// <summary>Stereo SILK frames with the mid channel alone coded.</summary>
     public int MidOnlyFrames { get; set; }
 

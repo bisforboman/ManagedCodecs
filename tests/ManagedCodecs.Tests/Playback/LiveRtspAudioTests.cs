@@ -253,19 +253,23 @@ public class LiveRtspAudioTests
 
     /// <summary>
     /// Opus conceals lost packets (RFC 6716 4.4): before the packet after a gap, the decoder's concealment of one packet
-    /// for each lost, up to five (100 ms); a longer gap is concealed only that far.
+    /// for each lost, up to five (100 ms); a longer gap is concealed only that far. The last of them is recovered from
+    /// the next packet's in-band FEC (RFC 6716 4.2.5) where the stream has it (rtp-opus-fec: libopus with -fec 1).
     /// </summary>
-    [Fact]
-    public void ConcealsLostOpusPackets()
+    [Theory]
+    [InlineData("rtp-opus-silk")]
+    [InlineData("rtp-opus-fec")]
+    public void ConcealsLostOpusPackets(string name)
     {
-        var track = RtpAudioDepacketizerTests.Track("rtp-opus-silk");
-        var all = RtpH264DepacketizerTests.Recording("rtp-opus-silk");
+        var track = RtpAudioDepacketizerTests.Track(name);
+        var all = RtpH264DepacketizerTests.Recording(name);
 
         // 20 packets of 20 ms, 9 lost, 19 chunks: within the half second the player keeps.
         int[] lost = [3, 10, 11, 13, 14, 15, 16, 17, 18];
         var packets = all.Take(20).Where((_, i) => !lost.Contains(i)).ToList();
 
-        // What the decoder gives: an empty packet a lost one (five at most after a gap), then the packet.
+        // What the decoder gives: an empty packet a lost one (five at most after a gap), the last of them recovered from
+        // the next packet's in-band FEC (where it has none, concealed as an empty one is), then the packet.
         var decoder = new ManagedCodecs.Opus.OpusDecoder(2);
         var expected = new List<float[]>();
         int gap = 0;
@@ -277,18 +281,22 @@ public class LiveRtspAudioTests
                 continue;
             }
 
+            var data = all[i].AsSpan(12).ToArray(); // the RTP header: 12 bytes, no CSRC or extension from FFmpeg
             for (int c = 0; c < Math.Min(gap, 5); c++)
             {
-                expected.Add(AudioPipeline.ToStereo(decoder.Decode(ReadOnlySpan<byte>.Empty)).Samples);
+                var recovered = c == Math.Min(gap, 5) - 1 ? decoder.Recover(data) : decoder.Decode(ReadOnlySpan<byte>.Empty);
+                expected.Add(AudioPipeline.ToStereo(recovered).Samples);
             }
 
             gap = 0;
-            var data = all[i].AsSpan(12).ToArray(); // the RTP header: 12 bytes, no CSRC or extension from FFmpeg
             expected.Add(AudioPipeline.ToStereo(decoder.Decode(data)).Samples);
         }
 
         var video = LiveRtspTests.AccessUnits(Slices)[0];
-        using var server = new RtspTestServer(TwoTracks("rtp-opus-silk"), async play =>
+
+        // The FEC stream's packets carry LBRR frames: three lost packets (3, 10 and 18) recovered from them.
+        Assert.Equal(name == "rtp-opus-fec" ? 3 : 0, decoder.Statistics.RecoveredFrames);
+        using var server = new RtspTestServer(TwoTracks(name), async play =>
         {
             foreach (var packet in video)
             {

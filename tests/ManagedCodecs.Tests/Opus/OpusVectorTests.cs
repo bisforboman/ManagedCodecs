@@ -66,7 +66,9 @@ public class OpusVectorTests
         foreach (var (data, finalRange) in PacketsOf(TestSamples.PathOf(name + ".bit")))
         {
             decoder.Decode(data);
-            Assert.True(finalRange == decoder.FinalRange, $"Packet {packet}: final range {decoder.FinalRange:x8}, the encoder's {finalRange:x8}.");
+
+            // A packet from another encoder has none recorded (0), and a lost one none at all: opus_demo checks neither.
+            Assert.True(finalRange == 0 || finalRange == decoder.FinalRange, $"Packet {packet}: final range {decoder.FinalRange:x8}, the encoder's {finalRange:x8}.");
             packet++;
         }
     }
@@ -101,6 +103,36 @@ public class OpusVectorTests
         Assert.Equal(reference.Length, decoded.Length);
         int first = decoded.AsSpan().CommonPrefixLength(reference);
         Assert.True(first == reference.Length, $"Sample {first / 4}, channel {(first / 2) % 2} differs first.");
+    }
+
+    /// <summary>
+    /// In-band FEC (samples/opus-rfc/silk-fec: libopus's SILK with LBRR frames, packets dropped), decoded as opus_demo's
+    /// -inbandfec does, a packet behind: a packet after a lost one recovers it (<see cref="OpusDecoder.Recover"/>),
+    /// before it is decoded itself; two lost in a row, the first is concealed. Every sample the reference decoder's.
+    /// </summary>
+    [Fact]
+    public void FecMatchesTheReferenceDecoderExactly()
+    {
+        if (TestSamples.Directory is not { } samples || !File.Exists(Path.Combine(samples, "opus-rfc", "silk-fec.dec")))
+        {
+            return;
+        }
+
+        var packets = PacketsOf(Path.Combine(samples, "opus-rfc", "silk-fec.bit")).Select(p => p.Data).ToArray();
+        var decoder = new OpusDecoder(2);
+        var output = new List<byte>();
+        for (int i = 1; i < packets.Length; i++)
+        {
+            var frame = packets[i - 1].Length > 0 ? decoder.Decode(packets[i - 1]) : decoder.Recover(packets[i]);
+            AppendPcm(output, frame);
+        }
+
+        var reference = File.ReadAllBytes(Path.Combine(samples, "opus-rfc", "silk-fec.dec"));
+        Assert.Equal(reference.Length, output.Count);
+        int first = output.ToArray().AsSpan().CommonPrefixLength(reference);
+        Assert.True(first == reference.Length, $"Sample {first / 4}, channel {(first / 2) % 2} differs first.");
+        Assert.True(decoder.Statistics.RecoveredFrames >= 5, $"{decoder.Statistics.RecoveredFrames} frames recovered.");
+        Assert.Equal(0, decoder.Statistics.HybridFrames + decoder.Statistics.FramesBySize.Sum());
     }
 
     /// <summary>
@@ -196,19 +228,23 @@ public class OpusVectorTests
         var output = new List<byte>();
         foreach (var (data, _) in PacketsOf(path))
         {
-            var frame = decoder.Decode(data);
-            for (int i = 0; i < frame.SampleCount; i++)
-            {
-                for (int c = 0; c < 2; c++)
-                {
-                    int s = (int)Math.Clamp(Math.Round(frame.Samples[c][i] * 32768.0, MidpointRounding.ToEven), -32768, 32767);
-                    output.Add((byte)s);
-                    output.Add((byte)(s >> 8));
-                }
-            }
+            AppendPcm(output, decoder.Decode(data));
         }
 
         return [.. output];
+    }
+
+    private static void AppendPcm(List<byte> output, AudioFrame frame)
+    {
+        for (int i = 0; i < frame.SampleCount; i++)
+        {
+            for (int c = 0; c < 2; c++)
+            {
+                int s = (int)Math.Clamp(Math.Round(frame.Samples[c][i] * 32768.0, MidpointRounding.ToEven), -32768, 32767);
+                output.Add((byte)s);
+                output.Add((byte)(s >> 8));
+            }
+        }
     }
 
     private static string? VectorDirectory =>

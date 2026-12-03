@@ -5,4 +5,5 @@ ManagedCodecs.Opus.OpusDecoder.Decode(ManagedCodecs.Packet packet) -> ManagedCod
 ManagedCodecs.Opus.OpusDecoder.Decode(System.ReadOnlySpan<byte> packet) -> ManagedCodecs.AudioFrame!
 ManagedCodecs.Opus.OpusDecoder.OpusDecoder(int channels) -> void
 ManagedCodecs.Opus.OpusDecoder.OpusDecoder(ManagedCodecs.AudioStreamInfo! stream) -> void
+ManagedCodecs.Opus.OpusDecoder.Recover(System.ReadOnlySpan<byte> nextPacket) -> ManagedCodecs.AudioFrame!
 ManagedCodecs.Opus.OpusDecoder.SampleRate.get -> int

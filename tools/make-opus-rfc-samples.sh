@@ -23,6 +23,9 @@
 #     gain's fall keeps it within the clamp), 18 of 302 packets dropped, alone and in runs of up to four, and the
 #     reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
 #     for sample, with comfort noise, the glue into the next good frame and that frame's bandwidth expansion.
+#   silk-fec.bit and .dec: libopus's SILK with in-band FEC (LBRR frames, RFC 6716 4.2.5), mono narrowband then stereo
+#     wideband, 19 of 152 packets dropped, alone and in runs, and the reference decoder's output with -inbandfec: a
+#     lost packet decoded from the next one's LBRR frames.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=samples/opus-rfc
@@ -79,4 +82,37 @@ with open(sys.argv[4], "wb") as f:
         f.write(struct.pack(">II", 0, 0) if i in drop else packet)
 ' "$tmp/loss-stereo.bit" "$tmp/loss-mono.bit" "$tmp/loss-drop.bit" "$out/silk-loss.bit"
 "$demo" -d 48000 2 "$out/silk-loss.bit" "$out/silk-loss.dec" > /dev/null 2>&1
+# In-band FEC: the RFC's encoder can't be asked for LBRR frames (opus_demo refuses -loss when encoding), so libopus
+# writes them (-fec 1 -packet_loss 20, at 24 kbit/s: below about 20 libopus writes none), its packets moved from Ogg
+# into opus_demo's framing with no final range (opus_demo checks none that is 0) and some dropped, which opus_demo's
+# -inbandfec decodes from the next packet's LBRR frames, a packet behind (a run of losses: the last one from the
+# packet after it, the others concealed).
+ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3):d=2:s=48000" -c:a libopus -application voip -b:a 24k -cutoff 8000 \
+  -fec 1 -packet_loss 20 -f ogg "$tmp/fec-mono.ogg"
+# Then stereo wideband (the speech.pcm channels): LBRR frames per channel, the side's sometimes absent (mid-only).
+ff -f s16le -ar 48000 -ac 2 -i "$tmp/speech.pcm" -c:a libopus -application voip -b:a 40k -cutoff 8000 \
+  -fec 1 -packet_loss 20 -f ogg "$tmp/fec-stereo.ogg"
+python3 -I -c '
+import struct, sys
+packets = []
+for path in sys.argv[1:3]:
+    d = open(path, "rb").read()
+    stream, partial, p = [], b"", 0
+    while p < len(d):
+        segments = d[p + 26]
+        lacing = d[p + 27:p + 27 + segments]
+        p += 27 + segments
+        for size in lacing:
+            partial += d[p:p + size]
+            p += size
+            if size < 255:
+                stream.append(partial)
+                partial = b""
+    packets += stream[2:]  # after OpusHead and OpusTags
+drop = {5, 12, 13, 20, 30, 31, 32, 45, 60, 61, 80, 105, 112, 113, 120, 128, 129, 130, 140}
+with open(sys.argv[3], "wb") as f:
+    for i, packet in enumerate(packets):
+        f.write(struct.pack(">II", 0 if i in drop else len(packet), 0) + (b"" if i in drop else packet))
+' "$tmp/fec-mono.ogg" "$tmp/fec-stereo.ogg" "$out/silk-fec.bit"
+"$demo" -d 48000 2 -inbandfec "$out/silk-fec.bit" "$out/silk-fec.dec" > /dev/null 2>&1
 ls -l "$out"

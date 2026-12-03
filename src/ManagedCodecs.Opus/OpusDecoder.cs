@@ -209,7 +209,20 @@ public sealed class OpusDecoder : IAudioDecoder
     /// lost one, concealed.
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is malformed (RFC 6716 3.4) or a frame damaged.</exception>
-    public AudioFrame Decode(ReadOnlySpan<byte> packet)
+    public AudioFrame Decode(ReadOnlySpan<byte> packet) => Decode(packet, fec: false);
+
+    /// <summary>
+    /// Decodes the packet lost just before <paramref name="nextPacket"/> from <paramref name="nextPacket"/>'s in-band
+    /// forward error correction (RFC 6716 4.2.5, the reference's decode_fec): the lower-rate copies of its SILK frames
+    /// that an encoder with FEC on adds, the concealment where it has none (CELT, or a packet without them). The audio is
+    /// as long as <paramref name="nextPacket"/>, which is then decoded itself with <see cref="Decode(ReadOnlySpan{byte})"/>.
+    /// A packet lost before that one is concealed with an empty packet first. An empty <paramref name="nextPacket"/>
+    /// conceals.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The packet is malformed (RFC 6716 3.4) or a frame damaged.</exception>
+    public AudioFrame Recover(ReadOnlySpan<byte> nextPacket) => Decode(nextPacket, fec: true);
+
+    private AudioFrame Decode(ReadOnlySpan<byte> packet, bool fec)
     {
         var decoded = new float[_streams.Length][];
         int samples = -1;
@@ -222,7 +235,7 @@ public sealed class OpusDecoder : IAudioDecoder
                 throw new InvalidDataException($"An Opus multistream packet ends before its stream {s} (RFC 7845 5.1.1).");
             }
 
-            decoded[s] = _streams[s].Decode(data, s < _streams.Length - 1, out int length);
+            decoded[s] = _streams[s].Decode(data, s < _streams.Length - 1, fec, out int length);
             at += length;
             int count = decoded[s].Length / _streams[s].Channels;
             if (samples >= 0 && count != samples)

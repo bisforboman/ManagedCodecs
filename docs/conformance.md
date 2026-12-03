@@ -2160,7 +2160,9 @@ the range decoder's final state after each packet equal to the encoder's.
   ranges, and the splice within one step. A SILK splice (60 ms stereo packets with mid-only frames, 20 ms mono ones at
   the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
   falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
-  next good frame included.
+  next good frame included. In-band FEC: libopus's SILK with LBRR frames (20 ms mono narrowband, 20 ms stereo
+  wideband, 60 ms mono wideband), 23 of 186 packets dropped, decoded as `opus_demo -inbandfec` does (a packet behind; a lost packet from the next one's
+  LBRR frames, `OpusDecoder.Recover`): the reference's output bit for bit (`FecMatchesTheReferenceDecoderExactly`).
 - **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one
@@ -2185,7 +2187,9 @@ the range decoder's final state after each packet equal to the encoder's.
   vectors check them.
 - **Mutations**: Matroska's codec delay, the silence flag, anti-collapse, the phase shift, dual stereo's end at the
   intensity band, a mono frame's energy prediction after stereo; SILK's side channel reset after mid-only frames, the
-  side frame's coding after a skipped one, the resamplers at mono-stereo switches, LBRR frames read past, the fade into
+  side frame's coding after a skipped one, the resamplers at mono-stereo switches, LBRR frames read past, and decoded
+  for FEC (read, no redundant frame read, the stereo predictors and mid-only flag, the side's own LBRR frame, an LBRR
+  frame's coding), the fade into
   a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
   range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
   expansion, glue, comfort noise and forgotten gain clamp, each caught.
@@ -2193,8 +2197,7 @@ the range decoder's final state after each packet equal to the encoder's.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
   reaches them); CELT's concealment of a lost packet (not normative; a fading overlap here, not the reference's pitch
   repetition, so a lossy CELT or hybrid stream differs from the reference decoder there) and the fade at a switch
-  without a redundant frame, which starts from a concealment; LBRR frames used to recover a lost packet (read past
-  only); more than two channels.
+  without a redundant frame, which starts from a concealment; more than two channels.
 
 ## AAC
 

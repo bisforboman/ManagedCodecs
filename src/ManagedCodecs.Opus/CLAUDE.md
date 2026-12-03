@@ -38,7 +38,11 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   (`tools/make-opus-rfc-samples.sh`): silent frames at a constant bitrate (a variable-rate silent frame has no bits left
   to skip), a stereo-mono-stereo splice with an inter-coded mono frame after stereo and the reference decoder's output,
   a SILK splice (mid-only frames inside 60 ms stereo packets, then mono at the same internal rate), and SILK with lost
-  packets (zero-length in opus_demo's framing, which its decoder conceals: the loss reference).
+  packets (zero-length in opus_demo's framing, which its decoder conceals: the loss reference); and libopus's SILK
+  with LBRR frames moved into opus_demo's framing, packets dropped, which `opus_demo -d -inbandfec` decodes a packet
+  behind, a lost one from the next one's LBRR frames (`silk-fec`: the RFC's encoder can't be asked for LBRR frames,
+  as it refuses `-loss` when encoding; opus_demo checks no final range that is 0, nor does
+  `FinalRangesMatchTheEncoders`).
 - FFmpeg samples (make-samples.sh, `opus-*`): libopus with `-application lowdelay` (CELT only), libopus with
   `-application voip` at speech rates (`opus-silk-*`: SILK, `-cutoff` choosing the bandwidth; `opus-hybrid-*` at 24 to
   32 kbit/s: hybrid for about 20 packets, then CELT as it judges the signal music) and FFmpeg's own encoder

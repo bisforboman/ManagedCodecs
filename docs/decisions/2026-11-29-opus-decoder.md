@@ -175,4 +175,17 @@ lost, alone and in runs of two and six, gives the decoder's concealment in their
 - **Checked:** five libopus Ogg files' packets against FFmpeg's; their samples, and the 5.1 stream remuxed into
   Matroska and MP4, within one 16-bit step of libopus's; 5.1 and 7.1 played as FFmpeg's `-ac 2` downmixes libopus's
   output; the self-delimited framings by hand-made packets; mutated Ogg files keep the malformed-input contract.
-- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet.
+- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet (done after, below).
+
+## In-band FEC (2026-12-03)
+
+- **`OpusDecoder.Recover(nextPacket)`** decodes the packet lost before `nextPacket` from it, as the reference's
+  `decode_fec` does: each of its frames' SILK part from the LBRR frames (RFC 6716 4.2.5; the stereo predictors, the
+  mid-only flag and the side's coding by the LBRR flags, dec_API.c's FLAG_DECODE_LBRR), no redundant CELT frame read,
+  CELT's part concealed, as long as `nextPacket`. The caller decodes `nextPacket` itself after: the decoder keeps no
+  packet, so the delay is the player's choice.
+- **LivePlayer** already holds the packet after a gap when it conceals the gap: the last lost packet is recovered from
+  it, the others concealed, at no added delay.
+- **Checked:** RFC 6716's encoder writes no LBRR frames on request (opus_demo refuses `-loss` when encoding), so
+  libopus's are moved into opus_demo's framing with packets dropped, and opus_demo `-inbandfec` decodes them: the
+  output is the reference's bit for bit, mono and stereo. LivePlayer's recovery over a libopus FEC recording.

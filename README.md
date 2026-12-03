@@ -116,16 +116,17 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 - **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): all three modes. CELT, the music and fullband one (2.5 to
   20 ms frames, every bandwidth, mono and stereo with intensity and dual stereo, transients, the pitch post-filter,
   packets of up to 48 frames); SILK, the speech one (narrowband, mediumband and wideband, 10 to 60 ms, mono and mid-side
-  stereo, LBRR frames read past); hybrid (SILK below 8 kHz, CELT above); the switches between them (redundant CELT
-  frames) and lost packets concealed (SILK's concealment and comfort noise the reference's). Up to eight channels
+  stereo); hybrid (SILK below 8 kHz, CELT above); the switches between them (redundant CELT
+  frames) and lost packets concealed (SILK's concealment and comfort noise the reference's) or recovered from the next
+  packet's in-band FEC (`OpusDecoder.Recover`: SILK's LBRR frames). Up to eight channels
   (RFC 7845's channel mapping family 1: several streams a packet), in WAVE's order with their speakers named, which the
   players downmix. At 48 kHz, from Ogg (`.opus`), WebM, Matroska and MP4 (`CodecIds.Opus`; the pre-skip trimmed by the
   Ogg granule positions, Matroska's codec delay or the MP4 edit list); `MediaPlayer` and `AudioPlayer` play it, and
-  `LivePlayer` over RTP (RFC 7587), lost packets concealed. Checked as RFC 6716 defines conformance: RFC 8251's twelve
+  `LivePlayer` over RTP (RFC 7587), lost packets concealed, the last of a gap recovered from the next packet's FEC. Checked as RFC 6716 defines conformance: RFC 8251's twelve
   test vectors end every packet at the encoder's final range, pass `opus_compare` and come out within one 16-bit step
-  of the reference decoder's output (SILK's bit for bit, and a lossy SILK stream's too); every sample of libopus's
-  samples, 5.1 and 7.1 included, is within one 16-bit step of its output. Not yet: ambisonics (families 2 and 3),
-  LBRR frames used for a lost packet (docs/decisions/2026-11-29-opus-decoder.md).
+  of the reference decoder's output (SILK's bit for bit, and a lossy SILK stream's too, concealed or recovered by FEC); every sample of libopus's
+  samples, 5.1 and 7.1 included, is within one 16-bit step of its output. Not yet: ambisonics (families 2 and 3)
+  (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
   1, 3, 6 and 7 and WAVE_FORMAT_EXTENSIBLE), QuickTime ('raw ', 'sowt', 'twos', 'in24', 'in32', 'fl32', 'fl64',
@@ -153,7 +154,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
-- Opus: ambisonics (channel mapping families 2 and 3), LBRR frames for a lost packet, chained Ogg files:
+- Opus: ambisonics (channel mapping families 2 and 3), chained Ogg files:
   docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).

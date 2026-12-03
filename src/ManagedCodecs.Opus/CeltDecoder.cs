@@ -13,6 +13,7 @@ internal sealed class CeltDecoder
     private const int DecodeBufferSize = 2048;
     private const int MaxPeriod = 1024;
     private const int CombFilterMinPeriod = 15;
+    private const int LpcOrder = 24;
     private const float SignalScale = 32768f;
     private const float PreEmphasis = 0.85000610f;
 
@@ -45,6 +46,10 @@ internal sealed class CeltDecoder
     private float _postfilterGainOld;
     private int _postfilterTapset;
     private int _postfilterTapsetOld;
+    private readonly float[][] _lpc;
+    private int _lossCount;
+    private int _lastPitchIndex;
+    private int _end = Bands;
 
     /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), whatever each frame codes.</summary>
     public CeltDecoder(int channels)
@@ -58,9 +63,11 @@ internal sealed class CeltDecoder
         Statistics = statistics;
         _channels = channels;
         _decodeMem = new float[channels][];
+        _lpc = new float[channels][];
         for (int c = 0; c < channels; c++)
         {
             _decodeMem[c] = new float[DecodeBufferSize + Overlap];
+            _lpc[c] = new float[LpcOrder];
         }
 
         // OPUS_RESET_STATE: the energy histories at -28 (log2), the rest zero.
@@ -75,6 +82,14 @@ internal sealed class CeltDecoder
         {
             Array.Clear(memory);
         }
+
+        foreach (var lpc in _lpc)
+        {
+            Array.Clear(lpc);
+        }
+
+        _lossCount = 0;
+        _lastPitchIndex = 0;
 
         Array.Clear(_oldBandE);
         Array.Clear(_backgroundLogE);
@@ -105,7 +120,7 @@ internal sealed class CeltDecoder
     {
         if (data.Length <= 1)
         {
-            DecodeLost(n, pcm);
+            DecodeLost(n, 0, pcm);
             return;
         }
 
@@ -114,19 +129,262 @@ internal sealed class CeltDecoder
     }
 
     /// <summary>
-    /// A lost frame (not normative: 4.4): nothing decoded, so the previous frame's overlap fades out; <paramref name="n"/>
-    /// samples a channel.
+    /// A lost frame of <paramref name="n"/> samples a channel (4.4; not normative: the reference's celt_decode_lost, so
+    /// that a lossy stream comes out as the reference decoder's). The first four losses in a row repeat the history's
+    /// last pitch period, through its linear prediction, decaying as the history did; from the fifth, or in hybrid
+    /// (bands from <paramref name="start"/> = 17), noise shaped by the last energies, which fall 1.5 dB at the first loss
+    /// and 0.5 dB a loss after, down to the background's at the fifth.
     /// </summary>
-    public void DecodeLost(int n, Span<float> pcm)
+    /// <param name="n">The samples a channel.</param>
+    /// <param name="start">The first band (0, or 17 in hybrid).</param>
+    /// <param name="pcm">The output, interleaved.</param>
+    /// <param name="end">The band past the last (the bandwidth's), or the last frame's when not given.</param>
+    public void DecodeLost(int n, int start, Span<float> pcm, int? end = null)
     {
+        _end = end ?? _end;
         int lm = n switch { 120 => 0, 240 => 1, 480 => 2, 960 => 3, _ => throw new ArgumentOutOfRangeException(nameof(n)) };
-        for (int c = 0; c < _channels; c++)
+        if (_lossCount >= 5 || start != 0)
         {
-            Array.Copy(_decodeMem[c], n, _decodeMem[c], 0, DecodeBufferSize - n);
+            ConcealWithNoise(n, lm, start);
+        }
+        else
+        {
+            ConcealWithPitch(n);
         }
 
-        Synthesize(new float[_channels * n], false, lm, n, _channels, 0, 0, 0, pcm);
-        _rng = 0;
+        Deemphasis(n, _channels, pcm);
+        _lossCount++;
+        Statistics.ConcealedCeltFrames++;
+    }
+
+    /// <summary>Noise in each band from <paramref name="start"/> at the decayed (or background) energies, through the inverse MDCT; the history doesn't move.</summary>
+    private void ConcealWithNoise(int n, int lm, int start)
+    {
+        int cc = _channels;
+        int end = _end;
+        int effEnd = Math.Min(end, Bands);
+        var edges = CeltTables.BandEdges;
+        var bandE = new float[Bands * cc];
+        if (_lossCount >= 5)
+        {
+            Log2Amp(bandE, _backgroundLogE, start, end, cc);
+        }
+        else
+        {
+            float decay = _lossCount == 0 ? 1.5f : .5f;
+            for (int c = 0; c < cc; c++)
+            {
+                for (int i = start; i < end; i++)
+                {
+                    _oldBandE[(c * Bands) + i] -= decay;
+                }
+            }
+
+            Log2Amp(bandE, _oldBandE, start, end, cc);
+        }
+
+        var x = new float[cc * n];
+        uint seed = _rng;
+        for (int c = 0; c < cc; c++)
+        {
+            for (int i = start; i < Bands; i++)
+            {
+                int at = (c * n) + (edges[i] << lm);
+                int length = (edges[i + 1] - edges[i]) << lm;
+                for (int j = 0; j < length; j++)
+                {
+                    seed = CeltBands.LcgRand(seed);
+                    x[at + j] = (int)seed >> 20;
+                }
+
+                CeltBands.Renormalise(x.AsSpan(at, length), 1f);
+            }
+
+            x.AsSpan((c * n) + (edges[end] << lm), n - (edges[end] << lm)).Clear();
+        }
+
+        _rng = seed;
+
+        // denormalise_bands over every band, then nothing below the start band or above the last coded one.
+        var freq = new float[cc * n];
+        for (int c = 0; c < cc; c++)
+        {
+            for (int i = 0; i < Bands; i++)
+            {
+                float g = bandE[(c * Bands) + i];
+                for (int j = edges[i] << lm; j < edges[i + 1] << lm; j++)
+                {
+                    freq[(c * n) + j] = x[(c * n) + j] * g;
+                }
+            }
+
+            freq.AsSpan(c * n, edges[start] << lm).Clear();
+            freq.AsSpan((c * n) + (edges[effEnd] << lm), n - (edges[effEnd] << lm)).Clear();
+        }
+
+        InverseMdcts(freq, false, lm, n, cc);
+    }
+
+    /// <summary>
+    /// The pitch-based concealment: the history whitened by its linear prediction (worked out at the first loss), the
+    /// last pitch period of that excitation repeated, decaying as the last two periods did (and by 0.8 a loss after the
+    /// first), through the prediction filter again, its energy no more than the history's; the history moved on with it,
+    /// its overlap blended by TDAC and the post-filter's pre-filter, as a decoded frame's would be.
+    /// </summary>
+    private void ConcealWithPitch(int n)
+    {
+        const int at = DecodeBufferSize - MaxPeriod; // out_mem: the history's last MaxPeriod samples
+        int len = n + Overlap;
+        var window = CeltTables.Window;
+        float fade = 1f;
+        int pitchIndex;
+        if (_lossCount == 0)
+        {
+            // A pitch of at most 720 samples (67 Hz) and at least 100 (480 Hz), from the whole history at half the rate.
+            const int pitchOffset = 720;
+            var pitchBuffer = new float[DecodeBufferSize >> 1];
+            CeltPitch.Downsample(_decodeMem, pitchBuffer, DecodeBufferSize, _channels);
+            pitchIndex = CeltPitch.Search(pitchBuffer.AsSpan(pitchOffset >> 1), pitchBuffer, DecodeBufferSize - pitchOffset, pitchOffset - 100);
+            pitchIndex = pitchOffset - pitchIndex;
+            _lastPitchIndex = pitchIndex;
+        }
+        else
+        {
+            pitchIndex = _lastPitchIndex;
+            fade = .8f;
+        }
+
+        var exc = new float[MaxPeriod];
+        var e = new float[MaxPeriod + (2 * Overlap)];
+        Span<float> ac = stackalloc float[LpcOrder + 1];
+        Span<float> mem = stackalloc float[LpcOrder];
+        for (int c = 0; c < _channels; c++)
+        {
+            var outMem = _decodeMem[c];
+            var lpc = _lpc[c];
+            int offset = MaxPeriod - pitchIndex;
+            Array.Copy(outMem, at, exc, 0, MaxPeriod);
+            if (_lossCount == 0)
+            {
+                CeltPitch.Autocorrelation(exc, ac, window, Overlap, LpcOrder);
+
+                // A noise floor of -40 dB, and lag windowing.
+                ac[0] *= 1.0001f;
+                for (int i = 1; i <= LpcOrder; i++)
+                {
+                    ac[i] -= ac[i] * (.008f * i) * (.008f * i);
+                }
+
+                CeltPitch.Lpc(lpc, ac, LpcOrder);
+            }
+
+            for (int i = 0; i < LpcOrder; i++)
+            {
+                mem[i] = outMem[at + MaxPeriod - 1 - i];
+            }
+
+            CeltPitch.Fir(exc, lpc, mem, LpcOrder);
+
+            // How fast the waveform decays: the energies of its last two pitch periods (at most half the history each).
+            float decay;
+            {
+                float e1 = 1;
+                float e2 = 1;
+                int period = pitchIndex <= MaxPeriod / 2 ? pitchIndex : MaxPeriod / 2;
+                for (int i = 0; i < period; i++)
+                {
+                    e1 += exc[MaxPeriod - period + i] * exc[MaxPeriod - period + i];
+                    e2 += exc[MaxPeriod - (2 * period) + i] * exc[MaxPeriod - (2 * period) + i];
+                }
+
+                if (e1 > e2)
+                {
+                    e1 = e2;
+                }
+
+                decay = (float)Math.Sqrt(e1 / e2);
+            }
+
+            // The last period repeated, the decay squared each time round; the history's energy over the same span.
+            float s1 = 0;
+            for (int i = 0; i < len + Overlap; i++)
+            {
+                if (offset + i >= MaxPeriod)
+                {
+                    offset -= pitchIndex;
+                    decay *= decay;
+                }
+
+                e[i] = decay * exc[offset + i];
+                float tmp = outMem[at + offset + i];
+                s1 += tmp * tmp;
+            }
+
+            for (int i = 0; i < LpcOrder; i++)
+            {
+                mem[i] = outMem[at + MaxPeriod - 1 - i];
+            }
+
+            for (int i = 0; i < len + Overlap; i++)
+            {
+                e[i] = fade * e[i];
+            }
+
+            CeltPitch.Iir(e.AsSpan(0, len + Overlap), lpc, mem, LpcOrder);
+
+            // An "explosion" in the synthesis is silenced; more energy than the history's is scaled down to it.
+            {
+                float s2 = 0;
+                for (int i = 0; i < len + Overlap; i++)
+                {
+                    s2 += e[i] * e[i];
+                }
+
+                if (!(s1 > 0.2f * s2))
+                {
+                    Array.Clear(e, 0, len + Overlap);
+                }
+                else if (s1 < s2)
+                {
+                    float ratio = (float)Math.Sqrt((s1 + 1) / (s2 + 1));
+                    for (int i = 0; i < len + Overlap; i++)
+                    {
+                        e[i] = ratio * e[i];
+                    }
+                }
+            }
+
+            // The post-filter on the last frame's overlap, then the history moved on by the frame.
+            CombFilterPlain(outMem, at + MaxPeriod, outMem, at + MaxPeriod, _postfilterPeriod, Overlap, _postfilterGain, _postfilterTapset);
+            Array.Copy(outMem, at + n, outMem, at, MaxPeriod + Overlap - n);
+
+            // TDAC: the concealed signal's overlap folded as an MDCT's would be, so that it blends with the next frame.
+            for (int i = 0; i < Overlap / 2; i++)
+            {
+                float tmp = (window[i] * e[n + Overlap - 1 - i]) + (window[Overlap - i - 1] * e[n + i]);
+                outMem[at + MaxPeriod + i] = window[Overlap - i - 1] * tmp;
+                outMem[at + MaxPeriod + Overlap - i - 1] = window[i] * tmp;
+            }
+
+            Array.Copy(e, 0, outMem, at + MaxPeriod - n, n);
+
+            // The pre-filter on the overlap for the next frame, whose post-filter undoes it.
+            CombFilterPlain(e, 0, outMem, at + MaxPeriod, _postfilterPeriod, Overlap, -_postfilterGain, _postfilterTapset);
+            Array.Copy(e, 0, outMem, at + MaxPeriod, Overlap);
+        }
+    }
+
+    /// <summary>log2Amp: each band's amplitude from its log energy in <paramref name="logE"/>, bands <paramref name="start"/> to <paramref name="end"/> (capped at 2^32, RFC 8251 8).</summary>
+    private static void Log2Amp(float[] bandE, float[] logE, int start, int end, int channels)
+    {
+        for (int c = 0; c < channels; c++)
+        {
+            for (int i = start; i < end; i++)
+            {
+                float lg = Math.Min(32f, logE[(c * Bands) + i] + CeltTables.EnergyMeans[i]);
+                bandE[(c * Bands) + i] = OpusMath.Exp2(lg);
+            }
+        }
     }
 
     /// <summary>
@@ -293,14 +551,7 @@ internal sealed class CeltDecoder
 
         // log2Amp: each band's amplitude from its log energy (RFC 8251 8: capped at 2^32, against overflow); none below
         // the start band.
-        for (int c = 0; c < c2; c++)
-        {
-            for (int i = start; i < end; i++)
-            {
-                float lg = Math.Min(32f, _oldBandE[(c * Bands) + i] + CeltTables.EnergyMeans[i]);
-                bandE[(c * Bands) + i] = OpusMath.Exp2(lg);
-            }
-        }
+        Log2Amp(bandE, _oldBandE, start, end, c2);
 
         if (silence)
         {
@@ -378,6 +629,8 @@ internal sealed class CeltDecoder
 
         _rng = dec.Range;
         FinalRange = dec.Range;
+        _end = end;
+        _lossCount = 0;
         if (dec.Tell > 8 * len)
         {
             throw new InvalidDataException("A CELT frame read past its end (RFC 6716 4.3).");
@@ -389,6 +642,44 @@ internal sealed class CeltDecoder
     /// <paramref name="pcm"/>, and the post-filter's parameters moved on.
     /// </summary>
     private void Synthesize(float[] freq, bool shortBlocks, int lm, int n, int cc, int pitch, float gain, int tapset, Span<float> pcm)
+    {
+        InverseMdcts(freq, shortBlocks, lm, n, cc);
+        for (int c = 0; c < cc; c++)
+        {
+            var mem = _decodeMem[c];
+            int outSyn = DecodeBufferSize - n;
+
+            // The post-filter (4.3.7.1), in place: the first short block crossfades from the last frame's parameters.
+            _postfilterPeriod = Math.Max(_postfilterPeriod, CombFilterMinPeriod);
+            _postfilterPeriodOld = Math.Max(_postfilterPeriodOld, CombFilterMinPeriod);
+            CombFilter(mem, outSyn, _postfilterPeriodOld, _postfilterPeriod, CeltTables.ShortMdctSize, _postfilterGainOld, _postfilterGain, _postfilterTapsetOld, _postfilterTapset);
+            if (lm != 0)
+            {
+                CombFilter(mem, outSyn + CeltTables.ShortMdctSize, _postfilterPeriod, pitch, n - CeltTables.ShortMdctSize, _postfilterGain, gain, _postfilterTapset, tapset);
+            }
+        }
+
+        _postfilterPeriodOld = _postfilterPeriod;
+        _postfilterGainOld = _postfilterGain;
+        _postfilterTapsetOld = _postfilterTapset;
+        _postfilterPeriod = pitch;
+        _postfilterGain = gain;
+        _postfilterTapset = tapset;
+        if (lm != 0)
+        {
+            _postfilterPeriodOld = _postfilterPeriod;
+            _postfilterGainOld = _postfilterGain;
+            _postfilterTapsetOld = _postfilterTapset;
+        }
+
+        Deemphasis(n, cc, pcm);
+    }
+
+    /// <summary>
+    /// compute_inv_mdcts: each channel's <paramref name="n"/> bins into the end of its history (its last
+    /// <paramref name="n"/> samples), the first overlap's added to the last frame's tail, the new tail kept after it.
+    /// </summary>
+    private void InverseMdcts(float[] freq, bool shortBlocks, int lm, int n, int cc)
     {
         int blocks = shortBlocks ? 1 << lm : 1;
         int blockSize = shortBlocks ? CeltTables.ShortMdctSize : n;
@@ -420,31 +711,12 @@ internal sealed class CeltDecoder
             {
                 mem[DecodeBufferSize + j] = buffer[n + j];
             }
-
-            // The post-filter (4.3.7.1), in place: the first short block crossfades from the last frame's parameters.
-            _postfilterPeriod = Math.Max(_postfilterPeriod, CombFilterMinPeriod);
-            _postfilterPeriodOld = Math.Max(_postfilterPeriodOld, CombFilterMinPeriod);
-            CombFilter(mem, outSyn, _postfilterPeriodOld, _postfilterPeriod, CeltTables.ShortMdctSize, _postfilterGainOld, _postfilterGain, _postfilterTapsetOld, _postfilterTapset);
-            if (lm != 0)
-            {
-                CombFilter(mem, outSyn + CeltTables.ShortMdctSize, _postfilterPeriod, pitch, n - CeltTables.ShortMdctSize, _postfilterGain, gain, _postfilterTapset, tapset);
-            }
         }
+    }
 
-        _postfilterPeriodOld = _postfilterPeriod;
-        _postfilterGainOld = _postfilterGain;
-        _postfilterTapsetOld = _postfilterTapset;
-        _postfilterPeriod = pitch;
-        _postfilterGain = gain;
-        _postfilterTapset = tapset;
-        if (lm != 0)
-        {
-            _postfilterPeriodOld = _postfilterPeriod;
-            _postfilterGainOld = _postfilterGain;
-            _postfilterTapsetOld = _postfilterTapset;
-        }
-
-        // De-emphasis (4.3.7.2): the inverse of the encoder's pre-emphasis filter, 1 / (1 - 0.85 z^-1).
+    /// <summary>De-emphasis (4.3.7.2): the inverse of the encoder's pre-emphasis filter, 1 / (1 - 0.85 z^-1), on the history's last <paramref name="n"/> samples.</summary>
+    private void Deemphasis(int n, int cc, Span<float> pcm)
+    {
         for (int c = 0; c < cc; c++)
         {
             var mem = _decodeMem[c];
@@ -504,6 +776,29 @@ internal sealed class CeltDecoder
                 + (g11 * x[p - t1 + 1])
                 + (g12 * x[p - t1 - 2])
                 + (g12 * x[p - t1 + 2]);
+        }
+    }
+
+    /// <summary>
+    /// comb_filter without the crossfade (the concealment's): <paramref name="n"/> samples of <paramref name="y"/> from
+    /// <paramref name="yAt"/>, each the one of <paramref name="x"/> at <paramref name="xAt"/> plus the filter's taps on
+    /// <paramref name="x"/>'s samples a period <paramref name="t"/> before.
+    /// </summary>
+    private static void CombFilterPlain(float[] y, int yAt, float[] x, int xAt, int t, int n, float g, int tapset)
+    {
+        var gains = CombGains;
+        float g10 = g * gains[tapset * 3];
+        float g11 = g * gains[(tapset * 3) + 1];
+        float g12 = g * gains[(tapset * 3) + 2];
+        for (int i = 0; i < n; i++)
+        {
+            int p = xAt + i;
+            y[yAt + i] = x[p]
+                + (g10 * x[p - t])
+                + (g11 * x[p - t - 1])
+                + (g11 * x[p - t + 1])
+                + (g12 * x[p - t - 2])
+                + (g12 * x[p - t + 2]);
         }
     }
 

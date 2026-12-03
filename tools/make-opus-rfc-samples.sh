@@ -26,6 +26,15 @@
 #   silk-fec.bit and .dec: libopus's SILK with in-band FEC (LBRR frames, RFC 6716 4.2.5), 20 ms mono narrowband, 20 ms
 #     stereo wideband, then 60 ms mono wideband, 26 of 236 packets dropped, alone and in runs, and the reference
 #     decoder's output with -inbandfec: a lost packet decoded from the next one's LBRR frames.
+#   celt-loss.bit and .dec: CELT with packets lost: 20 ms stereo fullband, then 10 ms mono super-wideband, a voice-like
+#     harmonic tone, 26 of 502 packets dropped, alone, in pairs and in runs of up to eight, and the reference decoder's
+#     output. CELT's concealment (RFC 6716 4.4) is not normative: the reference's repeats the last pitch period found in
+#     the history, through linear prediction, for up to four frames in a row, then turns to noise at the band energies.
+#   hybrid-loss.bit and .dec: hybrid fullband (SILK below 8 kHz, CELT above, with content up there), 12 of 101 packets
+#     dropped, and the reference decoder's output: a hybrid frame's CELT part is always concealed with noise.
+#   The loss references come from the reference decoder with RFC 8251's decoder fixes (sections 3, 8 and 9) applied,
+#   as the decoder has them: without section 9's hybrid folding, RFC 6716's decoder differs from it on lossless hybrid
+#   frames too.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 out=samples/opus-rfc
@@ -127,4 +136,64 @@ with open(sys.argv[4], "wb") as f:
         f.write(struct.pack(">II", 0 if i in drop else len(packet), 0) + (b"" if i in drop else packet))
 ' "$tmp/fec-mono.ogg" "$tmp/fec-stereo.ogg" "$tmp/fec-60.ogg" "$out/silk-fec.bit"
 "$demo" -d 48000 2 -inbandfec "$out/silk-fec.bit" "$out/silk-fec.dec" > /dev/null 2>&1
+# RFC 8251's decoder fixes, in a copy of the reference: the SILK stereo state reset (section 3), the cap on band
+# energy (section 8) and hybrid folding (section 9).
+cp -r "$tmp/opus-rfc6716" "$tmp/opus-rfc8251"
+python3 -I -c '
+import sys
+def patch(path, old, new):
+    text = open(path).read()
+    assert text.count(old) == 1, (path, old)
+    open(path, "w").write(text.replace(old, new))
+root = sys.argv[1]
+patch(root + "/silk/dec_API.c", "        ret  = silk_init_decoder( &channel_state[ n ] );\n    }\n",
+      "        ret  = silk_init_decoder( &channel_state[ n ] );\n    }\n"
+      "    silk_memset(&((silk_decoder *)decState)->sStereo, 0, sizeof(((silk_decoder *)decState)->sStereo));\n"
+      "    ((silk_decoder *)decState)->prev_decode_only_middle = 0;\n")
+patch(root + "/celt/quant_bands.c", "SHL16((opus_val16)eMeans[i],6));\n",
+      "SHL16((opus_val16)eMeans[i],6));\n         lg = MIN32(QCONST32(32.f, 16), lg);\n")
+patch(root + "/celt/bands.c", "M*eBands[i]-N >= M*eBands[start] && (update_lowband",
+      "(M*eBands[i]-N >= M*eBands[start] || i==start+1) && (update_lowband")
+patch(root + "/celt/bands.c", "            lowband_offset = i;\n",
+      "            lowband_offset = i;\n      if (i == start+1)\n      {\n         int n1, n2;\n         int offset;\n"
+      "         n1 = M*(eBands[start+1]-eBands[start]);\n         n2 = M*(eBands[start+2]-eBands[start+1]);\n"
+      "         offset = M*eBands[start];\n         OPUS_COPY(&norm[offset+n1], &norm[offset+2*n1 - n2], n2-n1);\n"
+      "         if (C==2)\n            OPUS_COPY(&norm2[offset+n1], &norm2[offset+2*n1 - n2], n2-n1);\n      }\n")
+patch(root + "/celt/bands.c", "while(M*eBands[++fold_end] < effective_lowband+N);",
+      "while(++fold_end < i && M*eBands[fold_end] < effective_lowband+N);")
+' "$tmp/opus-rfc8251"
+make -C "$tmp/opus-rfc8251" -j4 opus_demo > /dev/null
+demo8251="$tmp/opus-rfc8251/opus_demo"
+# A voice-like tone (a vibrato with its second and third harmonics, the right channel quieter) for the pitch search to
+# lock on; CELT only at 20 ms stereo, then at 10 ms mono super-wideband.
+ff -f lavfi -i "aevalsrc=$v+0.1*sin(2*PI*3*(140+20*sin(2*PI*3*t))*t)|0.7*($v)*(1+0.3*sin(2*PI*0.7*t)):d=2:s=48000" \
+  -f s16le -ac 2 "$tmp/tone.pcm"
+"$demo" -e restricted-lowdelay 48000 2 64000 "$tmp/tone.pcm" "$tmp/celt-20.bit" > /dev/null 2>&1
+"$demo" -e restricted-lowdelay 48000 1 32000 -framesize 10 -bandwidth SWB "$tmp/tone.pcm" "$tmp/celt-10.bit" > /dev/null 2>&1
+# The same tone with content above 8 kHz, hybrid fullband at 32 kbit/s (every packet hybrid).
+h="0.08*sin(2*PI*(9000+500*sin(2*PI*2*t))*t)+0.05*sin(2*PI*13000*t)*sin(2*PI*4*t)"
+ff -f lavfi -i "aevalsrc=$v+0.1*sin(2*PI*3*(140+20*sin(2*PI*3*t))*t)+$h|0.8*($v)+0.7*($h):d=2:s=48000" \
+  -f s16le -ac 2 "$tmp/bright.pcm"
+"$demo" -e voip 48000 2 32000 -bandwidth FB "$tmp/bright.pcm" "$tmp/hybrid.bit" > /dev/null 2>&1
+# Drops: alone (the pitch repeated once), in pairs, in runs past four (noise from the fifth).
+python3 -I -c '
+import struct, sys
+def read(path):
+    d, p, packets = open(path, "rb").read(), 0, []
+    while p < len(d):
+        n = struct.unpack(">I", d[p:p + 4])[0]
+        packets.append(d[p:p + 8 + n])
+        p += 8 + n
+    return packets
+def write(path, packets, drop):
+    with open(path, "wb") as f:
+        for i, packet in enumerate(packets):
+            f.write(struct.pack(">II", 0, 0) if i in drop else packet)
+first = read(sys.argv[1])
+celt = first + read(sys.argv[2])
+write(sys.argv[3], celt, {5, 20, 21, 40, 41, 42, 43, 44, 45, 46, 60, 80, 81} | {len(first) + i for i in (7, 50, 51, 52, 100, 101, 102, 103, 104, 105, 106, 107, 150)})
+write(sys.argv[5], read(sys.argv[4]), {5, 20, 21, 40, 41, 42, 43, 44, 45, 46, 60, 80})
+' "$tmp/celt-20.bit" "$tmp/celt-10.bit" "$out/celt-loss.bit" "$tmp/hybrid.bit" "$out/hybrid-loss.bit"
+"$demo8251" -d 48000 2 "$out/celt-loss.bit" "$out/celt-loss.dec" > /dev/null 2>&1
+"$demo8251" -d 48000 2 "$out/hybrid-loss.bit" "$out/hybrid-loss.dec" > /dev/null 2>&1
 ls -l "$out"

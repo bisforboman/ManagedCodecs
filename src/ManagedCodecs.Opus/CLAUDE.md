@@ -42,7 +42,8 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   with LBRR frames moved into opus_demo's framing, packets dropped, which `opus_demo -d -inbandfec` decodes a packet
   behind, a lost one from the next one's LBRR frames (`silk-fec`: the RFC's encoder can't be asked for LBRR frames,
   as it refuses `-loss` when encoding; opus_demo checks no final range that is 0, nor does
-  `FinalRangesMatchTheEncoders`).
+  `FinalRangesMatchTheEncoders`); and CELT and hybrid with lost packets (`celt-loss`, `hybrid-loss`), decoded by the
+  reference with RFC 8251's decoder fixes patched in (the script does).
 - FFmpeg samples (make-samples.sh, `opus-*`): libopus with `-application lowdelay` (CELT only), libopus with
   `-application voip` at speech rates (`opus-silk-*`: SILK, `-cutoff` choosing the bandwidth; `opus-hybrid-*` at 24 to
   32 kbit/s: hybrid for about 20 packets, then CELT as it judges the signal music) and FFmpeg's own encoder
@@ -55,6 +56,14 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   values (every one a multiple of 1/32768): the tolerance is one 16-bit step, and differences of 2^-16 are its rounding.
 
 ## Gotchas (each cost time once)
+
+- RFC 6716's opus_demo lacks RFC 8251's decoder fixes: on hybrid frames it differs from this decoder by hundreds of
+  steps where band 18 folds (section 9), lossless too, though every final range matches. A hybrid reference needs the
+  fixes patched in (make-opus-rfc-samples.sh's `opus-rfc8251` copy); the older references come from the unpatched one,
+  which reaches no difference there.
+- CELT's concealment can't be bit-exact: its order-24 predictor of a tone is nearly singular, so the history's
+  last-bit float differences grow into tens of steps in a concealed frame. A test holds concealed frames to a
+  signal-to-noise ratio; a pitch off by a sample or a missing step costs tens of dB.
 
 - The reference's silk_sum_sqr_shift breaks out of its first loop without advancing past the pair that overflowed,
   so the second loop counts that pair again: written as it is, for the concealment's energies to match.

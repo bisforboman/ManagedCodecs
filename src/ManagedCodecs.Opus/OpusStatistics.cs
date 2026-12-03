@@ -50,6 +50,9 @@ internal sealed class OpusStatistics
     /// <summary>SILK LBRR (redundant, lower-rate) frames read past.</summary>
     public int LbrrFrames { get; set; }
 
+    /// <summary>CELT frames (or hybrid frames' CELT parts) concealed.</summary>
+    public int ConcealedCeltFrames { get; set; }
+
     /// <summary>SILK frames recovered from the next packet's LBRR frames (in-band FEC) in place of lost ones.</summary>
     public int RecoveredFrames { get; set; }
 

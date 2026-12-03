@@ -24,7 +24,7 @@
 #     reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
 #     for sample, with comfort noise, the glue into the next good frame and that frame's bandwidth expansion.
 #   silk-fec.bit and .dec: libopus's SILK with in-band FEC (LBRR frames, RFC 6716 4.2.5), 20 ms mono narrowband, 20 ms
-#     stereo wideband, then 60 ms mono wideband, 24 of 236 packets dropped, alone and in runs, and the reference
+#     stereo wideband, then 60 ms mono wideband, 26 of 236 packets dropped, alone and in runs, and the reference
 #     decoder's output with -inbandfec: a lost packet decoded from the next one's LBRR frames.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -105,7 +105,7 @@ ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3):d=2:s=48000" -c:a libopus 
 python3 -I -c '
 import struct, sys
 # The packets dropped in each part, counted from its first.
-drops = [{5, 12, 13, 20, 30, 31, 32, 45, 60, 61, 80}, {5, 12, 25, 30, 31, 47, 82}, {3, 8, 9, 10, 18, 21}]
+drops = [{5, 12, 13, 20, 30, 31, 32, 45, 60, 61, 80}, {5, 12, 18, 25, 30, 31, 38, 47, 82}, {3, 8, 9, 10, 18, 21}]
 packets, drop = [], set()
 for path, dropped in zip(sys.argv[1:4], drops):
     d = open(path, "rb").read()

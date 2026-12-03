@@ -24,7 +24,7 @@
 #     reference decoder's output. SILK's concealment (RFC 6716 4.4) is not normative but integer: the decoder's is the reference's, sample
 #     for sample, with comfort noise, the glue into the next good frame and that frame's bandwidth expansion.
 #   silk-fec.bit and .dec: libopus's SILK with in-band FEC (LBRR frames, RFC 6716 4.2.5), 20 ms mono narrowband, 20 ms
-#     stereo wideband, then 60 ms mono wideband, 23 of 186 packets dropped, alone and in runs, and the reference
+#     stereo wideband, then 60 ms mono wideband, 24 of 236 packets dropped, alone and in runs, and the reference
 #     decoder's output with -inbandfec: a lost packet decoded from the next one's LBRR frames.
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -89,16 +89,25 @@ with open(sys.argv[4], "wb") as f:
 # packet after it, the others concealed).
 ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3):d=2:s=48000" -c:a libopus -application voip -b:a 24k -cutoff 8000 \
   -fec 1 -packet_loss 20 -f ogg "$tmp/fec-mono.ogg"
-# Then stereo wideband (the speech.pcm channels): LBRR frames per channel, the side's sometimes absent (mid-only).
-ff -f s16le -ar 48000 -ac 2 -i "$tmp/speech.pcm" -c:a libopus -application voip -b:a 40k -cutoff 8000 \
-  -fec 1 -packet_loss 20 -f ogg "$tmp/fec-stereo.ogg"
-# Then 60 ms mono packets: a packet's LBRR frames after one another, the later coded on the earlier.
+# Then stereo wideband: the voice panned to and fro (the stereo predictors move, in the quiet frames without LBRR ones
+# too), and another voice on the right that comes and goes, so the side is coded, then not (mid-only), then again
+# while LBRR frames are written: a side LBRR frame after mid-only ones.
+g="gt(sin(2*PI*1.5*t)\,-0.3)"
+n="0.004*sin(2*PI*2300*t)*sin(2*PI*370*t)"
+p="sin(2*PI*0.6*t)"
+w="0.6*sin(2*PI*(230+30*sin(2*PI*2*t))*t)*max(0\,sin(2*PI*1.3*t))"
+ff -f lavfi -i "aevalsrc=($v*$g+$n)*(1+0.7*$p)|($v*$g+$n)*(1-0.7*$p)+$w*$g:d=2:s=48000" -c:a libopus -application voip \
+  -b:a 48k -cutoff 8000 -fec 1 -packet_loss 20 -f ogg "$tmp/fec-stereo.ogg"
+# Then 60 ms mono packets: a packet's LBRR frames after one another, the later coded on the earlier, or not where the
+# earlier frame has none (a packet with flags 011 or 001 after a dropped one).
 ff -f lavfi -i "aevalsrc=$v*gt(sin(2*PI*1.5*t)\,-0.3):d=2:s=48000" -c:a libopus -application voip -b:a 24k -cutoff 8000 \
   -frame_duration 60 -fec 1 -packet_loss 20 -f ogg "$tmp/fec-60.ogg"
 python3 -I -c '
 import struct, sys
-packets = []
-for path in sys.argv[1:4]:
+# The packets dropped in each part, counted from its first.
+drops = [{5, 12, 13, 20, 30, 31, 32, 45, 60, 61, 80}, {5, 12, 25, 30, 31, 47, 82}, {3, 8, 9, 10, 18, 21}]
+packets, drop = [], set()
+for path, dropped in zip(sys.argv[1:4], drops):
     d = open(path, "rb").read()
     stream, partial, p = [], b"", 0
     while p < len(d):
@@ -111,8 +120,8 @@ for path in sys.argv[1:4]:
             if size < 255:
                 stream.append(partial)
                 partial = b""
+    drop |= {len(packets) + i for i in dropped}
     packets += stream[2:]  # after OpusHead and OpusTags
-drop = {5, 12, 13, 20, 30, 31, 32, 45, 60, 61, 80, 105, 112, 113, 120, 128, 129, 130, 140, 155, 160, 161, 170}
 with open(sys.argv[4], "wb") as f:
     for i, packet in enumerate(packets):
         f.write(struct.pack(">II", 0 if i in drop else len(packet), 0) + (b"" if i in drop else packet))

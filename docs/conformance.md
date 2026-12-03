@@ -2161,8 +2161,9 @@ the range decoder's final state after each packet equal to the encoder's.
   the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
   falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
   next good frame included. In-band FEC: libopus's SILK with LBRR frames (20 ms mono narrowband, 20 ms stereo
-  wideband, 60 ms mono wideband), 23 of 186 packets dropped, decoded as `opus_demo -inbandfec` does (a packet behind; a lost packet from the next one's
-  LBRR frames, `OpusDecoder.Recover`): the reference's output bit for bit (`FecMatchesTheReferenceDecoderExactly`).
+  wideband, 60 ms mono wideband), 24 of 236 packets dropped, decoded as `opus_demo -inbandfec` does (a packet behind;
+  a lost packet from the next one's LBRR frames, `OpusDecoder.Recover`): the reference's output bit for bit
+  (`FecMatchesTheReferenceDecoderExactly`).
 - **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one

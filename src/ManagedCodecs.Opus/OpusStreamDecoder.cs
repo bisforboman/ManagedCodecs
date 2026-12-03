@@ -38,10 +38,12 @@ internal sealed class OpusStreamDecoder
     /// <summary>
     /// Decodes the packet at the start of <paramref name="packet"/> (a <paramref name="selfDelimited"/> one in a
     /// multistream packet: <paramref name="length"/> says where it ends) into interleaved samples, <see cref="Channels"/>
-    /// a sample; an empty packet is a lost one, concealed for the last frame's duration.
+    /// a sample; an empty packet is a lost one, concealed for the last frame's duration. With <paramref name="fec"/>,
+    /// what is decoded is the packet lost before this one, from this one's in-band FEC (the reference's decode_fec):
+    /// SILK's LBRR frames (RFC 6716 4.2.5) where it has them, concealment elsewhere, as long as this packet.
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is malformed (RFC 6716 3.4) or a frame damaged.</exception>
-    public float[] Decode(ReadOnlySpan<byte> packet, bool selfDelimited, out int length)
+    public float[] Decode(ReadOnlySpan<byte> packet, bool selfDelimited, bool fec, out int length)
     {
         var statistics = Statistics;
         if (packet.IsEmpty)
@@ -58,10 +60,14 @@ internal sealed class OpusStreamDecoder
         Span<(int Offset, int Length)> frames = stackalloc (int, int)[48];
         var parsed = OpusPacket.Parse(packet, frames, selfDelimited, out length);
         int code = packet[0] & 3;
-        statistics.PacketCodes[code]++;
-        if (code == 3 && packet.Length > 1 && (packet[1] & 0x40) != 0)
+        if (!fec)
         {
-            statistics.PaddedPackets++;
+            // Counted once, when the packet is decoded itself.
+            statistics.PacketCodes[code]++;
+            if (code == 3 && packet.Length > 1 && (packet[1] & 0x40) != 0)
+            {
+                statistics.PaddedPackets++;
+            }
         }
 
         int n = parsed.FrameSamples;
@@ -69,16 +75,16 @@ internal sealed class OpusStreamDecoder
         var pcm = new float[n * parsed.FrameCount * Channels];
         for (int f = 0; f < parsed.FrameCount; f++)
         {
-            if (streamChannels == 2)
+            if (!fec && streamChannels == 2)
             {
                 statistics.StereoFrames++;
             }
-            else
+            else if (!fec)
             {
                 statistics.MonoFrames++;
             }
 
-            DecodeFrame(parsed.Frame(f), parsed, streamChannels, pcm.AsSpan(f * n * Channels, n * Channels));
+            DecodeFrame(parsed.Frame(f), parsed, streamChannels, fec, pcm.AsSpan(f * n * Channels, n * Channels));
         }
 
         _lastFrameSamples = n;
@@ -88,9 +94,10 @@ internal sealed class OpusStreamDecoder
     /// <summary>
     /// One frame of any mode (RFC 6716 4.5, the reference's opus_decode_frame): SILK's part (SILK and hybrid), the
     /// redundant CELT frame a mode switch may carry (4.5.1), CELT's part (from band 17 in hybrid, on SILK's range
-    /// decoder), the fades a switch takes, and the final range. A frame of one byte or none is a lost one.
+    /// decoder), the fades a switch takes, and the final range. A frame of one byte or none is a lost one. With
+    /// <paramref name="fec"/>, the frame lost before it: SILK's from its LBRR frames, no redundant frame, CELT's concealed.
     /// </summary>
-    private void DecodeFrame(ReadOnlySpan<byte> data, OpusPacket parsed, int streamChannels, Span<float> pcm)
+    private void DecodeFrame(ReadOnlySpan<byte> data, OpusPacket parsed, int streamChannels, bool fec, Span<float> pcm)
     {
         var statistics = Statistics;
         int n = parsed.FrameSamples;
@@ -105,7 +112,10 @@ internal sealed class OpusStreamDecoder
 
         var mode = parsed.Mode;
         int end = parsed.EndBand;
-        CountFrame(parsed, mode, n, end);
+        if (!fec)
+        {
+            CountFrame(parsed, mode, n, end);
+        }
 
         // A switch to or from CELT without a redundant frame fades from the last mode's concealment (4.5.2; not
         // normative). Into CELT, the concealment comes first, from the old mode's state.
@@ -132,7 +142,7 @@ internal sealed class OpusStreamDecoder
             int decoded = 0;
             while (decoded < n)
             {
-                decoded += _silk.Decode(ref dec, internalKHz, n / 48, streamChannels, ch, decoded == 0, false, silk.AsSpan(decoded * ch));
+                decoded += _silk.Decode(ref dec, internalKHz, n / 48, streamChannels, ch, decoded == 0, fec ? SilkDecoder.Lbrr : SilkDecoder.Normal, silk.AsSpan(decoded * ch));
             }
 
             _silkInternalKHz = internalKHz;
@@ -144,7 +154,7 @@ internal sealed class OpusStreamDecoder
         bool redundancy = false;
         bool celtToSilk = false;
         int redundancyBytes = 0;
-        if (mode != OpusMode.Celt && dec.Tell + 17 + (mode == OpusMode.Hybrid ? 20 : 0) <= 8 * len)
+        if (!fec && mode != OpusMode.Celt && dec.Tell + 17 + (mode == OpusMode.Hybrid ? 20 : 0) <= 8 * len)
         {
             redundancy = mode != OpusMode.Hybrid || dec.BitLogp(12);
             if (redundancy)
@@ -191,7 +201,14 @@ internal sealed class OpusStreamDecoder
                 _celt.Reset();
             }
 
-            _celt.Decode(ref dec, len, mode == OpusMode.Hybrid ? 17 : 0, streamChannels, end, Math.Min(n, 960), pcm);
+            if (fec)
+            {
+                _celt.DecodeLost(Math.Min(n, 960), pcm);
+            }
+            else
+            {
+                _celt.Decode(ref dec, len, mode == OpusMode.Hybrid ? 17 : 0, streamChannels, end, Math.Min(n, 960), pcm);
+            }
         }
         else if (_prevMode == OpusMode.Hybrid && !(redundancy && celtToSilk && _prevRedundancy))
         {
@@ -276,7 +293,7 @@ internal sealed class OpusStreamDecoder
             int payloadMs = Math.Max(10, n / 48);
             for (int decoded = 0; decoded < n;)
             {
-                decoded += _silk.Decode(ref none, _silkInternalKHz, payloadMs, _silkStreamChannels, Channels, decoded == 0, true, silk.AsSpan(decoded * Channels));
+                decoded += _silk.Decode(ref none, _silkInternalKHz, payloadMs, _silkStreamChannels, Channels, decoded == 0, SilkDecoder.Lost, silk.AsSpan(decoded * Channels));
             }
         }
 

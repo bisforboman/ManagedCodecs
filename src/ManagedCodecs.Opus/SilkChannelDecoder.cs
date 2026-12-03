@@ -263,9 +263,9 @@ internal sealed class SilkChannelDecoder
     }
 
     /// <summary>silk_decode_frame without loss: one frame (10 or 20 ms) into <paramref name="output"/>, <see cref="FrameLength"/> samples.</summary>
-    public void DecodeFrame(ref RangeDecoder dec, Span<short> output, int condCoding)
+    public void DecodeFrame(ref RangeDecoder dec, Span<short> output, int condCoding, bool lbrr = false)
     {
-        DecodeIndices(ref dec, FramesDecoded, false, condCoding);
+        DecodeIndices(ref dec, FramesDecoded, lbrr, condCoding);
         DecodePulses(ref dec);
         DecodeParameters(condCoding);
         DecodeCore(output);

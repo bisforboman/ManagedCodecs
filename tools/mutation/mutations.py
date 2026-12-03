@@ -201,8 +201,38 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
     # LivePlayer conceals lost Opus packets with the decoder, before the packet after the gap (RFC 6716 4.4).
     dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
-         find="                    _audioUnits.Enqueue(new QueuedAudio([], decoder, rtcp, times[0].Timestamp, Concealed));\n", replace="",
+         find="                    _audioUnits.Enqueue(new QueuedAudio(last ? frames[0] : [], decoder, rtcp, times[0].Timestamp, last ? Recovered : Concealed));\n", replace="",
          tests="FullyQualifiedName~LiveRtspAudioTests.ConcealsLostOpusPackets"),
+    # ... the last lost packet recovered from the next packet's in-band FEC (rtp-opus-fec's LBRR frames).
+    dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
+         find="last ? Recovered : Concealed", replace="Concealed",
+         tests="FullyQualifiedName~LiveRtspAudioTests.ConcealsLostOpusPackets&DisplayName~rtp-opus-fec"),
+    # In-band FEC (opus_demo -inbandfec on libopus's LBRR frames, samples/opus-rfc/silk-fec): the LBRR frames read, not
+    # skipped ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="skipLbrr: !lbrr", replace="skipLbrr: true",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... no redundant CELT frame read in a frame recovered ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="if (!fec && mode != OpusMode.Celt && dec.Tell + 17", replace="if (mode != OpusMode.Celt && dec.Tell + 17",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... stereo: the predictors kept where the mid has no LBRR frame, the mid-only flag read where the side has none ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="(lost || (lbrr && !channels[0].LbrrFlags[frame]))", replace="lost",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="lbrr ? !channels[1].LbrrFlags[frame] : !channels[1].VadFlags[frame]", replace="!channels[1].VadFlags[frame]",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... the side decoded from its own LBRR frame after mid-only frames ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="!_prevDecodeOnlyMiddle || (streamChannels == 2 && lbrr && channels[1].LbrrFlags[channels[1].FramesDecoded])",
+         replace="!_prevDecodeOnlyMiddle",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... and a channel's LBRR frame without one before it in the packet coded independently.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="channels[n].LbrrFlags[frameIndex - 1] ? SilkChannelDecoder.CodeConditionally : SilkChannelDecoder.CodeIndependently",
+         replace="SilkChannelDecoder.CodeConditionally",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
     # SILK's concealment, which the reference computes in integers (the RFC encoder's lossy stream, samples/opus-rfc/):
     # the first good frame's bandwidth expansion after a loss ...
     dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",

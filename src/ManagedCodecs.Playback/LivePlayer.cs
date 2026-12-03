@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
+using ManagedCodecs.Opus;
 using ManagedCodecs.Playback.Rtsp;
 
 namespace ManagedCodecs.Playback;
@@ -38,6 +39,7 @@ public sealed class LivePlayer : IDisposable
     // A queued audio frame's index that marks an empty one standing in for a lost packet (Opus), and at most 100 ms of
     // Opus's 20 ms packets concealed after a gap.
     private const int Concealed = -1;
+    private const int Recovered = -2;
     private const int MaxConcealedPackets = 5;
 
     // How long a UDP packet ahead of a missing one is held for it (docs/decisions/2026-11-14-live-rtsp-udp.md, decision 2).
@@ -788,10 +790,14 @@ public sealed class LivePlayer : IDisposable
             if (conceals && newlyLost > 0 && frames.Count > 0)
             {
                 // Opus conceals lost packets (RFC 6716 4.4): an empty one for each, up to 100 ms of them, decoded
-                // before the next packet's; past that the sound has a gap, as for the other codecs.
-                for (long i = 0; i < Math.Min(newlyLost, MaxConcealedPackets); i++)
+                // before the next packet's; past that the sound has a gap, as for the other codecs. The last, just
+                // before the packet that came, is recovered from that packet's in-band FEC where it has some (its
+                // SILK frames' LBRR copies, 4.2.5), concealed where not.
+                long count = Math.Min(newlyLost, MaxConcealedPackets);
+                for (long i = 0; i < count; i++)
                 {
-                    _audioUnits.Enqueue(new QueuedAudio([], decoder, rtcp, times[0].Timestamp, Concealed));
+                    bool last = i == count - 1;
+                    _audioUnits.Enqueue(new QueuedAudio(last ? frames[0] : [], decoder, rtcp, times[0].Timestamp, last ? Recovered : Concealed));
                 }
             }
 
@@ -1257,12 +1263,14 @@ public sealed class LivePlayer : IDisposable
                     }
 
                     // A concealed frame has no packet's time: not placed by the camera's clock.
-                    bool concealed = queued.Index == Concealed;
+                    bool concealed = queued.Index is Concealed or Recovered;
 
                     AudioFrame frame;
                     try
                     {
-                        frame = queued.Decoder.Decode(queued.Data);
+                        frame = queued.Index == Recovered && queued.Decoder is OpusDecoder opus
+                            ? opus.Recover(queued.Data)
+                            : queued.Decoder.Decode(queued.Data);
                     }
                     catch (Exception e)
                     {
@@ -1453,7 +1461,8 @@ public sealed class LivePlayer : IDisposable
 
     // An audio frame and its connection's decoder (a new connection starts a new one).
     // Its RTP timestamp is its packet's, and Index its place among the frames that packet completed, or Concealed: an
-    // empty one that stands in for a lost packet (Opus).
+    // empty one that stands in for a lost packet (Opus), or Recovered: the next packet, whose in-band FEC stands in for
+    // the lost one just before it (Opus).
     private sealed record QueuedAudio(byte[] Data, IAudioDecoder Decoder, RtcpSession Rtcp, uint Timestamp, int Index);
 
     // The audio track as set up: where its packets go, its channel on the RTSP connection or its UDP ports, and SETUP's answer.

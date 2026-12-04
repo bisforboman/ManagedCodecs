@@ -42,8 +42,9 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   with LBRR frames moved into opus_demo's framing, packets dropped, which `opus_demo -d -inbandfec` decodes a packet
   behind, a lost one from the next one's LBRR frames (`silk-fec`: the RFC's encoder can't be asked for LBRR frames,
   as it refuses `-loss` when encoding; opus_demo checks no final range that is 0, nor does
-  `FinalRangesMatchTheEncoders`); and CELT and hybrid with lost packets (`celt-loss`, `hybrid-loss`), decoded by the
-  reference with RFC 8251's decoder fixes patched in (the script does).
+  `FinalRangesMatchTheEncoders`); CELT and hybrid with lost packets (`celt-loss`, `hybrid-loss`) and mode switches
+  without redundant frames (`mode-switch`: streams of each mode spliced, as the RFC's encoder writes a redundant frame
+  at almost every switch), decoded by the reference with RFC 8251's decoder fixes patched in (the script does).
 - FFmpeg samples (make-samples.sh, `opus-*`): libopus with `-application lowdelay` (CELT only), libopus with
   `-application voip` at speech rates (`opus-silk-*`: SILK, `-cutoff` choosing the bandwidth; `opus-hybrid-*` at 24 to
   32 kbit/s: hybrid for about 20 packets, then CELT as it judges the signal music) and FFmpeg's own encoder

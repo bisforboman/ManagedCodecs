@@ -2169,7 +2169,12 @@ the range decoder's final state after each packet equal to the encoder's.
   last pitch period through an order-24 linear prediction for four losses, then noise; noise in hybrid), float like the
   rest of CELT. Hybrid is within one step throughout; CELT outside the lost packets too, and each lost one at least
   30 dB from the reference's (measured 38 dB and up: the prediction amplifies the history's last-bit differences; the
-  fading overlap before it, 0 to 3 dB) (`CeltConcealmentFollowsTheReferenceDecoder`).
+  fading overlap before it, 0 to 3 dB) (`CeltConcealmentFollowsTheReferenceDecoder`). Mode switches without a
+  redundant frame (4.5.2, not normative; the RFC's encoder writes one at almost every switch, so CELT, SILK and hybrid
+  streams spliced every 100 ms): into and out of CELT at 20, 10, 5 and 2.5 ms, from SILK and from hybrid, against the
+  same reference. Into CELT, from SILK's concealment, within one step; out of CELT the first 5 ms come from CELT's
+  concealment, at least 40 dB from the reference's (measured 49 dB and up), the rest within one step
+  (`SwitchesWithoutARedundantFrameFollowTheReferenceDecoder`).
 - **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
   60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
   super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one
@@ -2200,11 +2205,11 @@ the range decoder's final state after each packet equal to the encoder's.
   a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
   range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
   expansion, glue, comfort noise and forgotten gain clamp; CELT concealment's choice of noise or pitch, the noise's
-  energy decay, the pitch period's fade and decay, the energy limit, TDAC and the loss count's reset, each caught.
+  energy decay, the pitch period's fade and decay, the energy limit, TDAC and the loss count's reset; the switch
+  without a redundant frame into CELT and out of it, its fade after 2.5 ms and in a shorter frame, each caught.
 - **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
-  reaches them); the fade at a switch without a redundant frame, which starts from a concealment; more than two
-  channels.
+  reaches them); more than two channels.
 
 ## AAC
 

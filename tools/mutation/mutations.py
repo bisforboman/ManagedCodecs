@@ -284,6 +284,26 @@ MUTATIONS = [
          find="        _lossCount = 0;\n        if (dec.Tell", replace="        if (dec.Tell",
          tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
 
+    # A mode switch without a redundant frame (samples/opus-rfc/mode-switch): into CELT ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="((mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy) || (mode != OpusMode.Celt && prev == OpusMode.Celt))",
+         replace="(mode != OpusMode.Celt && prev == OpusMode.Celt)",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... and out of it, fading in from the old mode's concealment ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="((mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy) || (mode != OpusMode.Celt && prev == OpusMode.Celt))",
+         replace="(mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy)",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... after its first 2.5 ms ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="        if (n >= 2 * Short)\n        {\n            concealed[..(ch * Short)].CopyTo(pcm);",
+         replace="        if (false)\n        {\n            concealed[..(ch * Short)].CopyTo(pcm);",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... or from its start in a frame shorter than 5 ms.
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="            SmoothFade(concealed, pcm, pcm, Short, ch);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them
     # (Picture.List1Touched, PictureDecoder.ResetInter): without the marking, a B picture decoded into arrays a P

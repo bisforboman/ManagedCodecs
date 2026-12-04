@@ -205,3 +205,11 @@ lost, alone and in runs of two and six, gives the decoder's concealment in their
   frames too). Hybrid with lost packets is within one 16-bit step throughout. CELT is outside the lost packets; inside,
   38 dB and up from the reference (the fading overlap: 0 to 3 dB): the history differs from the reference's in the last
   bit, as CELT's float output does, and the order-24 prediction of a tone, nearly singular, amplifies that.
+
+## Mode switches without a redundant frame (2026-12-04)
+
+The fade at a switch without a redundant frame (4.5.2, not normative: the new frame's first 2.5 ms are the old mode's
+concealment, then it fades in) was written in slice 3 and left unchecked: it starts from a concealment, and CELT's
+wasn't the reference's. With it now, a splice of CELT, SILK and hybrid streams (RFC 6716's encoder writes a redundant
+frame at almost every switch) is checked against the reference decoder in every direction and at every CELT frame
+size; no change to the decoder was needed.

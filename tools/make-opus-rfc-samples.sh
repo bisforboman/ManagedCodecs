@@ -32,6 +32,11 @@
 #     the history, through linear prediction, for up to four frames in a row, then turns to noise at the band energies.
 #   hybrid-loss.bit and .dec: hybrid fullband (SILK below 8 kHz, CELT above, with content up there), 12 of 101 packets
 #     dropped, and the reference decoder's output: a hybrid frame's CELT part is always concealed with noise.
+#   mode-switch.bit and .dec: CELT, SILK and hybrid streams spliced every 100 ms, so that each switch comes without the
+#     redundant frame the encoder would write (RFC 6716 4.5.2): into and out of CELT at 20, 10, 5 and 2.5 ms (shorter
+#     than the 5 ms fade), from SILK and from hybrid, and hybrid to SILK; and the reference decoder's output. Out of
+#     CELT the new frame fades in from CELT's concealment, into CELT from the old mode's (SILK's, and CELT's noise above
+#     8 kHz after hybrid).
 #   The loss references come from the reference decoder with RFC 8251's decoder fixes (sections 3, 8 and 9) applied,
 #   as the decoder has them: without section 9's hybrid folding, RFC 6716's decoder differs from it on lossless hybrid
 #   frames too.
@@ -196,4 +201,28 @@ write(sys.argv[5], read(sys.argv[4]), {5, 20, 21, 40, 41, 42, 43, 44, 45, 46, 60
 ' "$tmp/celt-20.bit" "$tmp/celt-10.bit" "$out/celt-loss.bit" "$tmp/hybrid.bit" "$out/hybrid-loss.bit"
 "$demo8251" -d 48000 2 "$out/celt-loss.bit" "$out/celt-loss.dec" > /dev/null 2>&1
 "$demo8251" -d 48000 2 "$out/hybrid-loss.bit" "$out/hybrid-loss.dec" > /dev/null 2>&1
+# Mode switches without redundant frames: each mode and frame size encoded alone, then 100 ms of each in turn, from
+# where the last one ended.
+for stream in "c20 restricted-lowdelay 64000 20" "c10 restricted-lowdelay 64000 10" "c5 restricted-lowdelay 64000 5" \
+  "c2 restricted-lowdelay 64000 2.5" "s20 voip 24000 20 -bandwidth WB" "s10 voip 24000 10 -bandwidth WB" \
+  "h20 voip 32000 20 -bandwidth FB" "h10 voip 32000 10 -bandwidth SWB"; do
+  set -- $stream
+  "$demo" -e "$2" 48000 2 "$3" -framesize "$4" "${@:5}" "$tmp/bright.pcm" "$tmp/switch-$1.bit" > /dev/null 2>&1
+done
+python3 -I -c '
+import struct, sys
+ms = {"c20": 20, "c10": 10, "c5": 5, "c2": 2.5, "s20": 20, "s10": 10, "h20": 20, "h10": 10}
+t, out = 0, b""
+for name in "c20 s20 c20 h20 c10 s10 c2 s10 c5 h10 s20 h20 c20 h10 c2 h20".split():
+    d, p, packets = open(sys.argv[1] + name + ".bit", "rb").read(), 0, []
+    while p < len(d):
+        n = struct.unpack(">I", d[p:p + 4])[0]
+        packets.append(d[p:p + 8 + n])
+        p += 8 + n
+    for _ in range(int(100 / ms[name])):
+        out += packets[int(t / ms[name])]
+        t += ms[name]
+open(sys.argv[2], "wb").write(out)
+' "$tmp/switch-" "$out/mode-switch.bit"
+"$demo8251" -d 48000 2 "$out/mode-switch.bit" "$out/mode-switch.dec" > /dev/null 2>&1
 ls -l "$out"

@@ -202,6 +202,68 @@ public class OpusVectorTests
     }
 
     /// <summary>
+    /// Mode switches without a redundant frame (samples/opus-rfc/mode-switch: CELT, SILK and hybrid streams spliced, at
+    /// 20, 10, 5 and 2.5 ms), against the reference decoder (RFC 6716 4.5.2, not normative): the new frame's first
+    /// 2.5 ms are the old mode's concealment, then it fades in over the next 2.5 ms (over the first 2.5 ms in a shorter
+    /// frame). Into CELT, SILK's concealment is the reference's: within a step. Out of CELT, CELT's concealment grows the
+    /// history's last-bit differences as on a loss: the first 5 ms are held to 40 dB (2026-12-04: 49 dB and up), the rest
+    /// to a step.
+    /// </summary>
+    [Fact]
+    public void SwitchesWithoutARedundantFrameFollowTheReferenceDecoder()
+    {
+        if (TestSamples.Directory is not { } samples || !File.Exists(Path.Combine(samples, "opus-rfc", "mode-switch.dec")))
+        {
+            return;
+        }
+
+        var reference = File.ReadAllBytes(Path.Combine(samples, "opus-rfc", "mode-switch.dec"));
+        var decoder = new OpusDecoder(2);
+        int at = 0;
+        int packet = 0;
+        int outOfCelt = 0;
+        bool wasCelt = false;
+        foreach (var (data, _) in PacketsOf(Path.Combine(samples, "opus-rfc", "mode-switch.bit")))
+        {
+            bool celt = data[0] >> 3 >= 16;
+            bool fromCelt = wasCelt && !celt;
+            var pcm = new List<byte>();
+            AppendPcm(pcm, decoder.Decode(data));
+            var output = pcm.ToArray();
+            double signal = 0;
+            double noise = 0;
+            for (int i = 0; i < output.Length; i += 2, at += 2)
+            {
+                int ours = BinaryPrimitives.ReadInt16LittleEndian(output.AsSpan(i));
+                int theirs = BinaryPrimitives.ReadInt16LittleEndian(reference.AsSpan(at));
+                if (fromCelt && i < 240 * 4)
+                {
+                    signal += (double)theirs * theirs;
+                    noise += (double)(ours - theirs) * (ours - theirs);
+                }
+                else
+                {
+                    Assert.True(Math.Abs(ours - theirs) <= 1, $"Packet {packet}, sample {i / 4}, channel {(i / 2) % 2}: {ours}, the reference's {theirs}.");
+                }
+            }
+
+            if (fromCelt)
+            {
+                outOfCelt++;
+                Assert.True(noise <= signal / 10000, $"Packet {packet} (out of CELT): {10 * Math.Log10(signal / noise):F1} dB from the reference's.");
+            }
+
+            wasCelt = celt;
+            packet++;
+        }
+
+        Assert.Equal(reference.Length, at);
+        Assert.Equal(7, outOfCelt);
+        Assert.Equal(13, decoder.Statistics.Transitions);
+        Assert.Equal(0, decoder.Statistics.RedundantFrames);
+    }
+
+    /// <summary>
     /// Vector 12's SILK packets before its first hybrid one (386, 20 ms each): narrowband, mediumband and wideband in
     /// turn, the internal rate and resampler changing mid-stream. Every final range and sample the reference's.
     /// </summary>

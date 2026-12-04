@@ -273,8 +273,8 @@ internal sealed class OpusStreamDecoder
 
     /// <summary>
     /// A lost frame of <paramref name="n"/> samples, concealed by the last frame's mode (4.4; not normative): SILK's
-    /// concealment (the reference's, so its samples are the reference decoder's), CELT's fading overlap for CELT and
-    /// hybrid's upper band; nothing before the first frame.
+    /// concealment and CELT's for CELT and hybrid's upper band (the reference's: SILK's samples are the reference
+    /// decoder's, CELT's near them); nothing before the first frame.
     /// </summary>
     private void Conceal(Span<float> pcm, int n)
     {

@@ -14,8 +14,9 @@ namespace ManagedCodecs.Opus;
 /// Each packet holds one to 48 frames (RFC 6716 3.2). Every packet yields its samples whole, the encoder's pre-skip
 /// included; <see cref="Decode(Packet)"/> drops what <see cref="Packet.SkipSamples"/> says (the container's codec delay or
 /// edit list), running on into the next packets, and the last <see cref="Packet.SkipEndSamples"/>. An empty packet is a
-/// lost one: its frame is concealed, by SILK's concealment (the reference's) and, for CELT and hybrid's upper band, the
-/// previous frame's fading overlap (concealment is not normative: RFC 6716 4.4). Three to eight channels come as RFC
+/// lost one: its frame is concealed as the reference decoder conceals it, by SILK's concealment and, for CELT and
+/// hybrid's upper band, CELT's (the last pitch period repeated, then noise; concealment is not normative: RFC 6716
+/// 4.4). Three to eight channels come as RFC
 /// 7845's channel mapping family 1 has them (several streams in a packet, the first ones self-delimited), in WAVE's
 /// order with their speakers named, as FFmpeg's libopus decoding orders them; other mapping families (ambisonics, and
 /// 255's undefined channels) throw <see cref="NotSupportedException"/>.

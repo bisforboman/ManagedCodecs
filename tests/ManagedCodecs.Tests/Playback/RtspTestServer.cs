@@ -5,6 +5,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
+using ManagedCodecs.Playback;
 
 namespace ManagedCodecs.Tests.Playback;
 
@@ -117,6 +118,13 @@ internal sealed class RtspTestServer : IDisposable
     public System.Security.Cryptography.X509Certificates.X509Certificate2? Certificate { get; set; }
 
     public int Connections => Volatile.Read(ref _connections);
+
+    /// <summary>
+    /// A source for a server that waits for the test between frames, sending nothing meanwhile: its stall timeout far past
+    /// any test's pace. With the default 5 s, a busy runner once let the player connect again, rightly, and the stream
+    /// start over at its first frame where the test expected a later one.
+    /// </summary>
+    public RtspSource Unstalled() => new(Uri) { StallTimeout = TimeSpan.FromMinutes(10) };
 
     /// <summary>A recording's SDP with a control line for its track (FFmpeg's has none).</summary>
     public static string SdpOf(string recording, string control = "trackID=1") =>

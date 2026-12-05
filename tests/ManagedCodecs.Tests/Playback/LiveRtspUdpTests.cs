@@ -43,7 +43,7 @@ public class LiveRtspUdpTests
             Ssrc = SsrcOf(units[0][0]),
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < units.Count; i++)
         {
@@ -97,7 +97,7 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {
@@ -144,7 +144,7 @@ public class LiveRtspUdpTests
             Ssrc = ssrc,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {
@@ -191,7 +191,7 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         foreach (int i in new[] { 0, 1, 3, 4 })
         {
@@ -286,7 +286,7 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int f = 0; f < frames.Count; f++)
         {

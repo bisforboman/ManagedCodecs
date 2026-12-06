@@ -10,8 +10,16 @@ namespace ManagedCodecs.Containers;
 /// <para>
 /// The first logical stream whose first packet is an <c>OpusHead</c> is read; other streams multiplexed beside it are
 /// skipped. <see cref="AudioStreamInfo.CodecPrivate"/> is that <c>OpusHead</c> (with its channel mapping table, for
-/// <c>OpusDecoder</c>); the <c>OpusTags</c> packets after it are read past. A chained file (another stream starting after
-/// the first has ended) and an Ogg file with no Opus stream throw <see cref="NotSupportedException"/>.
+/// <c>OpusDecoder</c>); the <c>OpusTags</c> packets after it are read past. An Ogg file with no Opus stream throws
+/// <see cref="NotSupportedException"/>.
+/// </para>
+/// <para>
+/// A chained file (RFC 3533 4: another stream starting after the first has ended, files one after another) is one
+/// stream of its links' packets, as opusdec plays it: each link's packets as the link alone would give them, their times
+/// going on from where the last link's presentation ended, and each link's first packet carrying its <c>OpusHead</c>
+/// (<see cref="Packet.NewCodecPrivate"/>), on which <c>OpusDecoder</c> starts afresh. So does the first packet every read
+/// of a chained file gives, after a <see cref="Seek"/> too. A next link that starts with no Opus stream throws
+/// <see cref="NotSupportedException"/>.
 /// </para>
 /// <para>
 /// Timestamps are in samples at 48 kHz, as FFmpeg's: the first page with audio places its packets back from its granule
@@ -45,7 +53,7 @@ public sealed class OggDemuxer : IDemuxer
     /// <param name="leaveOpen">Whether <see cref="Dispose"/> leaves <paramref name="stream"/> open.</param>
     /// <exception cref="ArgumentException">The stream is not seekable.</exception>
     /// <exception cref="InvalidDataException">The file is not Ogg, or its Opus headers are malformed.</exception>
-    /// <exception cref="NotSupportedException">No stream is Opus, or the file is chained.</exception>
+    /// <exception cref="NotSupportedException">No stream is Opus, or a chained link isn't.</exception>
     public OggDemuxer(Stream stream, bool leaveOpen = false)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -74,7 +82,7 @@ public sealed class OggDemuxer : IDemuxer
     /// <summary>Always null: an Ogg Opus file is audio only.</summary>
     public VideoStreamInfo? Video => null;
 
-    /// <summary>The Opus stream: 48 kHz, the channels and <c>OpusHead</c> its first packet gives.</summary>
+    /// <summary>The Opus stream: 48 kHz, the channels and <c>OpusHead</c> its first packet gives (a chained file's first link's).</summary>
     public AudioStreamInfo Audio { get; }
 
     /// <summary>Opens the file at <paramref name="path"/>, which the demuxer disposes with itself.</summary>

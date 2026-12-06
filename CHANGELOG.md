@@ -25,8 +25,11 @@ run time.
   Codec ID before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is
   dropped at the start, as FFmpeg does (docs/decisions/2026-11-29-opus-decoder.md).
 - Containers: `OggDemuxer` reads Ogg Opus files (`.opus`, RFC 7845), which `Demuxer.Open` recognizes: packets timed as
-  FFmpeg's, the pre-skip and the end's trim as skip samples, damaged pages skipped by their CRCs; a chained file throws
-  `NotSupportedException`.
+  FFmpeg's, the pre-skip and the end's trim as skip samples, damaged pages skipped by their CRCs; a chained file's links (RFC 3533 4) one after another with
+  continuous times, each decoded afresh as opusdec does (a link of more channels than the first throws
+  `NotSupportedException`).
+- Core: `Packet.NewCodecPrivate` (and `PacketInfo`'s), the codec private data from a packet on where it changes inside
+  a stream: the `OpusHead` of a chained Ogg file's next link, on which `OpusDecoder` starts afresh.
 - Playback: `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels (WebM's usual sound, .opus files),
   and `LivePlayer` plays it over RTP (RFC 7587's `opus/48000/2`, WebRTC's sound), its lost packets concealed by the decoder (the last of a gap recovered from the next packet's FEC); all three
   skipped it before, and `SkippedAudioCodec` no longer names it. ManagedCodecs.Playback now depends on

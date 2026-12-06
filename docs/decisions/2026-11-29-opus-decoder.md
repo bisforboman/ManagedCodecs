@@ -61,7 +61,7 @@ decisions below (2026-11-29).
 4. **RTP (RFC 7587)** in `LivePlayer`: `opus/48000/2` in the SDP, one packet a payload, the sound beside the video as
    AAC and G.711 are. `SkippedAudioCodec` no longer names Opus.
 5. **Ogg (RFC 7845)** and multichannel: an `OggDemuxer` for `.opus` files (pages, granule positions, pre-skip, chained
-   streams refused), and channel mapping family 1 (more than two channels, several Opus streams in one packet) for Ogg
+   streams refused; read since, below), and channel mapping family 1 (more than two channels, several Opus streams in one packet) for Ogg
    and Matroska, downmixed by the players as other multichannel sound is.
 
 ## Risks
@@ -175,7 +175,7 @@ lost, alone and in runs of two and six, gives the decoder's concealment in their
 - **Checked:** five libopus Ogg files' packets against FFmpeg's; their samples, and the 5.1 stream remuxed into
   Matroska and MP4, within one 16-bit step of libopus's; 5.1 and 7.1 played as FFmpeg's `-ac 2` downmixes libopus's
   output; the self-delimited framings by hand-made packets; mutated Ogg files keep the malformed-input contract.
-- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet (done after, below).
+- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet (the last two done after, below).
 
 ## In-band FEC (2026-12-03)
 
@@ -213,3 +213,22 @@ concealment, then it fades in) was written in slice 3 and left unchecked: it sta
 wasn't the reference's. With it now, a splice of CELT, SILK and hybrid streams (RFC 6716's encoder writes a redundant
 frame at almost every switch) is checked against the reference decoder in every direction and at every CELT frame
 size; no change to the decoder was needed.
+
+## Chained Ogg files (2026-12-06)
+
+A chained Ogg file is files one after another (RFC 3533 4: each link a stream of its own, with its own headers,
+serial number and granule positions), as streams and concatenated recordings write them.
+
+- **As opusdec plays it**: one stream, each link decoded afresh with its own `OpusHead` (its pre-skip dropped, its end
+  trimmed, its gain and mapping), in the first link's channels: a mono link after a stereo one in both, a stereo one
+  after a mono one mixed down, as libopus's decoders of that many channels give them. A link of more channels than the
+  first (or a multichannel one after another of other channels) is refused by name. FFmpeg differs: it keeps one
+  decoder across the links (so the join glitches, by up to 0.08 on the samples) and restarts each link's times.
+- **`OggDemuxer`** gives each link's packets as the file alone would (FFmpeg's), their times going on from where the
+  last link's presentation ended (its trimmed end less its pre-skip), and each link's first packet carries the link's
+  `OpusHead` in `Packet.NewCodecPrivate`, a Core addition (public: in the next minor version), as FFmpeg's new-extradata
+  side data would. So does the first packet any read of a chained file gives, after a seek too, for a decoder that has
+  decoded another link. `OpusDecoder.Decode(Packet)` starts afresh on it; the players need nothing more.
+- **Checked:** the packets against each file's own (which match FFmpeg's), the times, the heads, a seek into either
+  link; the decoded audio against each link's libopus output within one 16-bit step; opusdec's output on two chains
+  equals this decoder's within 3e-8.

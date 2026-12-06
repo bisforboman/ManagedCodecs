@@ -13,7 +13,11 @@ namespace ManagedCodecs.Opus;
 /// <remarks>
 /// Each packet holds one to 48 frames (RFC 6716 3.2). Every packet yields its samples whole, the encoder's pre-skip
 /// included; <see cref="Decode(Packet)"/> drops what <see cref="Packet.SkipSamples"/> says (the container's codec delay or
-/// edit list), running on into the next packets, and the last <see cref="Packet.SkipEndSamples"/>. An empty packet is a
+/// edit list), running on into the next packets, and the last <see cref="Packet.SkipEndSamples"/>. A packet with a
+/// <see cref="Packet.NewCodecPrivate"/> (a chained Ogg file's next link) starts the decoder afresh with that
+/// <c>OpusHead</c>, as opusdec decodes a chain, in the same output channels: a mono link in both of two, a stereo one
+/// mixed down into one; a link of other channels than the output's beyond that throws
+/// <see cref="NotSupportedException"/>. An empty packet is a
 /// lost one: its frame is concealed as the reference decoder conceals it, by SILK's concealment and, for CELT and
 /// hybrid's upper band, CELT's (the last pitch period repeated, then noise; concealment is not normative: RFC 6716
 /// 4.4). Three to eight channels come as RFC
@@ -38,8 +42,8 @@ public sealed class OpusDecoder : IAudioDecoder
 
     private readonly Rational? _timeBase;
     private float _gain = 1f;
-    private OpusStreamDecoder[] _streams;
-    private (int Stream, int Channel)[] _sources; // each output channel's, in WAVE's order; stream -1: silent
+    private OpusStreamDecoder[] _streams = [];
+    private (int Stream, int Channel)[] _sources = []; // each output channel's, in WAVE's order; stream -1: silent
     private ulong _channelMask;
     private int _pendingSkip;
 
@@ -73,7 +77,6 @@ public sealed class OpusDecoder : IAudioDecoder
 
     // Sets the streams, the gain and the channels' sources from an OpusHead (RFC 7845 5.1), or for none from the
     // channels; the output's channels, which a link after the first (output above 0) keeps.
-    [System.Diagnostics.CodeAnalysis.MemberNotNull(nameof(_streams), nameof(_sources))]
     private int Configure(ReadOnlySpan<byte> head, int channels, int output = 0)
     {
         int family = 0;

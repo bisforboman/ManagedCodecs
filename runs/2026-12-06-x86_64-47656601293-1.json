@@ -1,0 +1,201 @@
+{
+ "date": "2026-12-06T13:51:36Z",
+ "commit": "282fe520675294caaef4ec1eae3417927c8c7984",
+ "machine": {
+  "arch": "x86_64",
+  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "cpus": 4
+ },
+ "ffmpeg": "6.1.1-3ubuntu5",
+ "dotnet": "10.0.404",
+ "runs": 5,
+ "results": [
+  {
+   "sample": "testsrc-420.avi",
+   "loops": 100,
+   "managedcodecs_us": 203.8,
+   "ffmpeg_us": 257.0,
+   "ratio": 0.793,
+   "steady_us": 182.0,
+   "steady_ratio": 0.708
+  },
+  {
+   "sample": "testsrc-444.avi",
+   "loops": 100,
+   "managedcodecs_us": 335.2,
+   "ffmpeg_us": 354.4,
+   "ratio": 0.946,
+   "steady_us": 295.7,
+   "steady_ratio": 0.834
+  },
+  {
+   "sample": "noise-q1.avi",
+   "loops": 100,
+   "managedcodecs_us": 752.4,
+   "ffmpeg_us": 875.2,
+   "ratio": 0.86,
+   "steady_us": 710.1,
+   "steady_ratio": 0.811
+  },
+  {
+   "sample": "h264-p-refs.mp4",
+   "loops": 40,
+   "managedcodecs_us": 461.5,
+   "ffmpeg_us": 173.0,
+   "ratio": 2.668,
+   "steady_us": 273.6,
+   "steady_ratio": 1.582
+  },
+  {
+   "sample": "h264-bench-720p.mp4",
+   "loops": 10,
+   "managedcodecs_us": 4506.0,
+   "ffmpeg_us": 1868.0,
+   "ratio": 2.412,
+   "steady_us": 3705.6,
+   "steady_ratio": 1.984
+  },
+  {
+   "sample": "h264-main-p-refs.mp4",
+   "loops": 40,
+   "managedcodecs_us": 627.0,
+   "ffmpeg_us": 248.5,
+   "ratio": 2.523,
+   "steady_us": 428.8,
+   "steady_ratio": 1.726
+  },
+  {
+   "sample": "h264-b-pyramid.mp4",
+   "loops": 20,
+   "managedcodecs_us": 1105.0,
+   "ffmpeg_us": 368.0,
+   "ratio": 3.003,
+   "steady_us": 650.9,
+   "steady_ratio": 1.769
+  },
+  {
+   "sample": "h264-wp-default.mp4",
+   "loops": 20,
+   "managedcodecs_us": 962.0,
+   "ffmpeg_us": 265.0,
+   "ratio": 3.63,
+   "steady_us": 506.2,
+   "steady_ratio": 1.91
+  },
+  {
+   "sample": "h264-high-default.mp4",
+   "loops": 20,
+   "managedcodecs_us": 1005.0,
+   "ffmpeg_us": 275.0,
+   "ratio": 3.655,
+   "steady_us": 529.6,
+   "steady_ratio": 1.926
+  },
+  {
+   "sample": "h264-high-b.mp4",
+   "loops": 40,
+   "managedcodecs_us": 1234.0,
+   "ffmpeg_us": 421.0,
+   "ratio": 2.931,
+   "steady_us": 755.8,
+   "steady_ratio": 1.795
+  },
+  {
+   "sample": "h264-10bit-b.mp4",
+   "loops": 40,
+   "managedcodecs_us": 1316.0,
+   "ffmpeg_us": 436.0,
+   "ratio": 3.018,
+   "steady_us": 898.4,
+   "steady_ratio": 2.061
+  },
+  {
+   "sample": "h264-high-motion.mp4",
+   "loops": 20,
+   "managedcodecs_us": 4452.0,
+   "ffmpeg_us": 2477.0,
+   "ratio": 1.797,
+   "steady_us": 3965.7,
+   "steady_ratio": 1.601
+  },
+  {
+   "sample": "h264-10bit-motion.mp4",
+   "loops": 20,
+   "managedcodecs_us": 4563.0,
+   "ffmpeg_us": 2530.0,
+   "ratio": 1.804,
+   "steady_us": 4110.6,
+   "steady_ratio": 1.625
+  },
+  {
+   "sample": "h264-mbaff-default.mp4",
+   "loops": 40,
+   "managedcodecs_us": 1093.5,
+   "ffmpeg_us": 407.5,
+   "ratio": 2.683,
+   "steady_us": 847.8,
+   "steady_ratio": 2.08
+  },
+  {
+   "sample": "jm/jm-paff-b.mp4",
+   "loops": 200,
+   "managedcodecs_us": 1047.5,
+   "ffmpeg_us": 423.0,
+   "ratio": 2.476,
+   "steady_us": 807.7,
+   "steady_ratio": 1.909
+  },
+  {
+   "sample": "aac-stereo-48k.mp4",
+   "loops": 100,
+   "managedcodecs_us": 30.3,
+   "ffmpeg_us": 46.1,
+   "ratio": 0.658,
+   "steady_us": 12.6,
+   "steady_ratio": 0.273
+  },
+  {
+   "sample": "aac-5.1.mp4",
+   "loops": 100,
+   "managedcodecs_us": 73.8,
+   "ffmpeg_us": 62.3,
+   "ratio": 1.184,
+   "steady_us": 39.4,
+   "steady_ratio": 0.633
+  },
+  {
+   "sample": "heaac/heaac-5.1.mp4",
+   "loops": 100,
+   "managedcodecs_us": 280.8,
+   "ffmpeg_us": 179.6,
+   "ratio": 1.563,
+   "steady_us": 228.4,
+   "steady_ratio": 1.272
+  },
+  {
+   "sample": "heaac/heaacv2-stereo.mp4",
+   "loops": 100,
+   "managedcodecs_us": 141.7,
+   "ffmpeg_us": 92.2,
+   "ratio": 1.538,
+   "steady_us": 97.4,
+   "steady_ratio": 1.057
+  },
+  {
+   "sample": "mp3-joint.mp4",
+   "loops": 100,
+   "managedcodecs_us": 91.5,
+   "ffmpeg_us": 58.5,
+   "ratio": 1.564,
+   "steady_us": 58.1,
+   "steady_ratio": 0.993
+  }
+ ],
+ "threads": {
+  "sample": "h264-bench-720p.mp4",
+  "loops": 10,
+  "one_us": 4520.0,
+  "four_us": 2572.0,
+  "ratio": 0.569
+ }
+}

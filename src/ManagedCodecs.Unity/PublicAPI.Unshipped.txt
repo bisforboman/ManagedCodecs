@@ -17,6 +17,10 @@ ManagedCodecs.Opus.OpusDecoder.OpusDecoder(int channels) -> void
 ManagedCodecs.Opus.OpusDecoder.OpusDecoder(ManagedCodecs.AudioStreamInfo! stream) -> void
 ManagedCodecs.Opus.OpusDecoder.Recover(System.ReadOnlySpan<byte> nextPacket) -> ManagedCodecs.AudioFrame!
 ManagedCodecs.Opus.OpusDecoder.SampleRate.get -> int
+ManagedCodecs.Packet.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
+ManagedCodecs.Packet.NewCodecPrivate.init -> void
+ManagedCodecs.PacketInfo.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
+ManagedCodecs.PacketInfo.NewCodecPrivate.init -> void
 ManagedCodecs.Playback.OnvifDevice
 ManagedCodecs.Playback.OnvifDevice.Addresses.get -> System.Collections.Generic.IReadOnlyList<System.Uri!>!
 ManagedCodecs.Playback.OnvifDevice.Endpoint.get -> string?

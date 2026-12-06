@@ -159,6 +159,15 @@ public readonly record struct Packet(
     /// <see cref="SkipSamples"/>. 0 for none.
     /// </summary>
     public int SkipEndSamples { get; init; }
+
+    /// <summary>
+    /// The codec private data from this packet on, where it changes inside the stream: the <c>OpusHead</c> of a chained
+    /// Ogg file's next link (RFC 7845 3: a stream of its own, which can differ in channels, pre-skip and gain), and of
+    /// the link a read starts in after a seek in such a file. The decoder starts afresh with it, as for a new stream,
+    /// keeping its output's rate and channels. Empty for none: the stream's <see cref="AudioStreamInfo.CodecPrivate"/>
+    /// holds.
+    /// </summary>
+    public ReadOnlyMemory<byte> NewCodecPrivate { get; init; }
 }
 
 /// <summary>
@@ -179,6 +188,9 @@ public readonly record struct PacketInfo(
 {
     /// <summary>The packet's <see cref="Packet.SkipEndSamples"/>.</summary>
     public int SkipEndSamples { get; init; }
+
+    /// <summary>The packet's <see cref="Packet.NewCodecPrivate"/>.</summary>
+    public ReadOnlyMemory<byte> NewCodecPrivate { get; init; }
 }
 
 /// <summary>Basic facts about a container's video stream.</summary>

@@ -69,7 +69,76 @@ public class OpusConformanceTests
         Assert.True(worst <= Tolerance, $"The largest difference from libopus is {worst:g3}.");
     }
 
-    /// <summary>Whether every packet of a sample's Opus track is CELT (TOC configurations 16 to 31).</summary>
+    /// <summary>
+    /// A chained Ogg file (Ogg Opus files one after another, RFC 3533 4) as opusdec decodes it: each link afresh with its
+    /// own <c>OpusHead</c>, its pre-skip dropped and its end trimmed, in the first link's channels (a mono link after a
+    /// stereo one in both, as opusdec's <c>--force-stereo</c> gives it; a stereo one after a mono one mixed down, as
+    /// libopus's mono decoder does), the links' audio one after the other with continuous times. So the reference is each
+    /// link's own name.opus.trim.f32 (opusdec 0.2's output for such a chain was measured to be the links' libopus output
+    /// concatenated, within 1.5e-5). FFmpeg is no reference here: it keeps one decoder across links, which glitches at
+    /// each join.
+    /// </summary>
+    [Theory]
+    [InlineData("opus-ogg-stereo.opus", "opus-ogg-mono.opus")]
+    [InlineData("opus-ogg-mono.opus", "opus-ogg-stereo.opus")]
+    [InlineData("opus-ogg-stereo.opus", "opus-ogg-120ms.opus", "opus-ogg-stereo.opus")]
+    public void ChainedLinksDecodeAsEachAlone(params string[] links)
+    {
+        if (!links.All(link => File.Exists(TestSamples.ReferenceOf(link, ".opus.trim.f32"))))
+        {
+            return;
+        }
+
+        var file = links.SelectMany(link => File.ReadAllBytes(TestSamples.PathOf(link))).ToArray();
+        using var demuxer = Demuxer.Open(new MemoryStream(file));
+        var decoder = new OpusDecoder(demuxer.Audio!);
+        int channels = decoder.Channels;
+
+        // Each link's reference in the first link's channels.
+        var reference = new List<float>();
+        foreach (var link in links)
+        {
+            var bytes = File.ReadAllBytes(TestSamples.ReferenceOf(link, ".opus.trim.f32"));
+            using var alone = Demuxer.Open(TestSamples.PathOf(link));
+            int width = alone.Audio!.Channels;
+            for (int i = 0; i < bytes.Length / 4 / width; i++)
+            {
+                float left = BitConverter.ToSingle(bytes, 4 * i * width);
+                float right = width == 2 ? BitConverter.ToSingle(bytes, (4 * i * width) + 4) : left;
+                if (channels == 2)
+                {
+                    reference.Add(left);
+                    reference.Add(right);
+                }
+                else
+                {
+                    reference.Add((left + right) / 2);
+                }
+            }
+        }
+
+        var expected = reference.SelectMany(BitConverter.GetBytes).ToArray();
+        int position = 0;
+        double worst = 0;
+        long next = 0;
+        foreach (var packet in demuxer.ReadPackets())
+        {
+            var decoded = decoder.Decode(packet);
+            Assert.Equal(channels, decoded.Channels);
+            if (decoded.SampleCount > 0)
+            {
+                Assert.Equal(next, decoded.Pts);
+                next = decoded.Pts + decoded.SampleCount;
+            }
+
+            worst = Math.Max(worst, Compare(expected, decoded, position, channels));
+            position += decoded.SampleCount;
+        }
+
+        Assert.Equal(reference.Count / channels, position);
+        Assert.True(worst <= Tolerance, $"The largest difference from libopus is {worst:g3}.");
+    }
+
     /// <summary>Whether a sample's audio is Opus.</summary>
     internal static bool IsOpus(string sampleName)
     {

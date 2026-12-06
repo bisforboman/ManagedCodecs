@@ -116,3 +116,7 @@ The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies t
   unless that page is also the stream's last, whose granule position is the trimmed end: then they start at 0 (a file
   of one audio page, like a short 120 ms-packet one). The last packet of an end-of-stream page is cut to its granule
   position: duration shortened, the rest as SkipEndSamples (ffprobe's "Skip Samples" side data, 0 and the trim).
+- Chained Ogg files: FFmpeg restarts each link's times (from minus its pre-skip) and keeps one decoder across links
+  (no new extradata, a glitch at the join); opusdec (opus-tools) decodes each link afresh, which `OggDemuxer` and
+  `OpusDecoder` follow. `cat a.opus b.opus` makes one (FFmpeg's muxer picks each file's serial number at random; a
+  link with the last one's number is still told apart, by its first page's BOS flag after the last link's EOS).

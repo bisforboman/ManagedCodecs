@@ -8,7 +8,7 @@ namespace ManagedCodecs.Tests.Containers;
 /// Ogg Opus (RFC 3533, RFC 7845): every samples/*.opus demuxed packet by packet against FFmpeg's (.packets.csv: pts,
 /// dts, duration, size, MD5, and the skip-samples side data: the pre-skip on the first packet, the end's trim on the
 /// last), and the cases libopus's files don't have, built from them: a damaged page, a packet over two pages, a stream
-/// multiplexed beside another, a chained file, a file that isn't Opus.
+/// multiplexed beside another, a chained file (links one after another) and a seek in it, a file that isn't Opus.
 /// </summary>
 public class OggDemuxerTests
 {
@@ -128,7 +128,91 @@ public class OggDemuxerTests
     }
 
     [Fact]
-    public void AChainedFileIsRefused()
+    public void AChainedFileGivesEachLinkAfterTheLast()
+    {
+        if (!Available())
+        {
+            return;
+        }
+
+        // Three files one after another (RFC 3533 4): each link's packets as the file alone gives them (which
+        // MatchesFfmpegPacketByPacket checks against FFmpeg; FFmpeg's on the chain are the same, with each link's times
+        // restarting), the sequence numbers going on, and the times from where the last link's presentation ended (its
+        // trimmed end less its pre-skip). The first packet of each link carries that link's OpusHead (the first one's too,
+        // as the first packet of every read of a chained file does).
+        string[] links = [Sample, "opus-ogg-mono.opus", "opus-ogg-120ms.opus"];
+        var file = links.SelectMany(link => File.ReadAllBytes(TestSamples.PathOf(link))).ToArray();
+        using var demuxer = (OggDemuxer)Demuxer.Open(new MemoryStream(file));
+        var packets = demuxer.ReadPackets().ToList();
+        using (var first = Demuxer.Open(TestSamples.PathOf(Sample)))
+        {
+            Assert.Equal(first.Audio!.CodecPrivate.ToArray(), demuxer.Audio.CodecPrivate.ToArray());
+            Assert.Equal(first.Audio.Channels, demuxer.Audio.Channels);
+        }
+
+        int at = 0;
+        long offset = 0;
+        foreach (var link in links)
+        {
+            using var alone = Demuxer.Open(TestSamples.PathOf(link));
+            var own = alone.ReadPackets().ToList();
+            for (int i = 0; i < own.Count; i++)
+            {
+                var p = packets[at + i];
+                var o = own[i];
+                Assert.Equal((at + i, o.Pts + offset, o.Dts + offset, o.Duration, o.SkipSamples, o.SkipEndSamples), ((int)p.Sequence, p.Pts, p.Dts, p.Duration, p.SkipSamples, p.SkipEndSamples));
+                Assert.Equal(o.Data.ToArray(), p.Data.ToArray());
+                Assert.Equal(i == 0 ? alone.Audio!.CodecPrivate.ToArray() : [], p.NewCodecPrivate.ToArray());
+            }
+
+            at += own.Count;
+            offset = own[^1].Pts + offset + own[^1].Duration;
+        }
+
+        Assert.Equal(at, packets.Count);
+        Assert.Equal(at, demuxer.Audio.FrameCount);
+        Assert.Equal(
+            packets.Select(p => (p.Pts, p.Size(), p.SkipSamples, p.SkipEndSamples, p.NewCodecPrivate.Length)),
+            demuxer.ReadPacketInfo().Select(p => (p.Pts, p.Size, p.SkipSamples, p.SkipEndSamples, p.NewCodecPrivate.Length)));
+    }
+
+    [Fact]
+    public void ASeekInAChainedFileStartsWithItsLinksHead()
+    {
+        if (!Available())
+        {
+            return;
+        }
+
+        // The decoder may have decoded another link before the seek: the first packet read after it says which.
+        var mono = File.ReadAllBytes(TestSamples.PathOf("opus-ogg-mono.opus"));
+        var file = File.ReadAllBytes(TestSamples.PathOf(Sample)).Concat(mono).ToArray();
+        using var demuxer = (OggDemuxer)Demuxer.Open(new MemoryStream(file));
+        var all = demuxer.ReadPackets().ToList();
+        int second = all.FindIndex(1, p => !p.NewCodecPrivate.IsEmpty);
+        using var monoDemuxer = Demuxer.Open(new MemoryStream(mono));
+        var monoHead = monoDemuxer.Audio!.CodecPrivate.ToArray();
+
+        demuxer.Seek(all[second + 5].Pts, 0);
+        var read = demuxer.ReadPackets().ToList();
+        Assert.Equal(all[second + 5].Sequence, read[0].Sequence);
+        Assert.Equal(monoHead, read[0].NewCodecPrivate.ToArray());
+        Assert.All(read.Skip(1), p => Assert.True(p.NewCodecPrivate.IsEmpty));
+        Assert.Equal(monoHead, demuxer.ReadPacketInfo().First().NewCodecPrivate.ToArray());
+
+        // Back into the first link: its own head, which the stream's codec private data is too.
+        demuxer.Seek(all[3].Pts, 0);
+        Assert.Equal(demuxer.Audio.CodecPrivate.ToArray(), demuxer.ReadPackets().First().NewCodecPrivate.ToArray());
+        Assert.Equal(monoHead, demuxer.ReadPackets().ElementAt(second - 3).NewCodecPrivate.ToArray());
+
+        // A file of one link needs none.
+        using var single = (OggDemuxer)Demuxer.Open(new MemoryStream(mono));
+        single.Seek(960 * 5, 0);
+        Assert.True(single.ReadPackets().First().NewCodecPrivate.IsEmpty);
+    }
+
+    [Fact]
+    public void AChainedLinkOfAnotherCodecIsRefused()
     {
         if (!Available())
         {
@@ -136,7 +220,7 @@ public class OggDemuxerTests
         }
 
         var file = File.ReadAllBytes(TestSamples.PathOf(Sample));
-        var chained = file.Concat(File.ReadAllBytes(TestSamples.PathOf("opus-ogg-mono.opus"))).ToArray();
+        var chained = file.Concat(Page(2, 0, 7, 0, [[0x01, .. "vorbis"u8.ToArray(), .. new byte[23]]])).ToArray();
         var e = Assert.Throws<NotSupportedException>(() => Demuxer.Open(new MemoryStream(chained)));
         Assert.Contains("chained", e.Message, StringComparison.Ordinal);
     }

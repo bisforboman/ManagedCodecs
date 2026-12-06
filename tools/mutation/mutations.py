@@ -146,13 +146,29 @@ MUTATIONS = [
          tests="FullyQualifiedName~OggDemuxerTests.ADamagedPageIsSkippedWithItsPackets"),
     # ... a stream of one page starts at 0, not counted back from its (trimmed) end, as FFmpeg's demuxer does ...
     dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
-         find="firstGranule = (flags & 4) != 0 ? audio.Count == 0 ? 0 : SumSamples(audio) : granule;",
-         replace="firstGranule = granule;",
+         find="link.FirstGranule = (flags & 4) != 0 ? link.Audio.Count == 0 ? 0 : link.Audio.Sum(a => (long)a.Samples) : granule;",
+         replace="link.FirstGranule = granule;",
          tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket&DisplayName~opus-ogg-120ms"),
     # ... and the last page's granule position trims the last packet.
     dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
-         find="                skipEnd = (int)Math.Min(samples, time + samples - lastGranule);\n", replace="",
+         find="                skipEnd = (int)Math.Min(samples, time + samples - link.LastGranule);\n", replace="",
          tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket"),
+    # A chained Ogg file: each link's times go on from where the last one's presentation ended ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            long pts = offset + time - preSkip;\n", replace="            long pts = time - preSkip;\n",
+         tests="FullyQualifiedName~OggDemuxerTests.AChainedFileGivesEachLinkAfterTheLast"),
+    # ... which is the trimmed end, not the last packet's whole ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            time += samples - skipEnd;\n", replace="            time += samples;\n",
+         tests="FullyQualifiedName~OggDemuxerTests.AChainedFileGivesEachLinkAfterTheLast"),
+    # ... the first packet a read gives after a seek carries its link's OpusHead ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="return i == _start && _chained && info.NewCodecPrivate.IsEmpty ?", replace="return false ?",
+         tests="FullyQualifiedName~OggDemuxerTests.ASeekInAChainedFileStartsWithItsLinksHead"),
+    # ... and the decoder starts afresh on it, as opusdec decodes each link (a stream of its own).
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            Configure(packet.NewCodecPrivate.Span, Channels, Channels);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.ChainedLinksDecodeAsEachAlone"),
     # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; the RFC encoder's splice).
     dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
          find="            channels[1].ResetPrediction();\n", replace="",

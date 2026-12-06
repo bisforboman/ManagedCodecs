@@ -10,8 +10,16 @@ namespace ManagedCodecs.Containers;
 /// <para>
 /// The first logical stream whose first packet is an <c>OpusHead</c> is read; other streams multiplexed beside it are
 /// skipped. <see cref="AudioStreamInfo.CodecPrivate"/> is that <c>OpusHead</c> (with its channel mapping table, for
-/// <c>OpusDecoder</c>); the <c>OpusTags</c> packets after it are read past. A chained file (another stream starting after
-/// the first has ended) and an Ogg file with no Opus stream throw <see cref="NotSupportedException"/>.
+/// <c>OpusDecoder</c>); the <c>OpusTags</c> packets after it are read past. An Ogg file with no Opus stream throws
+/// <see cref="NotSupportedException"/>.
+/// </para>
+/// <para>
+/// A chained file (RFC 3533 4: another stream starting after the first has ended, files one after another) is one
+/// stream of its links' packets, as opusdec plays it: each link's packets as the link alone would give them, their times
+/// going on from where the last link's presentation ended, and each link's first packet carrying its <c>OpusHead</c>
+/// (<see cref="Packet.NewCodecPrivate"/>), on which <c>OpusDecoder</c> starts afresh. So does the first packet every read
+/// of a chained file gives, after a <see cref="Seek"/> too. A next link that starts with no Opus stream throws
+/// <see cref="NotSupportedException"/>.
 /// </para>
 /// <para>
 /// Timestamps are in samples at 48 kHz, as FFmpeg's: the first page with audio places its packets back from its granule
@@ -31,7 +39,11 @@ public sealed class OggDemuxer : IDemuxer
 
     // Each packet's byte ranges (a packet can span pages) and its description.
     private readonly List<(long Position, int Length)> _ranges = [];
-    private readonly List<(int FirstRange, int Ranges, PacketInfo Info)> _packets = [];
+    private readonly List<(int FirstRange, int Ranges, PacketInfo Info, int Link)> _packets = [];
+
+    // Each link's OpusHead, and whether there are several.
+    private readonly List<byte[]> _heads = [];
+    private bool _chained;
 
     // The first packet a read gives: 0 until a Seek moves it.
     private int _start;
@@ -41,7 +53,7 @@ public sealed class OggDemuxer : IDemuxer
     /// <param name="leaveOpen">Whether <see cref="Dispose"/> leaves <paramref name="stream"/> open.</param>
     /// <exception cref="ArgumentException">The stream is not seekable.</exception>
     /// <exception cref="InvalidDataException">The file is not Ogg, or its Opus headers are malformed.</exception>
-    /// <exception cref="NotSupportedException">No stream is Opus, or the file is chained.</exception>
+    /// <exception cref="NotSupportedException">No stream is Opus, or a chained link isn't.</exception>
     public OggDemuxer(Stream stream, bool leaveOpen = false)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -70,7 +82,7 @@ public sealed class OggDemuxer : IDemuxer
     /// <summary>Always null: an Ogg Opus file is audio only.</summary>
     public VideoStreamInfo? Video => null;
 
-    /// <summary>The Opus stream: 48 kHz, the channels and <c>OpusHead</c> its first packet gives.</summary>
+    /// <summary>The Opus stream: 48 kHz, the channels and <c>OpusHead</c> its first packet gives (a chained file's first link's).</summary>
     public AudioStreamInfo Audio { get; }
 
     /// <summary>Opens the file at <paramref name="path"/>, which the demuxer disposes with itself.</summary>
@@ -86,7 +98,13 @@ public sealed class OggDemuxer : IDemuxer
     /// The packets <see cref="ReadPackets"/> gives, in its order and with its values, without their data: from the pages
     /// read when the file was opened, with no read of the file.
     /// </summary>
-    public IEnumerable<PacketInfo> ReadPacketInfo() => _packets.Skip(_start).Select(p => p.Info);
+    public IEnumerable<PacketInfo> ReadPacketInfo()
+    {
+        for (int i = _start; i < _packets.Count; i++)
+        {
+            yield return Info(i);
+        }
+    }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -155,12 +173,21 @@ public sealed class OggDemuxer : IDemuxer
         return table;
     }
 
+    // The packet's description; in a chained file, the first a read gives carries its link's OpusHead too, for a
+    // decoder that may have decoded another link before a seek.
+    private PacketInfo Info(int i)
+    {
+        var (_, _, info, link) = _packets[i];
+        return i == _start && _chained && info.NewCodecPrivate.IsEmpty ? info with { NewCodecPrivate = _heads[link] } : info;
+    }
+
     // Each packet's reads (one a page it spans) and the packet.
     private IEnumerable<ReadStep> Steps()
     {
         for (int i = _start; i < _packets.Count; i++)
         {
-            var (first, count, info) = _packets[i];
+            var (first, count, _, _) = _packets[i];
+            var info = Info(i);
             var data = new byte[info.Size];
             int at = 0;
             for (int r = first; r < first + count; r++)
@@ -173,23 +200,18 @@ public sealed class OggDemuxer : IDemuxer
             yield return ReadStep.Yield(new Packet(info.StreamIndex, info.Sequence, data, info.IsKeyframe, info.Dts, info.Pts, info.Duration, info.SkipSamples)
             {
                 SkipEndSamples = info.SkipEndSamples,
+                NewCodecPrivate = info.NewCodecPrivate,
             });
         }
     }
 
-    /// <summary>Reads every page: the Opus stream's headers, then its packets' byte ranges and times (the class's remarks).</summary>
+    /// <summary>Reads every page: each link's Opus stream's headers, then its packets' byte ranges and times (the class's remarks).</summary>
     private AudioStreamInfo Scan()
     {
-        uint? serial = null;
-        bool ended = false;
-        byte[]? head = null;
-        int headers = 0; // header packets seen: OpusHead, then OpusTags
+        Link? link = null;
+        var links = new List<Link>();
         var pending = new List<(long Position, int Length)>(); // the packet being put together
         bool pendingBroken = false;
-        var audio = new List<(int FirstRange, int Ranges, int Size, int Samples)>();
-        long? firstGranule = null;
-        int firstPageAudio = 0;
-        long lastGranule = -1;
         uint expectedSequence = 0;
         bool anyPage = false;
         var buffer = new byte[HeaderSize + 255 + (255 * 255)];
@@ -255,24 +277,30 @@ public sealed class OggDemuxer : IDemuxer
             uint pageSerial = BinaryPrimitives.ReadUInt32LittleEndian(page[14..]);
             uint sequence = BinaryPrimitives.ReadUInt32LittleEndian(page[18..]);
             bool bos = (flags & 2) != 0;
-            if (serial is null)
+            bool opusHead = bos && page.Length > lacingEnd + 8 && page.Slice(lacingEnd, 8).SequenceEqual("OpusHead"u8);
+            if (link is null || (bos && link.Ended))
             {
-                if (bos && page.Length > lacingEnd + 8 && page.Slice(lacingEnd, 8).SequenceEqual("OpusHead"u8))
+                // The first stream, or (once it has ended) the next link of a chain (RFC 3533 4): a stream of its own,
+                // with its own headers and granule positions.
+                if (opusHead)
                 {
-                    serial = pageSerial;
+                    link = new Link(pageSerial);
+                    links.Add(link);
                     expectedSequence = sequence;
+                    pending.Clear();
+                    pendingBroken = false;
+                }
+                else if (link is not null)
+                {
+                    throw new NotSupportedException("A chained Ogg file whose next link starts with no Opus stream is not supported.");
                 }
                 else if (!bos)
                 {
                     throw new NotSupportedException("An Ogg file whose streams start with no Opus one is not supported.");
                 }
             }
-            else if (bos && ended)
-            {
-                throw new NotSupportedException("A chained Ogg file (another stream after the first has ended) is not supported.");
-            }
 
-            if (pageSerial != serial)
+            if (link is null || pageSerial != link.Serial)
             {
                 pos += page.Length;
                 continue;
@@ -327,25 +355,26 @@ public sealed class OggDemuxer : IDemuxer
 
                 if (!pendingBroken)
                 {
-                    if (headers == 0)
+                    if (link.Headers == 0)
                     {
-                        head = ReadRanges(pending);
+                        var head = ReadRanges(pending);
                         if (head.Length < 19 || !head.AsSpan(0, 8).SequenceEqual("OpusHead"u8) || head[8] >> 4 != 0)
                         {
                             throw new InvalidDataException("An OpusHead is too short or of an unknown version (RFC 7845 5.1).");
                         }
 
-                        headers = 1;
+                        link.Head = head;
+                        link.Headers = 1;
                     }
-                    else if (headers == 1)
+                    else if (link.Headers == 1)
                     {
-                        headers = 2; // OpusTags, read past
+                        link.Headers = 2; // OpusTags, read past
                     }
                     else
                     {
                         int packetSize = pending.Sum(r => r.Length);
                         int samples = Samples(ReadFirstBytes(pending));
-                        audio.Add((_ranges.Count, pending.Count, packetSize, samples));
+                        link.Audio.Add((_ranges.Count, pending.Count, packetSize, samples));
                         _ranges.AddRange(pending);
                         pageAudio++;
                     }
@@ -357,23 +386,23 @@ public sealed class OggDemuxer : IDemuxer
 
             if (pageAudio > 0)
             {
-                if (firstGranule is null && granule >= 0)
+                if (link.FirstGranule is null && granule >= 0)
                 {
                     // FFmpeg counts back from the first page's granule position only where that page isn't the last
                     // (an end-of-stream page's position is the trimmed end): a stream of one page starts at 0.
-                    firstGranule = (flags & 4) != 0 ? audio.Count == 0 ? 0 : SumSamples(audio) : granule;
-                    firstPageAudio = audio.Count;
+                    link.FirstGranule = (flags & 4) != 0 ? link.Audio.Count == 0 ? 0 : link.Audio.Sum(a => (long)a.Samples) : granule;
+                    link.FirstPageAudio = link.Audio.Count;
                 }
 
                 if (granule >= 0)
                 {
-                    lastGranule = granule;
+                    link.LastGranule = granule;
                 }
             }
 
             if ((flags & 4) != 0)
             {
-                ended = true;
+                link.Ended = true;
             }
 
             pos += page.Length;
@@ -384,49 +413,94 @@ public sealed class OggDemuxer : IDemuxer
             throw new InvalidDataException("Not an Ogg file.");
         }
 
-        if (head is null)
+        if (link is null || links[0].Head is null)
         {
             throw new NotSupportedException("An Ogg file with no Opus stream is not supported.");
         }
 
-        int preSkip = BinaryPrimitives.ReadUInt16LittleEndian(head.AsSpan(10));
-        int channels = head[9];
+        // Each link follows the one before without a gap: its times start where the last one's presentation ended.
+        long offset = 0;
+        foreach (var each in links)
+        {
+            if (each.Head is null)
+            {
+                break; // a link cut off before its OpusHead was whole
+            }
 
-        // The first page with audio places its packets back from its granule position; the pre-skip comes off.
+            offset = AddPackets(each, offset, _packets.Count > 0);
+            _heads.Add(each.Head);
+        }
+
+        _chained = _heads.Count > 1;
+        var first = links[0].Head!;
+        return new AudioStreamInfo(CodecIds.Opus, 48000, first[9], _packets.Count, new Rational(1, 48000), first, 0);
+    }
+
+    /// <summary>
+    /// The link's packets, at <paramref name="offset"/> on: the first page with audio places its packets back from its
+    /// granule position, the pre-skip comes off, and the last page's granule position cuts the last packet. The link's
+    /// end, where the next one starts.
+    /// </summary>
+    private long AddPackets(Link link, long offset, bool chained)
+    {
+        int preSkip = BinaryPrimitives.ReadUInt16LittleEndian(link.Head.AsSpan(10));
         long time = 0;
-        if (firstGranule is { } granuleStart)
+        if (link.FirstGranule is { } granuleStart)
         {
             long before = 0;
-            for (int i = 0; i < firstPageAudio; i++)
+            for (int i = 0; i < link.FirstPageAudio; i++)
             {
-                before += audio[i].Samples;
+                before += link.Audio[i].Samples;
             }
 
             time = granuleStart - before;
         }
 
-        for (int i = 0; i < audio.Count; i++)
+        int index = _heads.Count;
+        for (int i = 0; i < link.Audio.Count; i++)
         {
-            var (first, ranges, size, samples) = audio[i];
-            long pts = time - preSkip;
+            var (first, ranges, size, samples) = link.Audio[i];
+            long pts = offset + time - preSkip;
             long duration = samples;
             int skipEnd = 0;
-            if (i == audio.Count - 1 && ended && lastGranule >= 0 && time + samples > lastGranule)
+            if (i == link.Audio.Count - 1 && link.Ended && link.LastGranule >= 0 && time + samples > link.LastGranule)
             {
                 // The last page's granule position ends the stream inside its last packet.
-                skipEnd = (int)Math.Min(samples, time + samples - lastGranule);
+                skipEnd = (int)Math.Min(samples, time + samples - link.LastGranule);
                 duration = samples - skipEnd;
             }
 
-            var info = new PacketInfo(0, i, size, IsKeyframe: true, pts, pts, duration, i == 0 ? preSkip : 0) { SkipEndSamples = skipEnd };
-            _packets.Add((first, ranges, info));
-            time += samples;
+            var info = new PacketInfo(0, _packets.Count, size, IsKeyframe: true, pts, pts, duration, i == 0 ? preSkip : 0)
+            {
+                SkipEndSamples = skipEnd,
+                NewCodecPrivate = i == 0 && chained ? link.Head : default, // a later link's
+            };
+            _packets.Add((first, ranges, info, index));
+            time += samples - skipEnd;
         }
 
-        return new AudioStreamInfo(CodecIds.Opus, 48000, channels, audio.Count, new Rational(1, 48000), head, 0);
+        return Math.Max(offset, offset + time - preSkip);
     }
 
-    private static long SumSamples(List<(int FirstRange, int Ranges, int Size, int Samples)> audio) => audio.Sum(a => (long)a.Samples);
+    // One link of a chain (RFC 3533 4), or the file's one stream: its serial number, headers and audio packets.
+    private sealed class Link(uint serial)
+    {
+        public uint Serial { get; } = serial;
+
+        public bool Ended { get; set; }
+
+        public byte[]? Head { get; set; }
+
+        public int Headers { get; set; } // header packets seen: OpusHead, then OpusTags
+
+        public List<(int FirstRange, int Ranges, int Size, int Samples)> Audio { get; } = [];
+
+        public long? FirstGranule { get; set; }
+
+        public int FirstPageAudio { get; set; }
+
+        public long LastGranule { get; set; } = -1;
+    }
 
     // Where the page's segment starts in its body.
     private static int SegmentOffset(ReadOnlySpan<byte> page, int segment)

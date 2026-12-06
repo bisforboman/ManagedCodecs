@@ -13,7 +13,11 @@ namespace ManagedCodecs.Opus;
 /// <remarks>
 /// Each packet holds one to 48 frames (RFC 6716 3.2). Every packet yields its samples whole, the encoder's pre-skip
 /// included; <see cref="Decode(Packet)"/> drops what <see cref="Packet.SkipSamples"/> says (the container's codec delay or
-/// edit list), running on into the next packets, and the last <see cref="Packet.SkipEndSamples"/>. An empty packet is a
+/// edit list), running on into the next packets, and the last <see cref="Packet.SkipEndSamples"/>. A packet with a
+/// <see cref="Packet.NewCodecPrivate"/> (a chained Ogg file's next link) starts the decoder afresh with that
+/// <c>OpusHead</c>, as opusdec decodes a chain, in the same output channels: a mono link in both of two, a stereo one
+/// mixed down into one; a link of other channels than the output's beyond that throws
+/// <see cref="NotSupportedException"/>. An empty packet is a
 /// lost one: its frame is concealed as the reference decoder conceals it, by SILK's concealment and, for CELT and
 /// hybrid's upper band, CELT's (the last pitch period repeated, then noise; concealment is not normative: RFC 6716
 /// 4.4). Three to eight channels come as RFC
@@ -37,10 +41,10 @@ public sealed class OpusDecoder : IAudioDecoder
     private static readonly ulong[] Speakers = [0, 0, 0x7, 0x33, 0x37, 0x3F, 0x70F, 0x63F];
 
     private readonly Rational? _timeBase;
-    private readonly float _gain = 1f;
-    private readonly OpusStreamDecoder[] _streams;
-    private readonly (int Stream, int Channel)[] _sources; // each output channel's, in WAVE's order; stream -1: silent
-    private readonly ulong _channelMask;
+    private float _gain = 1f;
+    private OpusStreamDecoder[] _streams = [];
+    private (int Stream, int Channel)[] _sources = []; // each output channel's, in WAVE's order; stream -1: silent
+    private ulong _channelMask;
     private int _pendingSkip;
 
     /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), for packets without a container (RTP's opus/48000/2).</summary>
@@ -68,12 +72,18 @@ public sealed class OpusDecoder : IAudioDecoder
     {
         ArgumentNullException.ThrowIfNull(stream);
         _timeBase = stream.TimeBase;
-        int channels = stream.Channels;
+        Channels = Configure(stream.CodecPrivate.Span, stream.Channels);
+    }
+
+    // Sets the streams, the gain and the channels' sources from an OpusHead (RFC 7845 5.1), or for none from the
+    // channels; the output's channels, which a link after the first (output above 0) keeps.
+    private int Configure(ReadOnlySpan<byte> head, int channels, int output = 0)
+    {
         int family = 0;
         int streams = 1;
+        float gainFactor = 1f;
         int coupled = channels == 2 ? 1 : 0;
         ReadOnlySpan<byte> mapping = channels == 2 ? [0, 1] : [0];
-        var head = stream.CodecPrivate.Span;
         if (head.Length >= 8 && head[..8].SequenceEqual("OpusHead"u8))
         {
             // RFC 7845 5.1: version, channels, pre-skip, input rate, output gain (Q7.8 dB), mapping family, and for a
@@ -85,7 +95,7 @@ public sealed class OpusDecoder : IAudioDecoder
 
             channels = head[9];
             int gain = BinaryPrimitives.ReadInt16LittleEndian(head[16..]);
-            _gain = gain == 0 ? 1f : (float)Math.Pow(10, gain / (20.0 * 256));
+            gainFactor = gain == 0 ? 1f : (float)Math.Pow(10, gain / (20.0 * 256));
             family = head[18];
             if (family == 0)
             {
@@ -119,7 +129,21 @@ public sealed class OpusDecoder : IAudioDecoder
             throw new InvalidDataException($"An OpusHead's {streams} streams, {coupled} of them coupled, are malformed (RFC 7845 5.1.1).");
         }
 
-        Channels = channels;
+        if (output > 0 && channels != output)
+        {
+            // A chained link of another channel count: libopus's decoder for the output's one or two channels decodes
+            // a stream of either (a mono one into both channels, a stereo one mixed down).
+            if (family != 0 || output > 2)
+            {
+                throw new NotSupportedException($"An Opus stream of {channels} channels after one of {output} is not supported.");
+            }
+
+            channels = output;
+            coupled = channels == 2 ? 1 : 0;
+            mapping = channels == 2 ? [0, 1] : [0];
+        }
+
+        _gain = gainFactor;
         _streams = new OpusStreamDecoder[streams];
         for (int s = 0; s < streams; s++)
         {
@@ -157,6 +181,7 @@ public sealed class OpusDecoder : IAudioDecoder
         }
 
         _channelMask = family == 1 ? Speakers[channels - 1] : 0;
+        return channels;
     }
 
     /// <summary>The output rate: always 48 kHz, whatever bandwidth the stream codes.</summary>
@@ -186,6 +211,13 @@ public sealed class OpusDecoder : IAudioDecoder
     /// <inheritdoc/>
     public AudioFrame Decode(Packet packet)
     {
+        if (!packet.NewCodecPrivate.IsEmpty)
+        {
+            // A chained Ogg file's next link: a stream of its own, decoded from a fresh state.
+            Configure(packet.NewCodecPrivate.Span, Channels, Channels);
+            _pendingSkip = 0;
+        }
+
         var frame = Decode(packet.Data.Span);
         int dropped;
         if (packet.Discard)

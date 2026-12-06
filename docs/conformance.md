@@ -2607,13 +2607,22 @@ decoded samples are compared with libopus's in OpusConformanceTests.
 
 - **Built from the samples**, for what libopus's files don't have: a damaged page (its CRC no longer holds: skipped
   with its packets, the rest as before), the audio cut into pages of 100 bytes (most packets over two or more pages:
-  the same packets and times), another stream multiplexed beside the Opus one (skipped), a chained file (refused by
-  name), a Vorbis file (refused by name); seeking.
+  the same packets and times), another stream multiplexed beside the Opus one (skipped), a Vorbis file (refused by name);
+  seeking.
+- **Chained files** (files one after another, RFC 3533 4), built from the samples: each link's packets as the file alone
+  gives them (FFmpeg's on the chain are the same, each link's times restarting), times going on from where the last
+  link's presentation ended, each link's first packet carrying its `OpusHead` (`Packet.NewCodecPrivate`), and the first
+  packet after a seek its link's; a next link that isn't Opus refused by name. Decoded (`OpusConformanceTests.
+  ChainedLinksDecodeAsEachAlone`: stereo then mono, mono then stereo, three links) within one 16-bit step of each
+  link's own libopus output, in the first link's channels: what opusdec gives, which decodes each link afresh (opus-tools
+  0.2's output on two chains, stereo then stereo and stereo then mono with `--force-stereo`, equals this decoder's
+  within 3e-8). FFmpeg is no reference for the audio: it keeps one decoder across the links, which glitches at each
+  join (by up to 0.08 there).
 - **The CRC** against a bit-by-bit computation of RFC 3533's definition on random pages, and every page of a libopus
   file carrying its own.
 - **Malformed input**: two Ogg files in the mutation sweep (`MalformedInputTests`), and the fuzzer's seeds.
 - **Not checked**: an Ogg file from another muxer than FFmpeg's (libopus's own `opusenc` writes the same layout), a
-  chained file's later links (refused).
+  chained link of more channels than the first (refused: `NotSupportedException`).
 
 ## Raw MP3
 

@@ -12,8 +12,8 @@ namespace ManagedCodecs.Playback;
 internal static class AudioPipeline
 {
     /// <summary>
-    /// Whether <paramref name="audio"/> plays: AAC, MP3, Opus (one to eight channels, channel mapping family 0 or 1), PCM,
-    /// IMA and Microsoft ADPCM, G.726.
+    /// Whether <paramref name="audio"/> plays: AAC, MP3, Opus (one to eight channels, channel mapping family 0 or 1, and
+    /// ambisonics, families 2 and 3), PCM, IMA and Microsoft ADPCM, G.726.
     /// </summary>
     public static bool CanPlay(AudioStreamInfo audio) => audio.Codec switch
     {
@@ -36,25 +36,47 @@ internal static class AudioPipeline
 
     /// <summary>
     /// Whether an Opus stream decodes: its OpusHead's (RFC 7845 5.1) channel mapping family 0 with one or two channels,
-    /// or 1 with up to eight; without an OpusHead, the container's one or two channels.
+    /// or 1 with up to eight, or 2 and 3 (ambisonics, RFC 8486) with (n + 1)² channels for an order n up to 14, or 2 more;
+    /// without an OpusHead, the container's one or two channels.
     /// </summary>
     private static bool OpusPlays(AudioStreamInfo audio)
     {
         var head = audio.CodecPrivate.Span;
         if (head.Length >= 19 && head[..8].SequenceEqual("OpusHead"u8))
         {
-            return head[18] switch { 0 => head[9] is 1 or 2, 1 => head[9] is >= 1 and <= 8, _ => false };
+            return head[18] switch { 0 => head[9] is 1 or 2, 1 => head[9] is >= 1 and <= 8, 2 or 3 => IsAmbisonic(head[9]), _ => false };
         }
 
         return audio.Channels is 1 or 2;
     }
 
+    // RFC 8486 3.1's channel counts: (n + 1)² for an order n of 0 to 14, plus 2 or not.
+    private static bool IsAmbisonic(int channels)
+    {
+        for (int n = 0; n <= 14; n++)
+        {
+            int square = (n + 1) * (n + 1);
+            if (channels == square || channels == square + 2)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /// <summary>
-    /// A frame's samples as interleaved stereo: mono on both, stereo as it is, and more channels downmixed as FFmpeg's
-    /// <c>-ac 2</c> (<see cref="Downmix"/>; more than eight with no layout named, their first two).
+    /// A frame's samples as interleaved stereo: mono on both, stereo as it is, more channels downmixed as FFmpeg's
+    /// <c>-ac 2</c> (<see cref="Downmix"/>; more than eight with no layout named, their first two), and ambisonics as
+    /// <see cref="Downmix.Ambisonic"/> decodes them.
     /// </summary>
     public static AudioChunk ToStereo(AudioFrame frame, DateTime? captureTime = null)
     {
+        if (frame.Ambisonic)
+        {
+            return new AudioChunk(frame.SampleRate, Downmix.Ambisonic(frame)) { CaptureTime = captureTime };
+        }
+
         if (Downmix.Weights(frame.ChannelMask, frame.Channels) is { } weights)
         {
             return new AudioChunk(frame.SampleRate, Downmix.Apply(frame, weights)) { CaptureTime = captureTime };

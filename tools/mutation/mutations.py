@@ -134,6 +134,19 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
          find="            _sources[c] = vorbis[order[c]];\n", replace="            _sources[c] = vorbis[c];\n",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ogg-5_1"),
+    # Ambisonics (RFC 8486): family 3's demixing matrix is stored a column (a stream channel) at a time ...
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="float weight = matrix[(k * Channels) + c];", replace="float weight = matrix[(c * _inputs.Length) + k];",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-proj-1-stereo"),
+    # ... and family 2's channels keep their ACN order, not reordered as family 1's speakers are ...
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="_sources[c] = vorbis[family == 1 ? VorbisToWave[channels - 1][c] : c];",
+         replace="_sources[c] = vorbis[channels <= 8 ? VorbisToWave[channels - 1][c] : c];",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ambi-1-stereo"),
+    # ... and the players add the non-diegetic pair to their stereo.
+    dict(file="src/ManagedCodecs.Playback/Downmix.cs",
+         find="                samples[2 * i] += left[i];\n", replace="",
+         tests="FullyQualifiedName~DownmixTests.DecodesAmbisonicsAsTwoCardioids"),
     # A self-delimited CBR packet's one size is every frame's (RFC 6716 Appendix B).
     dict(file="src/ManagedCodecs.Opus/OpusPacket.cs",
          find="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n                    frames[i] = (0, size);\n",

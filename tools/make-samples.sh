@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 mkdir -p samples
 # A previous run's copies of samples/jm-ref (below), which FFmpeg's references for every sample would fail on.
 for f in samples/jm-ref/*; do rm -f "samples/${f##*/}"; done
+# And of samples/opus-ambisonics (at the end), which FFmpeg can't open.
+for f in samples/opus-ambisonics/*; do rm -f "samples/${f##*/}"; done
 ff() { ffmpeg -hide_banner -loglevel error -y "$@"; }
 magick_cmd=$(command -v magick || command -v convert)
 
@@ -849,6 +851,15 @@ ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k -frame_duration 120 samp
 # fields big-endian), for the decoder's mapping from either.
 ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mkv-5_1.mkv
 ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mp4-5_1.mp4
+# Ambisonics (RFC 8486), channel mapping family 2: the ambisonic channels coded as family 1's are, in ACN order, each its
+# own tone. First order (4 channels, one stream each), first order with the two non-diegetic (head-locked) channels (6:
+# a coupled stream for those two), and third order (16, more than a speaker layout has). Their references come from
+# libopus itself (below, at the end): FFmpeg's libopus decoding reorders 3 to 8 channels as Vorbis's speakers whatever
+# the family, which an ambisonic stream's ACN order isn't. Family 3 (projection) is in samples/opus-ambisonics/.
+ambisonic() { python3 -c "print('|'.join('0.15*sin(2*PI*%d*t)' % (200 + 130 * i) for i in range($1)))"; }
+ff -f lavfi -i "aevalsrc=$(ambisonic 4):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 128k samples/opus-ambi-1.opus
+ff -f lavfi -i "aevalsrc=$(ambisonic 6):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 160k samples/opus-ambi-1-stereo.opus
+ff -f lavfi -i "aevalsrc=$(ambisonic 16):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 384k samples/opus-ambi-3.opus
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
@@ -1496,5 +1507,11 @@ for bits in 2 3 4 5; do
   done
 done
 rm "$g726_codes" "$g726_le"
+
+# Ambisonic Opus: family 3 from libopusenc (committed: tools/make-opus-ambisonics-samples.sh), copied after FFmpeg's
+# references, which fail on it (FFmpeg 6.1 implements no mapping type 3); and the references of both families from
+# libopus itself, through its multistream and projection decoders (name.opus.f32 and name.opus.trim.f32, full float).
+cp samples/opus-ambisonics/*.opus samples/
+for f in samples/opus-ambi-*.opus samples/opus-proj-*.opus; do python3 -I tools/opus-ambisonics-decode.py "$f"; done
 
 echo "Samples and references written to samples/."

@@ -22,8 +22,10 @@ namespace ManagedCodecs.Opus;
 /// hybrid's upper band, CELT's (the last pitch period repeated, then noise; concealment is not normative: RFC 6716
 /// 4.4). Three to eight channels come as RFC
 /// 7845's channel mapping family 1 has them (several streams in a packet, the first ones self-delimited), in WAVE's
-/// order with their speakers named, as FFmpeg's libopus decoding orders them; other mapping families (ambisonics, and
-/// 255's undefined channels) throw <see cref="NotSupportedException"/>.
+/// order with their speakers named, as FFmpeg's libopus decoding orders them. Ambisonics (RFC 8486: (n + 1)² channels for
+/// an order n up to 14, or 2 more for a non-diegetic stereo pair) come in ACN order, from family 2's mapping table or
+/// family 3's demixing matrix, as libopus decodes them. Family 255's undefined channels throw
+/// <see cref="NotSupportedException"/>.
 /// </remarks>
 public sealed class OpusDecoder : IAudioDecoder
 {
@@ -69,8 +71,8 @@ public sealed class OpusDecoder : IAudioDecoder
     /// RFC 7845 5.1) for the output gain and the channel mapping; the time base converts the samples dropped at the
     /// start into timestamps.
     /// </summary>
-    /// <exception cref="NotSupportedException">A channel mapping family other than 0 and 1, or more than eight channels.</exception>
-    /// <exception cref="InvalidDataException">An <c>OpusHead</c> that is too short, of an unknown version, or whose mapping is malformed.</exception>
+    /// <exception cref="NotSupportedException">A channel mapping family other than 0 to 3, or more than eight channels in family 1.</exception>
+    /// <exception cref="InvalidDataException">An <c>OpusHead</c> that is too short, of an unknown version, or whose mapping or demixing matrix is malformed.</exception>
     public OpusDecoder(AudioStreamInfo stream)
     {
         ArgumentNullException.ThrowIfNull(stream);

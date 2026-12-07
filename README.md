@@ -126,7 +126,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   test vectors end every packet at the encoder's final range, pass `opus_compare` and come out within one 16-bit step
   of the reference decoder's output (SILK's bit for bit, and a lossy SILK stream's too, concealed or recovered by FEC; a
   lossy CELT stream's near it, a lossy hybrid one's within the step); every sample of libopus's
-  samples, 5.1 and 7.1 included, is within one 16-bit step of its output. Not yet: ambisonics (families 2 and 3)
+  samples, 5.1 and 7.1 included, is within one 16-bit step of its output, and ambisonics (RFC 8486's families 2 and
+  3, up to third order here, the players decoding them to stereo) within 4.2e-7 of libopus's own
   (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
@@ -155,8 +156,6 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
-- Opus: ambisonics (channel mapping families 2 and 3):
-  docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,

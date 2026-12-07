@@ -169,13 +169,13 @@ lost, alone and in runs of two and six, gives the decoder's concealment in their
   each, all but the last self-delimited (RFC 6716 Appendix B), each decoded by a stream decoder of its own
   (`OpusStreamDecoder`, split out of `OpusDecoder`); a coupled stream gives two channels. The output channels come in
   WAVE's order with their speakers named (Vorbis's order reordered, as FFmpeg's libopus decoding orders them), so the
-  players downmix them as other multichannel sound. Families 2 and 3 (ambisonics) and 255 are refused by name. The
+  players downmix them as other multichannel sound. Families 2 and 3 (ambisonics) and 255 are refused by name (2 and 3 read since, below). The
   final range of a multistream packet is every stream's XORed, as libopus's.
 - **Players:** `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels, `.opus` files among them.
 - **Checked:** five libopus Ogg files' packets against FFmpeg's; their samples, and the 5.1 stream remuxed into
   Matroska and MP4, within one 16-bit step of libopus's; 5.1 and 7.1 played as FFmpeg's `-ac 2` downmixes libopus's
   output; the self-delimited framings by hand-made packets; mutated Ogg files keep the malformed-input contract.
-- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet (the last two done after, below).
+- **Not done:** ambisonics, chained Ogg files, LBRR frames used for a lost packet (all three done after, below).
 
 ## In-band FEC (2026-12-03)
 
@@ -232,3 +232,24 @@ serial number and granule positions), as streams and concatenated recordings wri
 - **Checked:** the packets against each file's own (which match FFmpeg's), the times, the heads, a seek into either
   link; the decoded audio against each link's libopus output within one 16-bit step; opusdec's output on two chains
   equals this decoder's within 3e-8.
+
+## Ambisonics (2026-12-07)
+
+RFC 8486's two channel mapping families for ambisonics, as libopus decodes them:
+
+- **Family 2:** the ambisonic channels coded as family 1's are, by the same mapping table, and given out as they come in
+  ACN order (SN3D, AmbiX), not reordered to speakers. There are (n + 1)² channels for an order n up to 14, or 2 more
+  for a non-diegetic (head-locked) stereo pair after them. Other counts are malformed.
+- **Family 3 (projection):** the OpusHead carries a demixing matrix in place of the table, one Q15 weight for each output
+  channel of each stream channel (the coupled streams' two, then the uncoupled ones), a column at a time. Each output
+  channel is the weighted sum, added in the stream channels' order as libopus's projection decoder adds them.
+- **The frames say they are ambisonic** (`AudioFrame.Ambisonic`, internal) and name no speakers. The public API is
+  unchanged: a caller who needs to know reads the OpusHead's family.
+- **Players** decode them to stereo with a pair of coincident cardioids facing left and right: left = (W + Y) / 2,
+  right = (W − Y) / 2, and the non-diegetic pair added as it is. A sound from the left is all in the left channel, one
+  from ahead half in each. FFmpeg has no rule for this (its resampler refuses ambisonic layouts), so the rule is ours.
+  A binaural decode would be the better listen, and remains open.
+- **References:** FFmpeg isn't one here. It can't open family 3, and its libopus decoding reorders 3 to 8 ambisonic
+  channels as if they were Vorbis's speakers. libopus itself, through ctypes (tools/opus-ambisonics-decode.py), decodes
+  family 2 from FFmpeg's encoder and family 3 from libopusenc (committed:
+  tools/make-opus-ambisonics-samples.sh). Every sample is within 4.2e-7 of it.

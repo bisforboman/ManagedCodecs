@@ -132,7 +132,7 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
     # Opus multichannel (RFC 7845 5.1.1): the mapping's channels in WAVE's order, as FFmpeg's libopus decoding gives them.
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
-         find="            _sources[c] = vorbis[order[c]];\n", replace="            _sources[c] = vorbis[c];\n",
+         find="_sources[c] = vorbis[family == 1 ? VorbisToWave[channels - 1][c] : c];", replace="_sources[c] = vorbis[c];",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ogg-5_1"),
     # Ambisonics (RFC 8486): family 3's demixing matrix is stored a column (a stream channel) at a time ...
     dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
@@ -729,8 +729,14 @@ MUTATIONS = [
     # ... and the layout kept on a frame the priming or the end's padding trims (no multichannel sample is trimmed
     # mid-frame: a unit test).
     dict(file="src/ManagedCodecs.Core/AudioFrame.cs",
-         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, };", replace="new AudioFrame(SampleRate, Channels, count);",
+         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, Ambisonic = Ambisonic, };",
+         replace="new AudioFrame(SampleRate, Channels, count) { Ambisonic = Ambisonic, };",
          tests="FullyQualifiedName~DownmixTests.ATrimmedFrameKeepsItsLayout"),
+    # ... and that its channels are ambisonic (players decode them to stereo, not as speakers).
+    dict(file="src/ManagedCodecs.Core/AudioFrame.cs",
+         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, Ambisonic = Ambisonic, };",
+         replace="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, };",
+         tests="FullyQualifiedName~DownmixTests.DecodesAmbisonicsAsTwoCardioids"),
     # PairMonoTracks false plays an MXF file's mono track alone (as players before 0.18.0 did).
     dict(file="src/ManagedCodecs.Playback/AudioPipeline.cs",
          find="var right = options.PairMonoTracks && demuxer", replace="var right = demuxer",

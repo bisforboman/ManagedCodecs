@@ -72,6 +72,11 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
   some are, so that a side frame follows a skipped one.
 - FFmpeg's default Opus decoder is its own, not libopus: references take `-c:a libopus` before the input (the
   `.opus.f32` loop and the 5.1 and 7.1 `.stereo.f32` downmixes do).
+- Ambisonics: FFmpeg isn't the reference. Its libopus decoding reorders 3 to 8 channels as Vorbis's speakers in
+  every family (6-channel family 2 came out in 5.1's order), and it can't open family 3 (ffprobe fails too). libopus
+  itself is the reference, through ctypes (`tools/opus-ambisonics-decode.py`). Family 3 samples come from libopusenc
+  (`tools/make-opus-ambisonics-samples.sh`; `opusenc` 0.2 has no option for it), committed in
+  `samples/opus-ambisonics/` and copied into `samples/` last.
 - Multichannel output is in WAVE's order, as FFmpeg's libopus decoding reorders RFC 7845's Vorbis order: a 3-channel
   mapping's centre comes last, not second (a test of a silent centre once looked at the wrong channel).
 - Matroska's Opus `CodecDelay` is dropped at the start by libavformat at the stream, not in packet side data:

@@ -22,8 +22,10 @@ namespace ManagedCodecs.Opus;
 /// hybrid's upper band, CELT's (the last pitch period repeated, then noise; concealment is not normative: RFC 6716
 /// 4.4). Three to eight channels come as RFC
 /// 7845's channel mapping family 1 has them (several streams in a packet, the first ones self-delimited), in WAVE's
-/// order with their speakers named, as FFmpeg's libopus decoding orders them; other mapping families (ambisonics, and
-/// 255's undefined channels) throw <see cref="NotSupportedException"/>.
+/// order with their speakers named, as FFmpeg's libopus decoding orders them. Ambisonics (RFC 8486: (n + 1)² channels for
+/// an order n up to 14, or 2 more for a non-diegetic stereo pair) come in ACN order, from family 2's mapping table or
+/// family 3's demixing matrix, as libopus decodes them. Family 255's undefined channels throw
+/// <see cref="NotSupportedException"/>.
 /// </remarks>
 public sealed class OpusDecoder : IAudioDecoder
 {
@@ -45,6 +47,9 @@ public sealed class OpusDecoder : IAudioDecoder
     private OpusStreamDecoder[] _streams = [];
     private (int Stream, int Channel)[] _sources = []; // each output channel's, in WAVE's order; stream -1: silent
     private ulong _channelMask;
+    private bool _ambisonic;
+    private float[]? _demixing; // family 3: each output channel's weight of each stream channel, output channels fastest
+    private (int Stream, int Channel)[] _inputs = []; // family 3: the stream channels the matrix mixes, in order
     private int _pendingSkip;
 
     /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), for packets without a container (RTP's opus/48000/2).</summary>
@@ -66,8 +71,8 @@ public sealed class OpusDecoder : IAudioDecoder
     /// RFC 7845 5.1) for the output gain and the channel mapping; the time base converts the samples dropped at the
     /// start into timestamps.
     /// </summary>
-    /// <exception cref="NotSupportedException">A channel mapping family other than 0 and 1, or more than eight channels.</exception>
-    /// <exception cref="InvalidDataException">An <c>OpusHead</c> that is too short, of an unknown version, or whose mapping is malformed.</exception>
+    /// <exception cref="NotSupportedException">A channel mapping family other than 0 to 3, or more than eight channels in family 1.</exception>
+    /// <exception cref="InvalidDataException">An <c>OpusHead</c> that is too short, of an unknown version, or whose mapping or demixing matrix is malformed.</exception>
     public OpusDecoder(AudioStreamInfo stream)
     {
         ArgumentNullException.ThrowIfNull(stream);
@@ -82,6 +87,7 @@ public sealed class OpusDecoder : IAudioDecoder
         int family = 0;
         int streams = 1;
         float gainFactor = 1f;
+        ReadOnlySpan<byte> demixing = default;
         int coupled = channels == 2 ? 1 : 0;
         ReadOnlySpan<byte> mapping = channels == 2 ? [0, 1] : [0];
         if (head.Length >= 8 && head[..8].SequenceEqual("OpusHead"u8))
@@ -102,8 +108,9 @@ public sealed class OpusDecoder : IAudioDecoder
                 coupled = channels == 2 ? 1 : 0;
                 mapping = channels == 2 ? [0, 1] : [0];
             }
-            else if (family == 1)
+            else if (family is 1 or 2)
             {
+                // Family 2 (RFC 8486 3.1): ambisonics, its channels mapped as family 1's, in ACN order.
                 if (head.Length < 21 + channels)
                 {
                     throw new InvalidDataException("An OpusHead's channel mapping table is cut short (RFC 7845 5.1.1).");
@@ -113,15 +120,34 @@ public sealed class OpusDecoder : IAudioDecoder
                 coupled = head[20];
                 mapping = head.Slice(21, channels);
             }
+            else if (family == 3)
+            {
+                // Family 3 (RFC 8486 3.2): ambisonics through a demixing matrix in place of the mapping table, one
+                // 16-bit (Q15) weight for each output channel of each stream channel, column by column.
+                streams = head[19];
+                coupled = head[20];
+                if (head.Length < 21 + (2 * channels * (streams + coupled)))
+                {
+                    throw new InvalidDataException("An OpusHead's demixing matrix is cut short (RFC 8486 3.2).");
+                }
+
+                demixing = head.Slice(21, 2 * channels * (streams + coupled));
+            }
             else
             {
                 throw new NotSupportedException($"Opus with channel mapping family {family} is not supported.");
             }
         }
 
-        if (channels < 1 || channels > 8 || (family == 0 && channels > 2))
+        if (channels < 1 || (family == 0 && channels > 2) || (family == 1 && channels > 8))
         {
             throw new NotSupportedException($"Opus with {channels} channels (channel mapping family {family}) is not supported.");
+        }
+
+        if (family is 2 or 3 && !IsAmbisonic(channels))
+        {
+            // RFC 8486 3.1: (n + 1)² channels for order n up to 14, and two non-diegetic ones or none.
+            throw new InvalidDataException($"Ambisonic Opus can't have {channels} channels (RFC 8486 3.1).");
         }
 
         if (streams < 1 || coupled > streams || streams + coupled > 255)
@@ -150,6 +176,31 @@ public sealed class OpusDecoder : IAudioDecoder
             _streams[s] = new OpusStreamDecoder(s < coupled ? 2 : 1, Statistics);
         }
 
+        _ambisonic = family is 2 or 3;
+        _channelMask = family == 1 ? Speakers[channels - 1] : 0;
+        if (family == 3)
+        {
+            // The stream channels in order (each coupled stream's two, then the uncoupled ones), mixed into the output
+            // channels: the weight as a fraction of 32768, as libopus's projection decoder takes it.
+            int inputs = streams + coupled;
+            _inputs = new (int, int)[inputs];
+            for (int k = 0; k < inputs; k++)
+            {
+                _inputs[k] = k < 2 * coupled ? (k / 2, k % 2) : (k - coupled, 0);
+            }
+
+            _demixing = new float[channels * inputs];
+            for (int i = 0; i < _demixing.Length; i++)
+            {
+                _demixing[i] = 1f / 32768f * BinaryPrimitives.ReadInt16LittleEndian(demixing[(2 * i)..]);
+            }
+
+            _sources = [];
+            return channels;
+        }
+
+        _demixing = null;
+
         // Each output channel's source: a coupled stream's left or right, an uncoupled stream, or silence (255).
         var vorbis = new (int, int)[channels];
         for (int c = 0; c < channels; c++)
@@ -173,21 +224,35 @@ public sealed class OpusDecoder : IAudioDecoder
             }
         }
 
+        // Family 1's in WAVE's order; family 2's in ACN order, as they come.
         _sources = new (int, int)[channels];
-        var order = VorbisToWave[channels - 1];
         for (int c = 0; c < channels; c++)
         {
-            _sources[c] = vorbis[order[c]];
+            _sources[c] = vorbis[family == 1 ? VorbisToWave[channels - 1][c] : c];
         }
 
-        _channelMask = family == 1 ? Speakers[channels - 1] : 0;
         return channels;
+    }
+
+    // RFC 8486 3.1's channel counts: (n + 1)² for an order n of 0 to 14, plus 2 or not.
+    private static bool IsAmbisonic(int channels)
+    {
+        for (int n = 0; n <= 14; n++)
+        {
+            int square = (n + 1) * (n + 1);
+            if (channels == square || channels == square + 2)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /// <summary>The output rate: always 48 kHz, whatever bandwidth the stream codes.</summary>
     public int SampleRate => OutputRate;
 
-    /// <summary>The output channels (1 to 8).</summary>
+    /// <summary>The output channels (1 to 8; ambisonics: (n + 1)², or 2 more, up to 227).</summary>
     public int Channels { get; }
 
     /// <summary>For tests: what the packets decoded so far used, every stream's.</summary>
@@ -279,7 +344,40 @@ public sealed class OpusDecoder : IAudioDecoder
             samples = count;
         }
 
-        var frame = new AudioFrame(OutputRate, Channels, samples) { ChannelMask = _channelMask };
+        var frame = new AudioFrame(OutputRate, Channels, samples) { ChannelMask = _channelMask, Ambisonic = _ambisonic };
+        if (_demixing is { } matrix)
+        {
+            // Each output channel the matrix's mix of the stream channels, added in their order as libopus adds them.
+            for (int k = 0; k < _inputs.Length; k++)
+            {
+                var (stream, channel) = _inputs[k];
+                var pcm = decoded[stream];
+                int width = _streams[stream].Channels;
+                for (int c = 0; c < Channels; c++)
+                {
+                    float weight = matrix[(k * Channels) + c];
+                    var plane = frame.Samples[c];
+                    for (int i = 0; i < samples; i++)
+                    {
+                        plane[i] += weight * pcm[(i * width) + channel];
+                    }
+                }
+            }
+
+            if (_gain != 1f)
+            {
+                foreach (var plane in frame.Samples)
+                {
+                    for (int i = 0; i < samples; i++)
+                    {
+                        plane[i] *= _gain;
+                    }
+                }
+            }
+
+            return frame;
+        }
+
         for (int c = 0; c < Channels; c++)
         {
             var (stream, channel) = _sources[c];

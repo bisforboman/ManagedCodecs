@@ -2181,9 +2181,22 @@ the range decoder's final state after each packet equal to the encoder's.
   also in Matroska and MP4) and FFmpeg's own encoder, whole and with the pre-skip dropped, within one 16-bit step of
   libopus's output (its values are 16-bit: every difference measured 2^-16, their rounding, plus about 1e-7). The
   multichannel files show the channels in FFmpeg's order (WAVE's), each its own tone.
+- **Ambisonics** (RFC 8486; `OpusConformanceTests` too): family 2 from FFmpeg's libopus encoder (`-mapping_family 2`:
+  first order, first order with the non-diegetic pair, third order, 16 channels) and family 3 from libopusenc
+  (projection: first order, with the pair, second and third order; committed in samples/opus-ambisonics/, as FFmpeg's
+  encoder writes no family 3), each channel its own tone. The references are libopus's own float output
+  (tools/opus-ambisonics-decode.py, its multistream and projection decoders through ctypes), not FFmpeg's: FFmpeg 6.1
+  can't open family 3 at all, and its libopus decoding reorders 3 to 8 ambisonic channels as Vorbis's speakers (the
+  6-channel sample's channels came out in 5.1's order). Every sample within 4.2e-7 of it (one 16-bit step is the
+  tolerance), a third to a half of the values equal. By hand-made heads (`OpusUnitTests`): the demixing matrix's
+  layout (a column a stream channel, Q15) on known weights, family 2's channels in ACN order unreordered, and channel
+  counts that aren't (n + 1)² or 2 more, a mapping table or a matrix cut short, refused as malformed. Played
+  (`DownmixTests`, `AudioPlayerTests`): two cardioids facing left and right, (W ± Y) / 2, the non-diegetic pair added;
+  FFmpeg has no rule to check it against (its resampler refuses ambisonic layouts). Not checked: orders above third
+  (up to 14 and 227 channels are taken), a file from another encoder.
 - **Multistream** (`OpusUnitTests`): a self-delimited stream (RFC 6716 Appendix B) in codes 0, 1 (CBR) and 2 before a
-  second, each output channel what its stream decodes to alone, a channel mapped to 255 silent; other mapping
-  families and more than eight channels refused by name, malformed mapping tables and unequal or missing streams
+  second, each output channel what its stream decodes to alone, a channel mapped to 255 silent; family 255 and more
+  than eight channels in family 1 refused by name, malformed mapping tables and unequal or missing streams
   refused as malformed. Played (`DownmixTests`), 5.1 and 7.1 come out as FFmpeg's `-ac 2` downmixes libopus's
   output, within one 16-bit step times the downmix's weights.
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every

@@ -448,7 +448,6 @@ public class OpusUnitTests
     }
 
     [Theory]
-    [InlineData(2, 2, 1, 1, new byte[] { 0, 1 })] // ambisonics: another family
     [InlineData(255, 2, 1, 1, new byte[] { 0, 1 })] // undefined channels
     [InlineData(1, 9, 9, 0, new byte[] { 0, 1, 2, 3, 4, 5, 6, 7, 8 })] // more than eight
     public void RefusesOtherMappingsByName(int family, int channels, int streams, int coupled, byte[] mapping)
@@ -465,6 +464,78 @@ public class OpusUnitTests
     {
         byte[] head = [.. "OpusHead"u8.ToArray(), 1, (byte)channels, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 1, (byte)streams, (byte)coupled, .. mapping];
         Assert.Throws<InvalidDataException>(() => new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, channels, 0, new Rational(1, 48000), head, 0)));
+    }
+
+    [Theory]
+    [InlineData(2, 2, 2, 0, new byte[] { 0, 1 })] // 2: not (n + 1)² or 2 more (RFC 8486 3.1)
+    [InlineData(2, 5, 5, 0, new byte[] { 0, 1, 2, 3, 4 })]
+    [InlineData(2, 4, 4, 0, new byte[] { 0, 1, 2 })] // the table cut short
+    [InlineData(3, 4, 2, 2, new byte[] { 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0 })] // the matrix one byte short
+    [InlineData(3, 7, 7, 0, new byte[] { })]
+    public void RefusesMalformedAmbisonics(int family, int channels, int streams, int coupled, byte[] rest)
+    {
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, (byte)channels, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, (byte)family, (byte)streams, (byte)coupled, .. rest];
+        Assert.Throws<InvalidDataException>(() => new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, channels, 0, new Rational(1, 48000), head, 0)));
+    }
+
+    /// <summary>
+    /// Family 3's demixing matrix (RFC 8486 3.2), on hand-made weights: each output channel a mix of the stream channels
+    /// (the coupled streams' two, then the uncoupled ones), the matrix stored a column (a stream channel) at a time, each
+    /// weight a 16-bit fraction of 32768; family 2's channels as they are mapped, in ACN order, not reordered.
+    /// </summary>
+    [Fact]
+    public void MixesTheStreamsByTheDemixingMatrix()
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("opus-ogg-stereo.opus")))
+        {
+            return;
+        }
+
+        // A stereo packet as one coupled stream, and a mono one as an uncoupled one: three stream channels, L, R, M.
+        using var stereoFile = Demuxer.Open(TestSamples.PathOf("opus-ogg-stereo.opus"));
+        using var monoFile = Demuxer.Open(TestSamples.PathOf("opus-ogg-mono.opus"));
+        var stereo = stereoFile.ReadPackets().Skip(3).First().Data.ToArray();
+        var mono = monoFile.ReadPackets().Skip(3).First().Data.ToArray();
+        var pairs = new OpusDecoder(2).Decode(stereo);
+        var single = new OpusDecoder(1).Decode(mono);
+        byte[] packet = [stereo[0], .. Size(stereo.Length - 1), .. stereo[1..], .. mono];
+        Assert.Equal(pairs.SampleCount, single.SampleCount);
+
+        // Four output channels (first order) from the three: the columns L, R, M.
+        short[,] weights = { { 16384, 0, -8192 }, { 0, 32767, 0 }, { -32768, 0, 4096 }, { 1000, -2000, 3000 } };
+        var matrix = new List<byte>();
+        for (int column = 0; column < 3; column++)
+        {
+            for (int row = 0; row < 4; row++)
+            {
+                matrix.AddRange(BitConverter.GetBytes(weights[row, column]));
+            }
+        }
+
+        byte[] head = [.. "OpusHead"u8.ToArray(), 1, 4, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 3, 2, 1, .. matrix];
+        var frame = new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, 4, 0, new Rational(1, 48000), head, 0)).Decode(packet);
+        Assert.Equal(4, frame.Channels);
+        for (int row = 0; row < 4; row++)
+        {
+            for (int i = 0; i < frame.SampleCount; i++)
+            {
+                float want = 0;
+                want += 1f / 32768f * weights[row, 0] * pairs.Samples[0][i];
+                want += 1f / 32768f * weights[row, 1] * pairs.Samples[1][i];
+                want += 1f / 32768f * weights[row, 2] * single.Samples[0][i];
+                Assert.Equal(want, frame.Samples[row][i]);
+            }
+        }
+
+        // Family 2, the same streams mapped M, L, R, and silence: as mapped, ACN order kept.
+        byte[] mapped = [.. "OpusHead"u8.ToArray(), 1, 4, 0, 0, 0x80, 0xBB, 0, 0, 0, 0, 2, 2, 1, 2, 0, 1, 255];
+        var ambisonic = new OpusDecoder(new AudioStreamInfo(CodecIds.Opus, 48000, 4, 0, new Rational(1, 48000), mapped, 0)).Decode(packet);
+        Assert.Equal(single.Samples[0], ambisonic.Samples[0]);
+        Assert.Equal(pairs.Samples[0], ambisonic.Samples[1]);
+        Assert.Equal(pairs.Samples[1], ambisonic.Samples[2]);
+        Assert.All(ambisonic.Samples[3], sample => Assert.Equal(0f, sample));
+        Assert.True(ambisonic.Ambisonic && frame.Ambisonic);
+        Assert.Equal(0UL, ambisonic.ChannelMask);
     }
 
     [Fact]

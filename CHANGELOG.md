@@ -17,7 +17,8 @@ run time.
 
 - ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus (RFC 6716) in all three modes, CELT (music and
   fullband, every frame size and bandwidth), SILK (speech, narrowband to wideband, 10 to 60 ms) and hybrid, mono,
-  stereo and up to eight channels (RFC 7845's channel mapping family 1), with the switches between them and lost
+  stereo and up to eight channels (RFC 7845's channel mapping family 1) and ambisonics (RFC 8486's families 2 and 3:
+  ACN channels, mapped or through the demixing matrix), with the switches between them and lost
   packets concealed as the reference decoder conceals them or, with `Recover`, recovered from the next packet's in-band
   FEC (SILK's LBRR frames), to 48 kHz
   float; checked against RFC 8251's
@@ -30,7 +31,8 @@ run time.
   `NotSupportedException`).
 - Core: `Packet.NewCodecPrivate` (and `PacketInfo`'s), the codec private data from a packet on where it changes inside
   a stream: the `OpusHead` of a chained Ogg file's next link, on which `OpusDecoder` starts afresh.
-- Playback: `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels (WebM's usual sound, .opus files),
+- Playback: `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels (WebM's usual sound, .opus files) and
+  ambisonic Opus (by two cardioids facing left and right, the non-diegetic pair added),
   and `LivePlayer` plays it over RTP (RFC 7587's `opus/48000/2`, WebRTC's sound), its lost packets concealed by the decoder (the last of a gap recovered from the next packet's FEC); all three
   skipped it before, and `SkippedAudioCodec` no longer names it. ManagedCodecs.Playback now depends on
   ManagedCodecs.Opus.

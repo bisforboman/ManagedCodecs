@@ -207,6 +207,28 @@ public class OpusUnitTests
         Assert.Equal(18UL, v[(3 * 3) + 2]); // V(3,2)
     }
 
+    [Fact]
+    public void TheCodebookRowsHoldEverySizeThatFits32Bits()
+    {
+        // The recurrence's own table against the rows: equal in each row, and the first V past a row's end over 32 bits
+        // (a sum of three below 2^32, so not yet wrapped around). V grows in K, so the rest are larger still.
+        int w = CeltBands.MaxPulses + 1;
+        var v = CeltBands.CodebookSizes(CeltBands.MaxDimensions, CeltBands.MaxPulses);
+        for (int n = 0; n <= CeltBands.MaxDimensions; n++)
+        {
+            var row = CeltBands.CodebookRows[n];
+            for (int k = 0; k < row.Length; k++)
+            {
+                Assert.Equal(v[(n * w) + k], row[k]);
+            }
+
+            if (row.Length <= CeltBands.MaxPulses)
+            {
+                Assert.True(v[(n * w) + row.Length] > uint.MaxValue, $"V({n},{row.Length}) fits 32 bits but isn't in its row.");
+            }
+        }
+    }
+
     [Theory]
     [InlineData(2, 3)]
     [InlineData(3, 2)]
@@ -214,15 +236,55 @@ public class OpusUnitTests
     [InlineData(5, 3)]
     public void EveryIndexGivesADistinctVectorOfKPulses(int n, int k)
     {
-        var v = CeltBands.CodebookSizes(n, k);
-        ulong count = v[(n * (k + 1)) + k];
+        ulong count = CeltBands.CodebookRows[n][k];
         var seen = new HashSet<string>();
         var y = new int[n];
         for (ulong i = 0; i < count; i++)
         {
-            CeltBands.IndexToPulses(i, y, n, k, v);
+            CeltBands.IndexToPulses(i, y, n, k, CeltBands.CodebookRows);
             Assert.Equal(k, y.Sum(Math.Abs));
             Assert.True(seen.Add(string.Join(",", y)), $"Index {i} repeats a vector.");
+        }
+    }
+
+    [Theory]
+    [InlineData(16, 80)]
+    [InlineData(10, 40)]
+    [InlineData(16, 1)]
+    public void SilkSynthesisMatchesTheReference(int order, int length)
+    {
+        // Typical speech values, then the whole range (sums that wrap, outputs that saturate): the same bits either way.
+        var random = new Random((order * 1000) + length);
+        for (int trial = 0; trial < 400; trial++)
+        {
+            bool wide = trial >= 200;
+            var aQ12 = new short[SilkLpc.SilkMaxOrder];
+            for (int j = 0; j < order; j++)
+            {
+                aQ12[j] = wide ? (short)random.Next(short.MinValue, short.MaxValue + 1) : (short)random.Next(-6000, 6000);
+            }
+
+            var history = new int[SilkLpc.SilkMaxOrder + length];
+            var residual = new int[length];
+            for (int i = 0; i < SilkLpc.SilkMaxOrder; i++)
+            {
+                history[i] = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(-1 << 22, 1 << 22);
+            }
+
+            for (int i = 0; i < length; i++)
+            {
+                residual[i] = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(-1 << 20, 1 << 20);
+            }
+
+            int gainQ10 = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(1 << 10, 1 << 20);
+            var fastState = (int[])history.Clone();
+            var fast = new short[length];
+            SilkLpc.Synthesis(fastState, aQ12, order, residual, fast, gainQ10, length);
+            var referenceState = (int[])history.Clone();
+            var reference = new short[length];
+            SilkLpc.SynthesisReference(referenceState, aQ12, order, residual, reference, gainQ10, length);
+            Assert.Equal(referenceState, fastState);
+            Assert.Equal(reference, fast);
         }
     }
 

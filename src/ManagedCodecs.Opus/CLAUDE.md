@@ -82,5 +82,9 @@ plausible-looking saturation the code doesn't have is a mismatch too. The tables
 - Matroska's Opus `CodecDelay` is dropped at the start by libavformat at the stream, not in packet side data:
   `ffprobe -show_packets` shows no skip on the first packet, but FFmpeg's decoded output starts after it. The demuxer
   gives it as the first packet's `SkipSamples` (MatroskaConformanceTests expects it there for Opus).
+- Timing against libopus: `ffmpeg -benchmark -c:a libopus` takes about 0.45 s for a minute of Opus in any mode, nearly
+  all of it FFmpeg's own (libopus decodes it in 0.04 to 0.08 s): time `opus_decode_float` directly (libopus.so.0 is there without its headers; declare the
+  three functions in a small C harness) on packets taken out of the Ogg pages (docs/conformance.md, Opus, Performance
+  notes).
 - `tools/mutation/mutate.py` restores the sources with `git checkout` but leaves the last mutated build: rebuild before
   `dotnet test --no-build`, or a test fails against code that is no longer there.

@@ -738,17 +738,7 @@ internal sealed class SilkChannelDecoder
             }
 
             // Short-term prediction, then the gain.
-            for (int i = 0; i < _subframeLength; i++)
-            {
-                int lpcPredQ10 = _lpcOrder >> 1;
-                for (int j = 0; j < _lpcOrder; j++)
-                {
-                    lpcPredQ10 = Smlawb(lpcPredQ10, sLpc[MaxLpcOrder + i - j - 1], aQ12[j]);
-                }
-
-                sLpc[MaxLpcOrder + i] = residual[residualAt + i] + (lpcPredQ10 << 4);
-                xq[xqAt + i] = (short)Sat16(RshiftRound(Smulww(sLpc[MaxLpcOrder + i], gainQ10), 8));
-            }
+            SilkLpc.Synthesis(sLpc, aQ12, _lpcOrder, residual.AsSpan(residualAt), xq[xqAt..], gainQ10, _subframeLength);
 
             Array.Copy(sLpc, _subframeLength, sLpc, 0, MaxLpcOrder);
             excAt += _subframeLength;

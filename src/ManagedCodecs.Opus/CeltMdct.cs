@@ -61,18 +61,21 @@ internal sealed class CeltMdct
         Span<float> f = stackalloc float[n2];
         Span<float> f2 = stackalloc float[n2];
 
-        // Pre-rotation: z = -(x2 + i x1) e^(2 pi i (k + 1/8) / N), x1 the even coefficients up, x2 the odd ones down.
+        // Pre-rotation: z = -(x2 + i x1) e^(2 pi i (k + 1/8) / N), x1 the even coefficients up, x2 the odd ones down,
+        // each written where the FFT's butterflies take it.
+        var position = _fft.Position;
         for (int i = 0; i < n4; i++)
         {
             float x1 = input[2 * i * stride];
             float x2 = input[(n2 - 1 - (2 * i)) * stride];
             float c = _cos[i];
             float s = _sin[i];
-            f2[2 * i] = -((x2 * c) - (x1 * s));
-            f2[(2 * i) + 1] = -((x2 * s) + (x1 * c));
+            int j = position[i];
+            f[2 * j] = -((x2 * c) - (x1 * s));
+            f[(2 * j) + 1] = -((x2 * s) + (x1 * c));
         }
 
-        _fft.Inverse(f2, f);
+        _fft.Transform(f);
 
         // Post-rotation: z e^(2 pi i (k + 1/8) / N).
         for (int i = 0; i < n4; i++)

@@ -717,20 +717,41 @@ internal sealed class CeltDecoder
     /// <summary>De-emphasis (4.3.7.2): the inverse of the encoder's pre-emphasis filter, 1 / (1 - 0.85 z^-1), on the history's last <paramref name="n"/> samples.</summary>
     private void Deemphasis(int n, int cc, Span<float> pcm)
     {
-        for (int c = 0; c < cc; c++)
+        int outSyn = DecodeBufferSize - n;
+        if (cc == 2)
         {
-            var mem = _decodeMem[c];
-            float memory = _preemphMem[c];
-            int outSyn = DecodeBufferSize - n;
+            // Both channels in one loop: two independent filters, whose steps overlap.
+            var left = _decodeMem[0];
+            var right = _decodeMem[1];
+            float memoryL = _preemphMem[0];
+            float memoryR = _preemphMem[1];
             for (int j = 0; j < n; j++)
             {
-                float tmp = mem[outSyn + j] + memory;
-                memory = PreEmphasis * tmp;
-                pcm[(j * cc) + c] = tmp * (1f / SignalScale);
+                float tmpL = left[outSyn + j] + 1e-30f + memoryL;
+                float tmpR = right[outSyn + j] + 1e-30f + memoryR;
+                memoryL = PreEmphasis * tmpL;
+                memoryR = PreEmphasis * tmpR;
+                pcm[2 * j] = tmpL * (1f / SignalScale);
+                pcm[(2 * j) + 1] = tmpR * (1f / SignalScale);
             }
 
-            _preemphMem[c] = memory;
+            _preemphMem[0] = memoryL;
+            _preemphMem[1] = memoryR;
+            return;
         }
+
+        var mem = _decodeMem[0];
+        float memory = _preemphMem[0];
+        for (int j = 0; j < n; j++)
+        {
+            // 1e-30 keeps the memory out of the subnormals as it decays in silence (0.85 a sample), where each step
+            // costs a hundred cycles or more; libopus adds it too. It is far below a 16-bit step.
+            float tmp = mem[outSyn + j] + 1e-30f + memory;
+            memory = PreEmphasis * tmp;
+            pcm[j] = tmp * (1f / SignalScale);
+        }
+
+        _preemphMem[0] = memory;
     }
 
     /// <summary>
@@ -740,6 +761,12 @@ internal sealed class CeltDecoder
     /// </summary>
     private static void CombFilter(float[] x, int at, int t0, int t1, int n, float g0, float g1, int tapset0, int tapset1)
     {
+        // Both gains 0 (the filter off): every tap adds 0, so the samples stay as they are (libopus returns here too).
+        if (g0 == 0 && g1 == 0)
+        {
+            return;
+        }
+
         var window = CeltTables.Window;
         var gains = CombGains;
         float g00 = g0 * gains[tapset0 * 3];

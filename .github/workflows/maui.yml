@@ -132,8 +132,10 @@ jobs:
       - name: Install the MAUI workload for Windows
         run: dotnet workload install maui-windows --version $env:MAUI_WORKLOAD_SET
 
+      # Only the Windows target, as the apple job builds only its own: with -f alone, restore still evaluates Android's,
+      # whose workload isn't here (NETSDK1147 since the runner image of 2026-12-13 no longer happened to have it).
       - name: Build
-        run: dotnet build tools/ManagedCodecs.Maui.Sample -f net10.0-windows10.0.19041.0 -c Release
+        run: dotnet build tools/ManagedCodecs.Maui.Sample -p:SampleTargetFrameworks=net10.0-windows10.0.19041.0 -c Release
 
       # As windows.yml runs mclive-wpf: the sample exits 0, 1 if the player gave up, 2 if a frame was drawn wrong. It is
       # a windowed program, which a shell doesn't wait for: Start-Process does, with a limit in case its window stays.

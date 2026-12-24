@@ -2202,8 +2202,10 @@ the range decoder's final state after each packet equal to the encoder's.
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
   tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, hybrid and redundant frames among
   them); the
-  packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on small codebooks; the FFT
-  against its definition; malformed and cut packets end in `InvalidDataException`.
+  packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on small codebooks, and the
+  codebook sizes made once (every V(N,K) that fits 32 bits) against their recurrence; the FFT against its definition;
+  SILK's LPC synthesis (64-bit products, straight-line) against the RFC's macros on random input, bit for bit;
+  malformed and cut packets end in `InvalidDataException`.
 - **SILK's parts** (`SilkUnitTests`): the fixed-point steps against 64-bit arithmetic, the approximate divisions,
   logarithms and square root within their error, NLSF stabilization's spacings, the stability test on known filters,
   every stabilized NLSF vector a stable filter, the resampler's gain.
@@ -2223,6 +2225,33 @@ the range decoder's final state after each packet equal to the encoder's.
 - **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
 - **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
   reaches them); more than two channels.
+
+### Performance notes
+
+Timed against libopus itself (Ubuntu's 1.4, `opus_decode_float` packet by packet from a small C harness, best of five
+loops) rather than `ffmpeg -benchmark`, which took 0.42 to 0.50 s for a minute of Opus, SILK or CELT, where libopus's own
+decoding takes 0.04 to 0.08 s: the rest is FFmpeg's. Six 60 s libopus streams (2026-12-24, a 4-core cloud VM, mcdec's last loop of 10, medians of five
+interleaved runs), microseconds a 20 ms packet:
+
+| Stream | Before | Now | libopus |
+|---|---|---|---|
+| CELT stereo 128 kbit/s | 139.0 | 49.1 | 26.8 |
+| CELT stereo 64 kbit/s | 116.8 | 41.7 | 22.8 |
+| hybrid then CELT, fullband stereo 32 kbit/s | 133.4 | 57.3 | 30.8 |
+| hybrid then CELT, super-wideband mono 24 kbit/s | 68.1 | 30.6 | 16.4 |
+| SILK then CELT, wideband stereo 24 kbit/s | 84.3 | 41.9 | 20.3 |
+| SILK wideband mono 16 kbit/s | 23.7 | 20.2 | 12.1 |
+
+What it took, by perf: the FFT was 33 to 43% of every CELT frame, a recursion down to single points with an O(p^2)
+combine; now iterative, digit-reversed by a table and radix-2, 3, 4 and 5 butterflies, the MDCT's pre-rotation writing
+straight into that order. The PVQ codebook's V(N,K) table was built per band (9%); now once. The post-filter ran its
+taps with both gains 0 (most CELT frames of noise-like music); it returns as libopus does. De-emphasis decayed into
+subnormals in silence (12% of the hybrid stream); 1e-30 a sample keeps it out, as libopus adds, and a stereo frame's
+two channels share one loop. SILK's LPC synthesis computes SMULWB as one 64-bit product, which is exact (13% of the
+SILK stream). Tried and dropped, no change by perf: stopping the PVQ index's conversion at its last pulse, and
+`[SkipLocalsInit]` on the MDCT. What is left, on the 128 kbit/s stream: the PVQ index's conversion 12% (a branch a
+coordinate), the MDCT's rotations and windowing 10%, band decoding 8%, the FFT 11%; on SILK, synthesis and the
+resampler's interpolation (already about 9 cycles an output sample).
 
 ## AAC
 

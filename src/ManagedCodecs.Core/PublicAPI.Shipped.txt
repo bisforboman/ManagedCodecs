@@ -157,6 +157,8 @@ ManagedCodecs.Packet.Duration.init -> void
 ManagedCodecs.Packet.Equals(ManagedCodecs.Packet other) -> bool
 ManagedCodecs.Packet.IsKeyframe.get -> bool
 ManagedCodecs.Packet.IsKeyframe.init -> void
+ManagedCodecs.Packet.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
+ManagedCodecs.Packet.NewCodecPrivate.init -> void
 ManagedCodecs.Packet.Packet() -> void
 ManagedCodecs.Packet.Packet(int StreamIndex, long Sequence, System.ReadOnlyMemory<byte> Data, bool IsKeyframe, long Dts, long Pts, long Duration, int SkipSamples = 0, bool Discard = false) -> void
 ManagedCodecs.Packet.Pts.get -> long
@@ -180,6 +182,8 @@ ManagedCodecs.PacketInfo.Duration.init -> void
 ManagedCodecs.PacketInfo.Equals(ManagedCodecs.PacketInfo other) -> bool
 ManagedCodecs.PacketInfo.IsKeyframe.get -> bool
 ManagedCodecs.PacketInfo.IsKeyframe.init -> void
+ManagedCodecs.PacketInfo.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
+ManagedCodecs.PacketInfo.NewCodecPrivate.init -> void
 ManagedCodecs.PacketInfo.PacketInfo() -> void
 ManagedCodecs.PacketInfo.PacketInfo(int StreamIndex, long Sequence, int Size, bool IsKeyframe, long Dts, long Pts, long Duration, int SkipSamples = 0, bool Discard = false) -> void
 ManagedCodecs.PacketInfo.Pts.get -> long
@@ -324,6 +328,7 @@ const ManagedCodecs.CodecIds.H264 = "H264" -> string!
 const ManagedCodecs.CodecIds.Mjpeg = "MJPG" -> string!
 const ManagedCodecs.CodecIds.Mp3 = "MP3" -> string!
 const ManagedCodecs.CodecIds.Mpeg4Visual = "MP4V" -> string!
+const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
 const ManagedCodecs.CodecIds.PcmAlaw = "PCM_ALAW" -> string!
 const ManagedCodecs.CodecIds.PcmF32Be = "PCM_F32BE" -> string!
 const ManagedCodecs.CodecIds.PcmF32Le = "PCM_F32LE" -> string!

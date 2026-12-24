@@ -2248,9 +2248,14 @@ straight into that order. The PVQ codebook's V(N,K) table was built per band (9%
 taps with both gains 0 (most CELT frames of noise-like music); it returns as libopus does. De-emphasis decayed into
 subnormals in silence (12% of the hybrid stream); 1e-30 a sample keeps it out, as libopus adds, and a stereo frame's
 two channels share one loop. SILK's LPC synthesis computes SMULWB as one 64-bit product, which is exact (13% of the
-SILK stream). Tried and dropped, no change by perf: stopping the PVQ index's conversion at its last pulse, and
-`[SkipLocalsInit]` on the MDCT. What is left, on the 128 kbit/s stream: the PVQ index's conversion 12% (a branch a
-coordinate), the MDCT's rotations and windowing 10%, band decoding 8%, the FFT 11%; on SILK, synthesis and the
+SILK stream). A second round: the FFT's twiddles stored per factor in the order its butterflies read them (they were
+strided reads across one table) and the MDCT's post-rotation and de-shuffle in one pass, the output the same bits;
+`compare.yml` on GitHub's runners (bench.py's Opus samples, medians of 7 interleaved runs, mcdec's last loop) put CELT
+at 0.942 (x64) and 0.948 (ARM64) of the time before, hybrid at 0.964 and 0.957, SILK unchanged. Tried and dropped, no
+change by perf: stopping the PVQ index's conversion at its last pulse, a branchless sign there, `[SkipLocalsInit]` on
+the MDCT and bounds-check-free mirror loops in it. What is left, on the 128 kbit/s stream after both rounds: the PVQ
+index's conversion 12% (a dependent load and an unpredictable branch a coordinate, as in libopus's), the MDCT's
+rotations and windowing 9%, band decoding 9%, the FFT 10%, per-frame allocations about 3%; on SILK, synthesis and the
 resampler's interpolation (already about 9 cycles an output sample).
 
 ## AAC

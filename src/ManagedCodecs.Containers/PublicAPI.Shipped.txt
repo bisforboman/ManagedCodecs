@@ -75,6 +75,15 @@ ManagedCodecs.Containers.MxfDemuxer.Seek(long pts, int streamIndex) -> void
 ManagedCodecs.Containers.MxfDemuxer.SelectAudio(params int[]! streamIndexes) -> void
 ManagedCodecs.Containers.MxfDemuxer.StartTimecode.get -> ManagedCodecs.Timecode?
 ManagedCodecs.Containers.MxfDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
+ManagedCodecs.Containers.OggDemuxer
+ManagedCodecs.Containers.OggDemuxer.Audio.get -> ManagedCodecs.AudioStreamInfo!
+ManagedCodecs.Containers.OggDemuxer.Dispose() -> void
+ManagedCodecs.Containers.OggDemuxer.OggDemuxer(System.IO.Stream! stream, bool leaveOpen = false) -> void
+ManagedCodecs.Containers.OggDemuxer.ReadPacketInfo() -> System.Collections.Generic.IEnumerable<ManagedCodecs.PacketInfo>!
+ManagedCodecs.Containers.OggDemuxer.ReadPackets() -> System.Collections.Generic.IEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.Seek(long pts, int streamIndex) -> void
+ManagedCodecs.Containers.OggDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
 ManagedCodecs.Containers.WavDemuxer
 ManagedCodecs.Containers.WavDemuxer.Audio.get -> ManagedCodecs.AudioStreamInfo!
 ManagedCodecs.Containers.WavDemuxer.Dispose() -> void
@@ -93,4 +102,5 @@ static ManagedCodecs.Containers.MatroskaDemuxer.Open(string! path) -> ManagedCod
 static ManagedCodecs.Containers.Mp3Demuxer.Open(string! path) -> ManagedCodecs.Containers.Mp3Demuxer!
 static ManagedCodecs.Containers.Mp4Demuxer.Open(string! path) -> ManagedCodecs.Containers.Mp4Demuxer!
 static ManagedCodecs.Containers.MxfDemuxer.Open(string! path) -> ManagedCodecs.Containers.MxfDemuxer!
+static ManagedCodecs.Containers.OggDemuxer.Open(string! path) -> ManagedCodecs.Containers.OggDemuxer!
 static ManagedCodecs.Containers.WavDemuxer.Open(string! path) -> ManagedCodecs.Containers.WavDemuxer!

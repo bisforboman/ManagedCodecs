@@ -248,6 +248,47 @@ public class OpusUnitTests
     }
 
     [Theory]
+    [InlineData(16, 80)]
+    [InlineData(10, 40)]
+    [InlineData(16, 1)]
+    public void SilkSynthesisMatchesTheReference(int order, int length)
+    {
+        // Typical speech values, then the whole range (sums that wrap, outputs that saturate): the same bits either way.
+        var random = new Random((order * 1000) + length);
+        for (int trial = 0; trial < 400; trial++)
+        {
+            bool wide = trial >= 200;
+            var aQ12 = new short[SilkLpc.SilkMaxOrder];
+            for (int j = 0; j < order; j++)
+            {
+                aQ12[j] = wide ? (short)random.Next(short.MinValue, short.MaxValue + 1) : (short)random.Next(-6000, 6000);
+            }
+
+            var history = new int[SilkLpc.SilkMaxOrder + length];
+            var residual = new int[length];
+            for (int i = 0; i < SilkLpc.SilkMaxOrder; i++)
+            {
+                history[i] = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(-1 << 22, 1 << 22);
+            }
+
+            for (int i = 0; i < length; i++)
+            {
+                residual[i] = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(-1 << 20, 1 << 20);
+            }
+
+            int gainQ10 = wide ? random.Next(int.MinValue, int.MaxValue) : random.Next(1 << 10, 1 << 20);
+            var fastState = (int[])history.Clone();
+            var fast = new short[length];
+            SilkLpc.Synthesis(fastState, aQ12, order, residual, fast, gainQ10, length);
+            var referenceState = (int[])history.Clone();
+            var reference = new short[length];
+            SilkLpc.SynthesisReference(referenceState, aQ12, order, residual, reference, gainQ10, length);
+            Assert.Equal(referenceState, fastState);
+            Assert.Equal(reference, fast);
+        }
+    }
+
+    [Theory]
     [InlineData(480)]
     [InlineData(240)]
     [InlineData(120)]

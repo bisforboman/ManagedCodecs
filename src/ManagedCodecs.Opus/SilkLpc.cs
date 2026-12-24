@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using static ManagedCodecs.Opus.SilkMath;
 
 namespace ManagedCodecs.Opus;
@@ -67,6 +69,9 @@ internal sealed class SilkNlsfCodebook
 /// </summary>
 internal static class SilkLpc
 {
+    /// <summary>The largest LPC order (wideband's), the synthesis history's length.</summary>
+    public const int SilkMaxOrder = 16;
+
     /// <summary>The second stage's largest index without its extension.</summary>
     public const int NlsfQuantMaxAmplitude = 4;
 
@@ -430,6 +435,94 @@ internal static class SilkLpc
         int rc0Q31 = -(a[0] << (31 - Qa));
         int rc0Mult1Q30 = (1 << 30) - Smmul(rc0Q31, rc0Q31);
         return Smmul(invGainQ30, rc0Mult1Q30) << 2;
+    }
+
+    /// <summary>
+    /// silk_decode_core's short-term synthesis (RFC 6716 4.2.7.9.2) of <paramref name="length"/> samples: each the
+    /// <paramref name="residual"/> (Q14) plus the prediction by <paramref name="aQ12"/> from the <paramref name="order"/>
+    /// before it, into <paramref name="sLpc"/> after its <see cref="SilkMaxOrder"/> of history, and scaled by
+    /// <paramref name="gainQ10"/> into <paramref name="xq"/>. SMULWB(a, b) is floor(a (short)b / 2^16), so here one 64-bit
+    /// product and a shift, and the taps' sum wraps, so it is exact in any order: the same bits as
+    /// <see cref="SynthesisReference"/>, the macros as the RFC's code writes them, which the tests compare it with.
+    /// </summary>
+    public static void Synthesis(Span<int> sLpc, ReadOnlySpan<short> aQ12, int order, ReadOnlySpan<int> residual, Span<short> xq, int gainQ10, int length)
+    {
+        if ((order != 16 && order != 10) || sLpc.Length < SilkMaxOrder + length || residual.Length < length || xq.Length < length)
+        {
+            SynthesisReference(sLpc, aQ12, order, residual, xq, gainQ10, length);
+            return;
+        }
+
+        // Tap j reads history h[order - 1 - j] (h the order samples before this one): a ref to the first, offsets up.
+        long a0 = aQ12[0];
+        long a1 = aQ12[1];
+        long a2 = aQ12[2];
+        long a3 = aQ12[3];
+        long a4 = aQ12[4];
+        long a5 = aQ12[5];
+        long a6 = aQ12[6];
+        long a7 = aQ12[7];
+        long a8 = aQ12[8];
+        long a9 = aQ12[9];
+        ref int s = ref MemoryMarshal.GetReference(sLpc);
+        if (order == 16)
+        {
+            long a10 = aQ12[10];
+            long a11 = aQ12[11];
+            long a12 = aQ12[12];
+            long a13 = aQ12[13];
+            long a14 = aQ12[14];
+            long a15 = aQ12[15];
+            for (int i = 0; i < length; i++)
+            {
+                ref int h = ref Unsafe.Add(ref s, i);
+                int pred = 8
+                    + (int)((Unsafe.Add(ref h, 15) * a0) >> 16) + (int)((Unsafe.Add(ref h, 14) * a1) >> 16)
+                    + (int)((Unsafe.Add(ref h, 13) * a2) >> 16) + (int)((Unsafe.Add(ref h, 12) * a3) >> 16)
+                    + (int)((Unsafe.Add(ref h, 11) * a4) >> 16) + (int)((Unsafe.Add(ref h, 10) * a5) >> 16)
+                    + (int)((Unsafe.Add(ref h, 9) * a6) >> 16) + (int)((Unsafe.Add(ref h, 8) * a7) >> 16)
+                    + (int)((Unsafe.Add(ref h, 7) * a8) >> 16) + (int)((Unsafe.Add(ref h, 6) * a9) >> 16)
+                    + (int)((Unsafe.Add(ref h, 5) * a10) >> 16) + (int)((Unsafe.Add(ref h, 4) * a11) >> 16)
+                    + (int)((Unsafe.Add(ref h, 3) * a12) >> 16) + (int)((Unsafe.Add(ref h, 2) * a13) >> 16)
+                    + (int)((Unsafe.Add(ref h, 1) * a14) >> 16) + (int)((h * a15) >> 16);
+                int y = residual[i] + (pred << 4);
+                Unsafe.Add(ref h, 16) = y;
+                xq[i] = (short)Sat16(RshiftRound(Smulww(y, gainQ10), 8));
+            }
+        }
+        else
+        {
+            for (int i = 0; i < length; i++)
+            {
+                // The order-10 history starts 6 into the 16.
+                ref int h = ref Unsafe.Add(ref s, i + 6);
+                int pred = 5
+                    + (int)((Unsafe.Add(ref h, 9) * a0) >> 16) + (int)((Unsafe.Add(ref h, 8) * a1) >> 16)
+                    + (int)((Unsafe.Add(ref h, 7) * a2) >> 16) + (int)((Unsafe.Add(ref h, 6) * a3) >> 16)
+                    + (int)((Unsafe.Add(ref h, 5) * a4) >> 16) + (int)((Unsafe.Add(ref h, 4) * a5) >> 16)
+                    + (int)((Unsafe.Add(ref h, 3) * a6) >> 16) + (int)((Unsafe.Add(ref h, 2) * a7) >> 16)
+                    + (int)((Unsafe.Add(ref h, 1) * a8) >> 16) + (int)((h * a9) >> 16);
+                int y = residual[i] + (pred << 4);
+                Unsafe.Add(ref h, 10) = y;
+                xq[i] = (short)Sat16(RshiftRound(Smulww(y, gainQ10), 8));
+            }
+        }
+    }
+
+    /// <summary><see cref="Synthesis"/> as the RFC's code writes it: SMLAWB tap by tap, from the newest sample back.</summary>
+    public static void SynthesisReference(Span<int> sLpc, ReadOnlySpan<short> aQ12, int order, ReadOnlySpan<int> residual, Span<short> xq, int gainQ10, int length)
+    {
+        for (int i = 0; i < length; i++)
+        {
+            int lpcPredQ10 = order >> 1;
+            for (int j = 0; j < order; j++)
+            {
+                lpcPredQ10 = Smlawb(lpcPredQ10, sLpc[SilkMaxOrder + i - j - 1], aQ12[j]);
+            }
+
+            sLpc[SilkMaxOrder + i] = residual[i] + (lpcPredQ10 << 4);
+            xq[i] = (short)Sat16(RshiftRound(Smulww(sLpc[SilkMaxOrder + i], gainQ10), 8));
+        }
     }
 
     /// <summary>

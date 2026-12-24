@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
 namespace ManagedCodecs.Opus;
 
 /// <summary>
@@ -77,22 +80,20 @@ internal sealed class CeltMdct
 
         _fft.Transform(f);
 
-        // Post-rotation: z e^(2 pi i (k + 1/8) / N).
+        // Post-rotation, z e^(2 pi i (k + 1/8) / N), and the middle of the window de-shuffled in the same pass: point i's
+        // real part (negated) to 2i, its imaginary part to N/2 - 1 - 2i.
+        ref float pf = ref MemoryMarshal.GetReference(f);
+        ref float pf2 = ref MemoryMarshal.GetReference(f2);
+        ref float cos = ref MemoryMarshal.GetArrayDataReference(_cos);
+        ref float sin = ref MemoryMarshal.GetArrayDataReference(_sin);
         for (int i = 0; i < n4; i++)
         {
-            float re = f[2 * i];
-            float im = f[(2 * i) + 1];
-            float c = _cos[i];
-            float s = _sin[i];
-            f[2 * i] = (re * c) - (im * s);
-            f[(2 * i) + 1] = (im * c) + (re * s);
-        }
-
-        // De-shuffle the middle of the window.
-        for (int i = 0; i < n4; i++)
-        {
-            f2[2 * i] = -f[2 * i];
-            f2[(2 * i) + 1] = f[n2 - 1 - (2 * i)];
+            float re = Unsafe.Add(ref pf, 2 * i);
+            float im = Unsafe.Add(ref pf, (2 * i) + 1);
+            float c = Unsafe.Add(ref cos, i);
+            float s = Unsafe.Add(ref sin, i);
+            Unsafe.Add(ref pf2, 2 * i) = -((re * c) - (im * s));
+            Unsafe.Add(ref pf2, n2 - 1 - (2 * i)) = (im * c) + (re * s);
         }
 
         // Mirror on both sides for TDAC, the overlap windowed.

@@ -1,3 +1,6 @@
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
 namespace ManagedCodecs.Opus;
 
 /// <summary>
@@ -19,23 +22,15 @@ internal sealed class CeltFft
     private static readonly float Sin25 = (float)ExactMath.SinPi(4, 5);
 
     private readonly int _size;
-    private readonly float[] _cos;
-    private readonly float[] _sin;
     private readonly int[] _factors;
+
+    // Each factor's twiddles in the order its butterflies read them: for each k, W^(r k) for r = 1 .. p - 1 as cos, sin.
+    private readonly float[][] _twiddles;
     private readonly int[] _position;
 
     private CeltFft(int size)
     {
         _size = size;
-        _cos = new float[size];
-        _sin = new float[size];
-        for (int k = 0; k < size; k++)
-        {
-            // e^(2 pi i k / M): cos and sin of pi 2k / M, exact on every runtime.
-            _cos[k] = (float)ExactMath.CosPi(2 * k, size);
-            _sin[k] = (float)ExactMath.SinPi(2 * k, size);
-        }
-
         var factors = new List<int>();
         int n = size;
         foreach (int p in new[] { 4, 2, 3, 5 })
@@ -55,6 +50,30 @@ internal sealed class CeltFft
         _factors = [.. factors];
         _position = new int[size];
         Place(0, 1, 0, size, 0);
+
+        // W = e^(2 pi i / m) of the factor's combined size m = p q: W^(r k) = e^(2 pi i r k (size / m) / size), its
+        // cos and sin exact on every runtime.
+        _twiddles = new float[_factors.Length][];
+        int m = 1;
+        for (int f = _factors.Length - 1; f >= 0; f--)
+        {
+            int p = _factors[f];
+            int q = m;
+            m *= p;
+            int scale = size / m;
+            var table = new float[2 * (p - 1) * q];
+            for (int k = 0; k < q; k++)
+            {
+                for (int r = 1; r < p; r++)
+                {
+                    int t = r * k * scale;
+                    table[2 * (((p - 1) * k) + r - 1)] = (float)ExactMath.CosPi(2 * t, size);
+                    table[(2 * (((p - 1) * k) + r - 1)) + 1] = (float)ExactMath.SinPi(2 * t, size);
+                }
+            }
+
+            _twiddles[f] = table;
+        }
     }
 
     /// <summary>
@@ -118,29 +137,35 @@ internal sealed class CeltFft
     /// </summary>
     public void Transform(Span<float> data)
     {
+        if (data.Length < 2 * _size)
+        {
+            throw new ArgumentException("Too few points for the transform.", nameof(data));
+        }
+
+        ref float x = ref MemoryMarshal.GetReference(data);
         int m = 1;
         for (int f = _factors.Length - 1; f >= 0; f--)
         {
             int p = _factors[f];
             int q = m;
             m *= p;
-            int scale = _size / m;
+            ref float w = ref MemoryMarshal.GetArrayDataReference(_twiddles[f]);
             for (int g = 0; g < _size; g += m)
             {
-                var group = data.Slice(2 * g, 2 * m);
+                ref float group = ref Unsafe.Add(ref x, 2 * g);
                 switch (p)
                 {
                     case 2:
-                        Radix2(group, q, scale);
+                        Radix2(ref group, ref w, q);
                         break;
                     case 3:
-                        Radix3(group, q, scale);
+                        Radix3(ref group, ref w, q);
                         break;
                     case 4:
-                        Radix4(group, q, scale);
+                        Radix4(ref group, ref w, q);
                         break;
                     default:
-                        Radix5(group, q, scale);
+                        Radix5(ref group, ref w, q);
                         break;
                 }
             }
@@ -163,82 +188,76 @@ internal sealed class CeltFft
         }
     }
 
-    private void Radix2(Span<float> x, int q, int scale)
+    private static void Rotate(ref float x, ref float w, out float re, out float im)
     {
-        var cos = _cos;
-        var sin = _sin;
+        float c = w;
+        float s = Unsafe.Add(ref w, 1);
+        float xr = x;
+        float xi = Unsafe.Add(ref x, 1);
+        re = (xr * c) - (xi * s);
+        im = (xr * s) + (xi * c);
+    }
+
+    private static void Radix2(ref float x, ref float w, int q)
+    {
         for (int k = 0; k < q; k++)
         {
-            int t = k * scale;
-            int a = 2 * k;
-            int b = 2 * (k + q);
-            float re = (x[b] * cos[t]) - (x[b + 1] * sin[t]);
-            float im = (x[b] * sin[t]) + (x[b + 1] * cos[t]);
-            float re0 = x[a];
-            float im0 = x[a + 1];
-            x[a] = re0 + re;
-            x[a + 1] = im0 + im;
-            x[b] = re0 - re;
-            x[b + 1] = im0 - im;
+            ref float a = ref Unsafe.Add(ref x, 2 * k);
+            ref float b = ref Unsafe.Add(ref x, 2 * (k + q));
+            Rotate(ref b, ref Unsafe.Add(ref w, 2 * k), out float re, out float im);
+            float re0 = a;
+            float im0 = Unsafe.Add(ref a, 1);
+            a = re0 + re;
+            Unsafe.Add(ref a, 1) = im0 + im;
+            b = re0 - re;
+            Unsafe.Add(ref b, 1) = im0 - im;
         }
     }
 
     // W_3 = -1/2 + i sqrt(3)/2: out1,2 = x0 - (x1 + x2)/2 +- i sqrt(3)/2 (x1 - x2).
-    private void Radix3(Span<float> x, int q, int scale)
+    private static void Radix3(ref float x, ref float w, int q)
     {
-        var cos = _cos;
-        var sin = _sin;
         float s3 = Sin3;
         for (int k = 0; k < q; k++)
         {
-            int i0 = 2 * k;
-            int i1 = 2 * (k + q);
-            int i2 = 2 * (k + (2 * q));
-            int t1 = k * scale;
-            int t2 = 2 * t1;
-            float r1 = (x[i1] * cos[t1]) - (x[i1 + 1] * sin[t1]);
-            float m1 = (x[i1] * sin[t1]) + (x[i1 + 1] * cos[t1]);
-            float r2 = (x[i2] * cos[t2]) - (x[i2 + 1] * sin[t2]);
-            float m2 = (x[i2] * sin[t2]) + (x[i2 + 1] * cos[t2]);
+            ref float x0 = ref Unsafe.Add(ref x, 2 * k);
+            ref float x1 = ref Unsafe.Add(ref x, 2 * (k + q));
+            ref float x2 = ref Unsafe.Add(ref x, 2 * (k + (2 * q)));
+            ref float wk = ref Unsafe.Add(ref w, 4 * k);
+            Rotate(ref x1, ref wk, out float r1, out float m1);
+            Rotate(ref x2, ref Unsafe.Add(ref wk, 2), out float r2, out float m2);
             float sr = r1 + r2;
             float si = m1 + m2;
             float dr = s3 * (r1 - r2);
             float di = s3 * (m1 - m2);
-            float r0 = x[i0];
-            float m0 = x[i0 + 1];
+            float r0 = x0;
+            float m0 = Unsafe.Add(ref x0, 1);
             float hr = r0 - (0.5f * sr);
             float hi = m0 - (0.5f * si);
-            x[i0] = r0 + sr;
-            x[i0 + 1] = m0 + si;
-            x[i1] = hr - di;
-            x[i1 + 1] = hi + dr;
-            x[i2] = hr + di;
-            x[i2 + 1] = hi - dr;
+            x0 = r0 + sr;
+            Unsafe.Add(ref x0, 1) = m0 + si;
+            x1 = hr - di;
+            Unsafe.Add(ref x1, 1) = hi + dr;
+            x2 = hr + di;
+            Unsafe.Add(ref x2, 1) = hi - dr;
         }
     }
 
     // W_4 = i: out0,2 = (x0 + x2) +- (x1 + x3), out1,3 = (x0 - x2) +- i (x1 - x3).
-    private void Radix4(Span<float> x, int q, int scale)
+    private static void Radix4(ref float x, ref float w, int q)
     {
-        var cos = _cos;
-        var sin = _sin;
         for (int k = 0; k < q; k++)
         {
-            int i0 = 2 * k;
-            int i1 = 2 * (k + q);
-            int i2 = 2 * (k + (2 * q));
-            int i3 = 2 * (k + (3 * q));
-            int t1 = k * scale;
-            int t2 = 2 * t1;
-            int t3 = 3 * t1;
-            float r0 = x[i0];
-            float m0 = x[i0 + 1];
-            float r1 = (x[i1] * cos[t1]) - (x[i1 + 1] * sin[t1]);
-            float m1 = (x[i1] * sin[t1]) + (x[i1 + 1] * cos[t1]);
-            float r2 = (x[i2] * cos[t2]) - (x[i2 + 1] * sin[t2]);
-            float m2 = (x[i2] * sin[t2]) + (x[i2 + 1] * cos[t2]);
-            float r3 = (x[i3] * cos[t3]) - (x[i3 + 1] * sin[t3]);
-            float m3 = (x[i3] * sin[t3]) + (x[i3 + 1] * cos[t3]);
+            ref float x0 = ref Unsafe.Add(ref x, 2 * k);
+            ref float x1 = ref Unsafe.Add(ref x, 2 * (k + q));
+            ref float x2 = ref Unsafe.Add(ref x, 2 * (k + (2 * q)));
+            ref float x3 = ref Unsafe.Add(ref x, 2 * (k + (3 * q)));
+            ref float wk = ref Unsafe.Add(ref w, 6 * k);
+            float r0 = x0;
+            float m0 = Unsafe.Add(ref x0, 1);
+            Rotate(ref x1, ref wk, out float r1, out float m1);
+            Rotate(ref x2, ref Unsafe.Add(ref wk, 2), out float r2, out float m2);
+            Rotate(ref x3, ref Unsafe.Add(ref wk, 4), out float r3, out float m3);
             float sr02 = r0 + r2;
             float si02 = m0 + m2;
             float dr02 = r0 - r2;
@@ -247,46 +266,37 @@ internal sealed class CeltFft
             float si13 = m1 + m3;
             float dr13 = r1 - r3;
             float di13 = m1 - m3;
-            x[i0] = sr02 + sr13;
-            x[i0 + 1] = si02 + si13;
-            x[i2] = sr02 - sr13;
-            x[i2 + 1] = si02 - si13;
-            x[i1] = dr02 - di13;
-            x[i1 + 1] = di02 + dr13;
-            x[i3] = dr02 + di13;
-            x[i3 + 1] = di02 - dr13;
+            x0 = sr02 + sr13;
+            Unsafe.Add(ref x0, 1) = si02 + si13;
+            x2 = sr02 - sr13;
+            Unsafe.Add(ref x2, 1) = si02 - si13;
+            x1 = dr02 - di13;
+            Unsafe.Add(ref x1, 1) = di02 + dr13;
+            x3 = dr02 + di13;
+            Unsafe.Add(ref x3, 1) = di02 - dr13;
         }
     }
 
     // With a = x1 + x4, b = x1 - x4, c = x2 + x3, d = x2 - x3 and W_5 = c1 + i s1, W_5^2 = c2 + i s2:
     // out1,4 = x0 + c1 a + c2 c +- i (s1 b + s2 d), out2,3 = x0 + c2 a + c1 c +- i (s2 b - s1 d).
-    private void Radix5(Span<float> x, int q, int scale)
+    private static void Radix5(ref float x, ref float w, int q)
     {
-        var cos = _cos;
-        var sin = _sin;
         float c1 = Cos5;
         float s1 = Sin5;
         float c2 = Cos25;
         float s2 = Sin25;
         for (int k = 0; k < q; k++)
         {
-            int i0 = 2 * k;
-            int i1 = 2 * (k + q);
-            int i2 = 2 * (k + (2 * q));
-            int i3 = 2 * (k + (3 * q));
-            int i4 = 2 * (k + (4 * q));
-            int t1 = k * scale;
-            int t2 = 2 * t1;
-            int t3 = 3 * t1;
-            int t4 = 4 * t1;
-            float r1 = (x[i1] * cos[t1]) - (x[i1 + 1] * sin[t1]);
-            float m1 = (x[i1] * sin[t1]) + (x[i1 + 1] * cos[t1]);
-            float r2 = (x[i2] * cos[t2]) - (x[i2 + 1] * sin[t2]);
-            float m2 = (x[i2] * sin[t2]) + (x[i2 + 1] * cos[t2]);
-            float r3 = (x[i3] * cos[t3]) - (x[i3 + 1] * sin[t3]);
-            float m3 = (x[i3] * sin[t3]) + (x[i3 + 1] * cos[t3]);
-            float r4 = (x[i4] * cos[t4]) - (x[i4 + 1] * sin[t4]);
-            float m4 = (x[i4] * sin[t4]) + (x[i4 + 1] * cos[t4]);
+            ref float x0 = ref Unsafe.Add(ref x, 2 * k);
+            ref float x1 = ref Unsafe.Add(ref x, 2 * (k + q));
+            ref float x2 = ref Unsafe.Add(ref x, 2 * (k + (2 * q)));
+            ref float x3 = ref Unsafe.Add(ref x, 2 * (k + (3 * q)));
+            ref float x4 = ref Unsafe.Add(ref x, 2 * (k + (4 * q)));
+            ref float wk = ref Unsafe.Add(ref w, 8 * k);
+            Rotate(ref x1, ref wk, out float r1, out float m1);
+            Rotate(ref x2, ref Unsafe.Add(ref wk, 2), out float r2, out float m2);
+            Rotate(ref x3, ref Unsafe.Add(ref wk, 4), out float r3, out float m3);
+            Rotate(ref x4, ref Unsafe.Add(ref wk, 6), out float r4, out float m4);
             float ar = r1 + r4;
             float ai = m1 + m4;
             float br = r1 - r4;
@@ -295,8 +305,8 @@ internal sealed class CeltFft
             float ci = m2 + m3;
             float dr = r2 - r3;
             float di = m2 - m3;
-            float r0 = x[i0];
-            float m0 = x[i0 + 1];
+            float r0 = x0;
+            float m0 = Unsafe.Add(ref x0, 1);
             float pr1 = r0 + (c1 * ar) + (c2 * cr);
             float pi1 = m0 + (c1 * ai) + (c2 * ci);
             float qr1 = (s1 * br) + (s2 * dr);
@@ -305,16 +315,16 @@ internal sealed class CeltFft
             float pi2 = m0 + (c2 * ai) + (c1 * ci);
             float qr2 = (s2 * br) - (s1 * dr);
             float qi2 = (s2 * bi) - (s1 * di);
-            x[i0] = r0 + ar + cr;
-            x[i0 + 1] = m0 + ai + ci;
-            x[i1] = pr1 - qi1;
-            x[i1 + 1] = pi1 + qr1;
-            x[i4] = pr1 + qi1;
-            x[i4 + 1] = pi1 - qr1;
-            x[i2] = pr2 - qi2;
-            x[i2 + 1] = pi2 + qr2;
-            x[i3] = pr2 + qi2;
-            x[i3 + 1] = pi2 - qr2;
+            x0 = r0 + ar + cr;
+            Unsafe.Add(ref x0, 1) = m0 + ai + ci;
+            x1 = pr1 - qi1;
+            Unsafe.Add(ref x1, 1) = pi1 + qr1;
+            x4 = pr1 + qi1;
+            Unsafe.Add(ref x4, 1) = pi1 - qr1;
+            x2 = pr2 - qi2;
+            Unsafe.Add(ref x2, 1) = pi2 + qr2;
+            x3 = pr2 + qi2;
+            Unsafe.Add(ref x3, 1) = pi2 - qr2;
         }
     }
 }

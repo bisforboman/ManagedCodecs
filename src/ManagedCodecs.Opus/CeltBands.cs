@@ -278,29 +278,44 @@ internal ref struct CeltBands
         return v;
     }
 
+    /// <summary>The most pulses a band gets (bits2pulses' largest pseudo-pulse index, 40: 128) and the widest band (22 bins at LM 3).</summary>
+    public const int MaxPulses = 128;
+
+    /// <summary>The widest band's dimensions.</summary>
+    public const int MaxDimensions = 176;
+
+    /// <summary>
+    /// V(N,K) for N up to <see cref="MaxDimensions"/> and K up to <see cref="MaxPulses"/>, row N holding each K whose V(N,K)
+    /// fits 32 bits (the only codebooks a stream may use): the recurrence of <see cref="CodebookSizes"/>, made once rather
+    /// than for every band. V grows in both N and K, so every entry a codebook's conversion reads is in its row.
+    /// </summary>
+    public static readonly uint[][] CodebookRows = MakeCodebookRows();
+
     /// <summary>decode_pulses (4.3.4.2): a uniform index in [0, V(N,K)) and the vector of K pulses it stands for.</summary>
     public static void DecodePulses(ref RangeDecoder dec, scoped Span<int> y, int n, int k)
     {
-        var v = CodebookSizes(n, k);
-        int w = k + 1;
-        ulong total = v[(n * w) + k];
-        if (total > uint.MaxValue)
+        if ((uint)n > MaxDimensions || (uint)k > MaxPulses)
+        {
+            throw new ArgumentOutOfRangeException(nameof(n), $"CELT has no codebook of {k} pulses in {n} dimensions.");
+        }
+
+        var row = CodebookRows[n];
+        if (k >= row.Length)
         {
             throw new InvalidDataException($"A CELT codebook of {k} pulses in {n} dimensions doesn't fit 32 bits (RFC 6716 4.3.4.2).");
         }
 
-        ulong i = dec.DecodeUint((uint)total);
-        IndexToPulses(i, y, n, k, v);
+        ulong i = dec.DecodeUint(row[k]);
+        IndexToPulses(i, y, n, k, CodebookRows);
     }
 
-    /// <summary>4.3.4.2's conversion of index <paramref name="i"/> to a vector, given the V(N,K) table.</summary>
-    public static void IndexToPulses(ulong i, Span<int> y, int n, int k, ulong[] v)
+    /// <summary>4.3.4.2's conversion of index <paramref name="i"/> to a vector, given the V(N,K) rows.</summary>
+    public static void IndexToPulses(ulong i, Span<int> y, int n, int k, uint[][] v)
     {
-        int w = k + 1;
         for (int j = 0; j < n; j++)
         {
-            ulong vRest = v[((n - j - 1) * w) + k];
-            ulong p = (vRest + v[((n - j) * w) + k]) / 2;
+            var rest = v[n - j - 1];
+            ulong p = ((ulong)rest[k] + v[n - j][k]) / 2;
             int sign = 1;
             if (i >= p)
             {
@@ -309,16 +324,42 @@ internal ref struct CeltBands
             }
 
             int k0 = k;
-            p -= v[((n - j - 1) * w) + k];
+            p -= rest[k];
             while (p > i)
             {
                 k--;
-                p -= v[((n - j - 1) * w) + k];
+                p -= rest[k];
             }
 
             y[j] = sign * (k0 - k);
             i -= p;
         }
+    }
+
+    private static uint[][] MakeCodebookRows()
+    {
+        var rows = new uint[MaxDimensions + 1][];
+        rows[0] = new uint[MaxPulses + 1];
+        rows[0][0] = 1; // V(0,0); V(0,K) = 0 for K > 0
+        for (int n = 1; n <= MaxDimensions; n++)
+        {
+            var above = rows[n - 1];
+            var row = new List<uint> { 1 }; // V(N,0)
+            for (int k = 1; k < above.Length; k++)
+            {
+                ulong value = (ulong)above[k] + row[k - 1] + above[k - 1];
+                if (value > uint.MaxValue)
+                {
+                    break;
+                }
+
+                row.Add((uint)value);
+            }
+
+            rows[n] = [.. row];
+        }
+
+        return rows;
     }
 
     /// <summary>haar1: a Haar step on pairs of coefficients <paramref name="stride"/> apart.</summary>

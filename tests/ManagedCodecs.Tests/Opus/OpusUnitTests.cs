@@ -207,6 +207,28 @@ public class OpusUnitTests
         Assert.Equal(18UL, v[(3 * 3) + 2]); // V(3,2)
     }
 
+    [Fact]
+    public void TheCodebookRowsHoldEverySizeThatFits32Bits()
+    {
+        // The recurrence's own table against the rows: equal in each row, and the first V past a row's end over 32 bits
+        // (a sum of three below 2^32, so not yet wrapped around). V grows in K, so the rest are larger still.
+        int w = CeltBands.MaxPulses + 1;
+        var v = CeltBands.CodebookSizes(CeltBands.MaxDimensions, CeltBands.MaxPulses);
+        for (int n = 0; n <= CeltBands.MaxDimensions; n++)
+        {
+            var row = CeltBands.CodebookRows[n];
+            for (int k = 0; k < row.Length; k++)
+            {
+                Assert.Equal(v[(n * w) + k], row[k]);
+            }
+
+            if (row.Length <= CeltBands.MaxPulses)
+            {
+                Assert.True(v[(n * w) + row.Length] > uint.MaxValue, $"V({n},{row.Length}) fits 32 bits but isn't in its row.");
+            }
+        }
+    }
+
     [Theory]
     [InlineData(2, 3)]
     [InlineData(3, 2)]
@@ -214,13 +236,12 @@ public class OpusUnitTests
     [InlineData(5, 3)]
     public void EveryIndexGivesADistinctVectorOfKPulses(int n, int k)
     {
-        var v = CeltBands.CodebookSizes(n, k);
-        ulong count = v[(n * (k + 1)) + k];
+        ulong count = CeltBands.CodebookRows[n][k];
         var seen = new HashSet<string>();
         var y = new int[n];
         for (ulong i = 0; i < count; i++)
         {
-            CeltBands.IndexToPulses(i, y, n, k, v);
+            CeltBands.IndexToPulses(i, y, n, k, CeltBands.CodebookRows);
             Assert.Equal(k, y.Sum(Math.Abs));
             Assert.True(seen.Add(string.Join(",", y)), $"Index {i} repeats a vector.");
         }

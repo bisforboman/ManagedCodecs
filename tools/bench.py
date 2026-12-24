@@ -49,6 +49,10 @@ SAMPLES = [
     ("heaac/heaac-5.1.mp4", 100, "HE-AAC, 5.1"),
     ("heaac/heaacv2-stereo.mp4", 100, "HE-AAC v2: parametric stereo"),
     ("mp3-joint.mp4", 100, "MP3, joint stereo (mid/side), VBR"),
+    ("opus-celt-stereo.webm", 300, "Opus CELT, stereo, 96 kbit/s"),
+    ("opus-hybrid-fb.webm", 150, "Opus hybrid, then CELT, fullband stereo, 24 kbit/s"),
+    ("opus-silk-wb-stereo.webm", 150, "Opus SILK, wideband stereo"),
+    ("opus-silk-nb.webm", 150, "Opus SILK, narrowband mono"),
 ]
 
 THREADS_SAMPLE = ("h264-bench-720p.mp4", 10)
@@ -205,7 +209,7 @@ def main():
     m = record["machine"]
     lines.append("")
     lines.append(f"{m['cpus']} CPUs ({m['cpu']}, {m['arch']}), FFmpeg {record['ffmpeg']}, .NET SDK {record['dotnet']}; "
-                 f"medians of {args.runs} interleaved runs, wall time per decoded frame (AAC frames 1024 samples, HE-AAC 2048): the "
+                 f"medians of {args.runs} interleaved runs, wall time per decoded frame (AAC frames 1024 samples, HE-AAC 2048, Opus packets 20 ms): the "
                  f"whole process, and \"steady\" mcdec's last loop alone, without .NET's startup and JIT.")
     report = "\n".join(lines) + "\n"
     print(report)

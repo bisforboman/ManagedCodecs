@@ -2257,10 +2257,16 @@ the MDCT and bounds-check-free mirror loops in it. A third: a packet's working b
 MDCT output, SILK's samples, the interleaved output) kept by the decoder and cleared for each use rather than
 allocated, and a mode switch's fade buffers allocated only at a switch: a stereo packet allocates 7.9 kB (the frame it
 returns) instead of 37 to 48 kB, and on a 4-core cloud VM (6 pairs interleaved, medians) CELT took 0.93 of the time,
-hybrid 0.94 and SILK stereo 0.93, the allocator's and collector's share. What is left, on the 128 kbit/s stream: the
-PVQ index's conversion 12% (a dependent load and an unpredictable branch a coordinate, as in libopus's), the MDCT's
-rotations and windowing 9%, band decoding 9%, the FFT 10%; on SILK, synthesis and the resampler's interpolation
-(already about 9 cycles an output sample).
+hybrid 0.94 and SILK stereo 0.93, the allocator's and collector's share. A fourth: Vector128 where it is
+accelerated, every lane computing the scalar expressions without fused multiply-adds, so the same bits (tests compare
+the two on random input, wide values included): the FFT's radix-2, 3 and 4 butterflies two consecutive k at a time
+(two complex points of a row fill a vector; radix 5 runs at q = 1, with nothing to pair), the MDCT's post-rotation
+two points at a time, front and back paired so that each pair's results fill the other's odd slots; and the window's
+two plain mirror loops, which run in the same direction, as copies. By perf's shares the MDCT and FFT went from about
+22% of a CELT frame to 15.5%. What is left, on the 128 kbit/s stream: the PVQ index's conversion 12% (a dependent load
+and an unpredictable branch a coordinate, as in libopus's), band decoding 9%, the MDCT's pre-rotation (a scatter into
+the FFT's order) about 5%, radix 5 3.5%; on SILK, synthesis and the resampler's interpolation (already about 9 cycles
+an output sample).
 
 ## AAC
 

@@ -1,5 +1,8 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
+#if NET
+using System.Runtime.Intrinsics;
+#endif
 
 namespace ManagedCodecs.Opus;
 
@@ -8,7 +11,9 @@ namespace ManagedCodecs.Opus;
 /// sizes CELT uses (480, 240, 120, 60: 2^a 3 5). Mixed radix, decimation in time, iterative: the points are put in
 /// digit-reversed order (<see cref="Position"/>), then each factor's butterflies run over them in place, the last factor
 /// first. <see cref="Reference"/> is the definition, which the tests compare it with on random input (CLAUDE.md, Core
-/// idea).
+/// idea). Where Vector128 is accelerated, the radix-2, 3 and 4 butterflies take two consecutive k at once (two complex
+/// points of a row fill a vector), each lane computing the scalar expressions as written, without fused multiply-adds:
+/// the same bits, which a test checks.
 /// </summary>
 internal sealed class CeltFft
 {
@@ -26,6 +31,10 @@ internal sealed class CeltFft
 
     // Each factor's twiddles in the order its butterflies read them: for each k, W^(r k) for r = 1 .. p - 1 as cos, sin.
     private readonly float[][] _twiddles;
+
+    // The same twiddles for the vector butterflies, for each pair of k (k, k + 1) and each r: cos(k), cos(k), cos(k + 1),
+    // cos(k + 1), then -sin(k), sin(k), -sin(k + 1), sin(k + 1). Empty for a factor whose q is 1.
+    private readonly float[][] _pairTwiddles;
     private readonly int[] _position;
 
     private CeltFft(int size)
@@ -54,6 +63,7 @@ internal sealed class CeltFft
         // W = e^(2 pi i / m) of the factor's combined size m = p q: W^(r k) = e^(2 pi i r k (size / m) / size), its
         // cos and sin exact on every runtime.
         _twiddles = new float[_factors.Length][];
+        _pairTwiddles = new float[_factors.Length][];
         int m = 1;
         for (int f = _factors.Length - 1; f >= 0; f--)
         {
@@ -73,6 +83,24 @@ internal sealed class CeltFft
             }
 
             _twiddles[f] = table;
+            var pairs = new float[8 * (p - 1) * (q / 2)];
+            for (int j = 0; j < q / 2; j++)
+            {
+                for (int r = 1; r < p; r++)
+                {
+                    int at = 8 * (((p - 1) * j) + r - 1);
+                    for (int h = 0; h < 2; h++)
+                    {
+                        int t = 2 * (((p - 1) * ((2 * j) + h)) + r - 1);
+                        pairs[at + (2 * h)] = table[t];
+                        pairs[at + (2 * h) + 1] = table[t];
+                        pairs[at + 4 + (2 * h)] = -table[t + 1];
+                        pairs[at + 4 + (2 * h) + 1] = table[t + 1];
+                    }
+                }
+            }
+
+            _pairTwiddles[f] = pairs;
         }
     }
 
@@ -135,8 +163,16 @@ internal sealed class CeltFft
     /// The butterflies, in place on points already in <see cref="Position"/>'s order: for each factor p from the last,
     /// groups of p sub-transforms of q points combined into p q, out[k + q s] = sum_r W^(r k) W_p^(r s) sub_r[k].
     /// </summary>
-    public void Transform(Span<float> data)
+    public void Transform(Span<float> data) => Transform(data, vector: true);
+
+    /// <summary><see cref="Transform(Span{float})"/>, with the vector butterflies only if <paramref name="vector"/> (and accelerated).</summary>
+    public void Transform(Span<float> data, bool vector)
     {
+#if NET
+        vector &= Vector128.IsHardwareAccelerated;
+#else
+        vector = false;
+#endif
         if (data.Length < 2 * _size)
         {
             throw new ArgumentException("Too few points for the transform.", nameof(data));
@@ -150,19 +186,42 @@ internal sealed class CeltFft
             int q = m;
             m *= p;
             ref float w = ref MemoryMarshal.GetArrayDataReference(_twiddles[f]);
+#if NET
+            ref float pw = ref MemoryMarshal.GetArrayDataReference(_pairTwiddles[f]);
+#endif
+
+            // The first k the scalar butterflies take: past the pairs the vector ones did.
+            int from = vector && p != 5 ? q & ~1 : 0;
             for (int g = 0; g < _size; g += m)
             {
                 ref float group = ref Unsafe.Add(ref x, 2 * g);
+#if NET
+                if (from != 0)
+                {
+                    switch (p)
+                    {
+                        case 2:
+                            Radix2Pairs(ref group, ref pw, q);
+                            break;
+                        case 3:
+                            Radix3Pairs(ref group, ref pw, q);
+                            break;
+                        default:
+                            Radix4Pairs(ref group, ref pw, q);
+                            break;
+                    }
+                }
+#endif
                 switch (p)
                 {
                     case 2:
-                        Radix2(ref group, ref w, q);
+                        Radix2(ref group, ref w, q, from);
                         break;
                     case 3:
-                        Radix3(ref group, ref w, q);
+                        Radix3(ref group, ref w, q, from);
                         break;
                     case 4:
-                        Radix4(ref group, ref w, q);
+                        Radix4(ref group, ref w, q, from);
                         break;
                     default:
                         Radix5(ref group, ref w, q);
@@ -198,9 +257,9 @@ internal sealed class CeltFft
         im = (xr * s) + (xi * c);
     }
 
-    private static void Radix2(ref float x, ref float w, int q)
+    private static void Radix2(ref float x, ref float w, int q, int from)
     {
-        for (int k = 0; k < q; k++)
+        for (int k = from; k < q; k++)
         {
             ref float a = ref Unsafe.Add(ref x, 2 * k);
             ref float b = ref Unsafe.Add(ref x, 2 * (k + q));
@@ -215,10 +274,10 @@ internal sealed class CeltFft
     }
 
     // W_3 = -1/2 + i sqrt(3)/2: out1,2 = x0 - (x1 + x2)/2 +- i sqrt(3)/2 (x1 - x2).
-    private static void Radix3(ref float x, ref float w, int q)
+    private static void Radix3(ref float x, ref float w, int q, int from)
     {
         float s3 = Sin3;
-        for (int k = 0; k < q; k++)
+        for (int k = from; k < q; k++)
         {
             ref float x0 = ref Unsafe.Add(ref x, 2 * k);
             ref float x1 = ref Unsafe.Add(ref x, 2 * (k + q));
@@ -244,9 +303,9 @@ internal sealed class CeltFft
     }
 
     // W_4 = i: out0,2 = (x0 + x2) +- (x1 + x3), out1,3 = (x0 - x2) +- i (x1 - x3).
-    private static void Radix4(ref float x, ref float w, int q)
+    private static void Radix4(ref float x, ref float w, int q, int from)
     {
-        for (int k = 0; k < q; k++)
+        for (int k = from; k < q; k++)
         {
             ref float x0 = ref Unsafe.Add(ref x, 2 * k);
             ref float x1 = ref Unsafe.Add(ref x, 2 * (k + q));
@@ -327,4 +386,70 @@ internal sealed class CeltFft
             Unsafe.Add(ref x3, 1) = pi2 - qr2;
         }
     }
+
+#if NET
+    // A pair of complex points (re, im, re, im) times their twiddles: re c - im s and im c + re s in each lane, from c
+    // and the signed s (-s, s) of the pair table.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Rotate(Vector128<float> v, ref float w) =>
+        (v * Vector128.LoadUnsafe(ref w)) + (Swap(v) * Vector128.LoadUnsafe(ref w, 4));
+
+    // re, im to im, re in each point.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> Swap(Vector128<float> v) => Vector128.Shuffle(v, Vector128.Create(1, 0, 3, 2));
+
+    // i times each point: -im, re.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<float> TimesI(Vector128<float> v) => Swap(v) * Vector128.Create(-1f, 1f, -1f, 1f);
+
+    private static void Radix2Pairs(ref float x, ref float w, int q)
+    {
+        for (int k = 0; k + 1 < q; k += 2)
+        {
+            var a = Vector128.LoadUnsafe(ref x, (nuint)(2 * k));
+            var b = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + q))), ref Unsafe.Add(ref w, 4 * k));
+            (a + b).StoreUnsafe(ref x, (nuint)(2 * k));
+            (a - b).StoreUnsafe(ref x, (nuint)(2 * (k + q)));
+        }
+    }
+
+    private static void Radix3Pairs(ref float x, ref float w, int q)
+    {
+        var s3 = Vector128.Create(Sin3);
+        var half = Vector128.Create(0.5f);
+        for (int k = 0; k + 1 < q; k += 2)
+        {
+            ref float wk = ref Unsafe.Add(ref w, 8 * k);
+            var x0 = Vector128.LoadUnsafe(ref x, (nuint)(2 * k));
+            var r1 = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + q))), ref wk);
+            var r2 = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + (2 * q)))), ref Unsafe.Add(ref wk, 8));
+            var sum = r1 + r2;
+            var d = s3 * (r1 - r2);
+            var h = x0 - (half * sum);
+            (x0 + sum).StoreUnsafe(ref x, (nuint)(2 * k));
+            (h + TimesI(d)).StoreUnsafe(ref x, (nuint)(2 * (k + q)));
+            (h - TimesI(d)).StoreUnsafe(ref x, (nuint)(2 * (k + (2 * q))));
+        }
+    }
+
+    private static void Radix4Pairs(ref float x, ref float w, int q)
+    {
+        for (int k = 0; k + 1 < q; k += 2)
+        {
+            ref float wk = ref Unsafe.Add(ref w, 12 * k);
+            var x0 = Vector128.LoadUnsafe(ref x, (nuint)(2 * k));
+            var r1 = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + q))), ref wk);
+            var r2 = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + (2 * q)))), ref Unsafe.Add(ref wk, 8));
+            var r3 = Rotate(Vector128.LoadUnsafe(ref x, (nuint)(2 * (k + (3 * q)))), ref Unsafe.Add(ref wk, 16));
+            var s02 = x0 + r2;
+            var d02 = x0 - r2;
+            var s13 = r1 + r3;
+            var d13 = TimesI(r1 - r3);
+            (s02 + s13).StoreUnsafe(ref x, (nuint)(2 * k));
+            (s02 - s13).StoreUnsafe(ref x, (nuint)(2 * (k + (2 * q))));
+            (d02 + d13).StoreUnsafe(ref x, (nuint)(2 * (k + q)));
+            (d02 - d13).StoreUnsafe(ref x, (nuint)(2 * (k + (3 * q))));
+        }
+    }
+#endif
 }

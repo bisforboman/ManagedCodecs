@@ -312,6 +312,64 @@ public class OpusUnitTests
         }
     }
 
+    [Theory]
+    [InlineData(480)]
+    [InlineData(240)]
+    [InlineData(120)]
+    [InlineData(60)]
+    public void FftVectorButterfliesGiveTheScalarOnesBits(int size)
+    {
+        var random = new Random(size + 1);
+        var fft = CeltFft.Of(size);
+        for (int trial = 0; trial < 20; trial++)
+        {
+            var vector = new float[2 * size];
+            for (int i = 0; i < vector.Length; i++)
+            {
+                // Wide values too, where a fused multiply-add or another order of the sums would show.
+                vector[i] = (float)(((random.NextDouble() * 2) - 1) * Math.Pow(10, random.Next(-3, 4)));
+            }
+
+            var scalar = (float[])vector.Clone();
+            fft.Transform(vector, vector: true);
+            fft.Transform(scalar, vector: false);
+            Assert.Equal(scalar, vector);
+        }
+    }
+
+    [Theory]
+    [InlineData(1920)]
+    [InlineData(960)]
+    [InlineData(480)]
+    [InlineData(240)]
+    public void MdctVectorPathGivesTheScalarOnesBits(int n)
+    {
+        var random = new Random(n);
+        var mdct = CeltMdct.Of(n);
+        const int Stride = 2;
+        for (int trial = 0; trial < 20; trial++)
+        {
+            var input = new float[n / 2 * Stride];
+            for (int i = 0; i < input.Length; i++)
+            {
+                input[i] = (float)(((random.NextDouble() * 2) - 1) * Math.Pow(10, random.Next(-3, 4)));
+            }
+
+            // What the overlap adds to: the previous block's tail.
+            var vector = new float[n + CeltTables.Overlap];
+            for (int i = 0; i < vector.Length; i++)
+            {
+                vector[i] = (float)((random.NextDouble() * 2) - 1);
+            }
+
+            var scalar = (float[])vector.Clone();
+            int at = ((n / 2) - CeltTables.Overlap) / 2;
+            mdct.Backward(input, Stride, vector, at, vector: true);
+            mdct.Backward(input, Stride, scalar, at, vector: false);
+            Assert.Equal(scalar, vector);
+        }
+    }
+
     [Fact]
     public void Exp2AndCosMatchTheRuntimes()
     {

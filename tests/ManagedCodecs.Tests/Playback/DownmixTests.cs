@@ -79,6 +79,61 @@ public class DownmixTests
     public void LeavesTheseAsTheyWere(int channels, ulong mask) => Assert.Null(Downmix.Weights(mask, channels));
 
     /// <summary>A frame trimmed at its start or end (priming, Matroska's padding) keeps its layout.</summary>
+    /// <summary>
+    /// Ambisonics (ACN, SN3D) by two cardioids facing left and right: a sound from the left (W = Y = 1) all in the left
+    /// channel, one from the right (Y = -1) all in the right, one from ahead (Y = 0) or above (Z only) half in each; the
+    /// other first- and higher-order channels count for nothing, and a non-diegetic pair after them is added as it is.
+    /// </summary>
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(9)]
+    [InlineData(16)]
+    [InlineData(18)]
+    public void DecodesAmbisonicsAsTwoCardioids(int channels)
+    {
+        int square = (int)Math.Sqrt(channels);
+        bool nonDiegetic = square * square != channels;
+        var frame = new AudioFrame(48000, channels, 4) { Ambisonic = true };
+        float[] w = [1, 1, 1, 0.5f];
+        float[] y = [1, -1, 0, 0];
+        for (int i = 0; i < 4; i++)
+        {
+            frame.Samples[0][i] = w[i];
+            if (square >= 2)
+            {
+                frame.Samples[1][i] = y[i];
+                frame.Samples[2][i] = 0.75f; // Z: up
+                frame.Samples[3][i] = -0.25f; // X: ahead
+            }
+
+            for (int c = 4; c < square * square; c++)
+            {
+                frame.Samples[c][i] = 0.3f;
+            }
+        }
+
+        if (nonDiegetic)
+        {
+            frame.Samples[^2][0] = 0.25f;
+            frame.Samples[^1][1] = -0.125f;
+        }
+
+        float[] expected = square >= 2
+            ? [1, 0, 0, 1, 0.5f, 0.5f, 0.25f, 0.25f]
+            : [0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.5f, 0.25f, 0.25f];
+        if (nonDiegetic)
+        {
+            expected[0] += 0.25f;
+            expected[3] -= 0.125f;
+        }
+
+        Assert.Equal(expected, AudioPipeline.ToStereo(frame).Samples);
+        Assert.Equal(expected[2..], AudioPipeline.ToStereo(frame.Drop(1, 0)).Samples);
+    }
+
     [Fact]
     public void ATrimmedFrameKeepsItsLayout()
     {
@@ -116,12 +171,26 @@ public class DownmixTests
 
         Assert.Null(player.Error);
         Assert.Equal(expected.Length, played.Count);
+
+        // Opus's decoder is within one 16-bit step of libopus's a channel (OpusConformanceTests), which the downmix's
+        // weights add up: the bound is that step times the largest sum of a side's weights. The others decode as
+        // FFmpeg's do, within float rounding.
+        double tolerance = Tolerance;
+        if (name.EndsWith(".opus", StringComparison.Ordinal))
+        {
+            using var demuxer = ManagedCodecs.Containers.Demuxer.Open(TestSamples.PathOf(name));
+            int channels = demuxer.Audio!.Channels;
+            ulong mask = channels switch { 6 => 0x3F, 8 => 0x63F, _ => 0 };
+            var weights = Downmix.Weights(mask, channels)!;
+            tolerance = Math.Max(weights.Sum(w => Math.Abs(w.Left)), weights.Sum(w => Math.Abs(w.Right))) / 32768.0;
+        }
+
         double worst = 0;
         for (int i = 0; i < expected.Length; i++)
         {
             worst = Math.Max(worst, Math.Abs(expected[i] - played[i]));
         }
 
-        Assert.True(worst <= Tolerance, $"Off by {worst:E3}.");
+        Assert.True(worst <= tolerance, $"Off by {worst:E3}, the tolerance {tolerance:E3}.");
     }
 }

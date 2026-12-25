@@ -9,6 +9,8 @@ cd "$(dirname "$0")/.."
 mkdir -p samples
 # A previous run's copies of samples/jm-ref (below), which FFmpeg's references for every sample would fail on.
 for f in samples/jm-ref/*; do rm -f "samples/${f##*/}"; done
+# And of samples/opus-ambisonics (at the end), which FFmpeg can't open.
+for f in samples/opus-ambisonics/*; do rm -f "samples/${f##*/}"; done
 ff() { ffmpeg -hide_banner -loglevel error -y "$@"; }
 magick_cmd=$(command -v magick || command -v convert)
 
@@ -813,6 +815,51 @@ celt "$opusnoise" opus-celt.mp4 -ac 2 -b:a 96k
 # FFmpeg's own encoder, stereo and mono, in Matroska and MP4.
 ff -f lavfi -i "$opusnoise" -ac 2 -c:a opus -strict -2 -b:a 96k samples/opus-ffmpeg-stereo.mkv
 ff -f lavfi -i "$opustones" -ac 1 -c:a opus -strict -2 -b:a 48k samples/opus-ffmpeg-mono.mp4
+# Opus's SILK mode (slice 2): libopus with -application voip at speech rates, a voiced signal (harmonics of a gliding
+# pitch, gated: voiced, unvoiced and inactive frames). -cutoff picks the bandwidth, so the internal rate.
+opusspeech="aevalsrc=(0.3*sin(2*PI*(140+20*sin(2*PI*3*t))*t)+0.2*sin(2*PI*2*(140+20*sin(2*PI*3*t))*t)+0.1*sin(2*PI*3*(140+20*sin(2*PI*3*t))*t))*gt(sin(2*PI*1.5*t)\,-0.3)|(0.25*sin(2*PI*(180+30*sin(2*PI*2*t))*t)+0.15*sin(2*PI*3*(180+30*sin(2*PI*2*t))*t))*gt(sin(2*PI*1.1*t)\,-0.2):d=2:s=48000"
+silk() { ff -f lavfi -i "$opusspeech" "${@:2}" -c:a libopus -application voip "samples/$1"; }
+# Narrowband and mediumband (8 and 12 kHz, LPC order 10), mono: libopus codes a stereo input in mono at these rates.
+silk opus-silk-nb.webm -ac 2 -b:a 12k -cutoff 4000
+silk opus-silk-mb.webm -ac 2 -b:a 12k -cutoff 6000
+# Wideband stereo (16 kHz, order 16): mid-side prediction, mid-only frames where the side is silent.
+silk opus-silk-wb-stereo.webm -ac 2 -b:a 20k -cutoff 8000
+# 10 ms frames (two subframes), and 40 and 60 ms packets (two and three SILK frames in one range-coded frame).
+for ms in 10 40 60; do silk "opus-silk-${ms}ms.webm" -ac 1 -b:a 12k -cutoff 8000 -frame_duration "$ms"; done
+# In-band FEC: LBRR frames in each packet (read past without loss).
+silk opus-silk-fec.webm -ac 1 -b:a 24k -cutoff 8000 -fec 1 -packet_loss 20
+# SILK, then CELT as the rate allows: a switch with a redundant CELT frame (RFC 6716 4.5.1).
+silk opus-silk-to-celt.webm -ac 2 -b:a 28k -cutoff 8000
+# Hybrid (slice 3): SILK below 8 kHz and CELT above, the first 20 or so packets, then CELT as libopus judges the signal
+# music (a switch from hybrid). Fullband stereo, super-wideband mono, and 10 ms frames.
+hybrid() { ff -f lavfi -i "$opusspeech" "${@:2}" -c:a libopus -application voip "samples/$1"; }
+hybrid opus-hybrid-fb.webm -ac 2 -b:a 24k
+hybrid opus-hybrid-swb.webm -ac 1 -b:a 24k -cutoff 12000
+hybrid opus-hybrid-10ms.webm -ac 2 -b:a 32k -frame_duration 10
+# Ogg Opus files (.opus, RFC 7845; slice 5), libopus's: stereo and mono; 5.1 and 7.1 (channel mapping family 1: several
+# Opus streams a packet, the first ones self-delimited; each channel its own tone, to tell them apart); and 120 ms
+# packets (code 3, six frames). OggDemuxerTests compares their packets with FFmpeg's (.packets.csv: times, sizes,
+# hashes, the pre-skip and the end's trim).
+opussix="aevalsrc=0.3*sin(2*PI*300*t)|0.3*sin(2*PI*500*t)|0.3*sin(2*PI*700*t)|0.2*sin(2*PI*90*t)|0.3*sin(2*PI*1100*t)|0.3*sin(2*PI*1300*t):d=1:s=48000"
+opuseight="aevalsrc=0.3*sin(2*PI*300*t)|0.3*sin(2*PI*500*t)|0.3*sin(2*PI*700*t)|0.2*sin(2*PI*90*t)|0.3*sin(2*PI*1100*t)|0.3*sin(2*PI*1300*t)|0.3*sin(2*PI*1700*t)|0.3*sin(2*PI*1900*t):d=1:s=48000"
+ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k samples/opus-ogg-stereo.opus
+ff -f lavfi -i "$opustones" -ac 1 -c:a libopus -b:a 32k samples/opus-ogg-mono.opus
+ff -f lavfi -i "$opussix" -af "channelmap=channel_layout=5.1" -c:a libopus -b:a 192k samples/opus-ogg-5_1.opus
+ff -f lavfi -i "$opuseight" -af "channelmap=channel_layout=7.1" -c:a libopus -b:a 256k samples/opus-ogg-7_1.opus
+ff -f lavfi -i "$opusnoise" -ac 2 -c:a libopus -b:a 64k -frame_duration 120 samples/opus-ogg-120ms.opus
+# The 5.1 stream remuxed into Matroska (its CodecPrivate the OpusHead with the mapping table) and MP4 ('dOps', its
+# fields big-endian), for the decoder's mapping from either.
+ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mkv-5_1.mkv
+ff -i samples/opus-ogg-5_1.opus -c copy samples/opus-mp4-5_1.mp4
+# Ambisonics (RFC 8486), channel mapping family 2: the ambisonic channels coded as family 1's are, in ACN order, each its
+# own tone. First order (4 channels, one stream each), first order with the two non-diegetic (head-locked) channels (6:
+# a coupled stream for those two), and third order (16, more than a speaker layout has). Their references come from
+# libopus itself (below, at the end): FFmpeg's libopus decoding reorders 3 to 8 channels as Vorbis's speakers whatever
+# the family, which an ambisonic stream's ACN order isn't. Family 3 (projection) is in samples/opus-ambisonics/.
+ambisonic() { python3 -c "print('|'.join('0.15*sin(2*PI*%d*t)' % (200 + 130 * i) for i in range($1)))"; }
+ff -f lavfi -i "aevalsrc=$(ambisonic 4):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 128k samples/opus-ambi-1.opus
+ff -f lavfi -i "aevalsrc=$(ambisonic 6):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 160k samples/opus-ambi-1-stereo.opus
+ff -f lavfi -i "aevalsrc=$(ambisonic 16):d=0.5:s=48000" -c:a libopus -mapping_family 2 -b:a 384k samples/opus-ambi-3.opus
 # RFC 8251's test vectors and RFC 6716's opus_compare, in samples/opus/ (downloaded once).
 tools/opus-vectors.sh
 # Intensity stereo and mixed blocks, which neither encoder writes: LAME's MPEG-1 joint stereo (gated tones and clicks,
@@ -962,9 +1009,13 @@ ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:samp
 # MP3 (A_MPEG/L3, CodecIds.Mp3), demuxed and not decoded.
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=44100 -t 1 -c:v libx264 \
   -c:a libmp3lame -b:a 64k samples/mkv-h264-mp3.mkv
-# Opus beside H.264 (A_OPUS): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names.
+# Opus beside H.264 (A_OPUS), which MediaPlayer plays.
 ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
   -c:a libopus samples/mkv-h264-opus.mkv
+# AC-3 beside H.264 (A_AC3): audio the playback doesn't decode, which MediaPlayer.SkippedAudioCodec names. (Not FLAC:
+# FFmpeg cuts its CodecPrivate down to the STREAMINFO block, which MatroskaConformanceTests would then compare.)
+ff -f lavfi -i testsrc2=size=160x120:rate=25 -f lavfi -i sine=frequency=440:sample_rate=48000 -t 1 -c:v libx264 \
+  -c:a ac3 samples/mkv-h264-ac3.mkv
 # MJPEG (V_MJPEG) with a sample aspect ratio of 4:3, written as DisplayWidth and DisplayHeight, and the BT.709 colour
 # description in a Colour element.
 ff -f lavfi -i testsrc2=size=160x120:rate=25,setsar=4/3 -t 0.4 -c:v mjpeg -pix_fmt yuvj420p -q:v 5 -color_primaries bt709 \
@@ -1399,9 +1450,13 @@ for f in samples/aac-5.1.mp4 samples/aac-7.1.mp4 samples/aac-adts-5.1-id3.aac sa
   samples/mkv-pcm-4ch.mkv samples/mkv-pcm-8ch.mkv; do
   ff -i "$f" -map 0:a:0 -ac 2 -f f32le "${f%.*}.stereo.f32"
 done
+# Opus 5.1 and 7.1 the same, decoded by libopus (FFmpeg's default Opus decoder is its own).
+for f in samples/opus-ogg-5_1.opus samples/opus-ogg-7_1.opus; do
+  ff -c:a libopus -i "$f" -map 0:a:0 -ac 2 -f f32le "${f%.*}.stereo.f32"
+done
 # Opus: name.opus.f32, every packet decoded whole by libopus (the reference implementation; no pre-skip dropped, MP4's
 # edit list ignored), and name.opus.trim.f32, as FFmpeg gives it by default (the pre-skip dropped).
-for f in samples/*.mp4 samples/*.mkv samples/*.webm; do
+for f in samples/*.mp4 samples/*.mkv samples/*.webm samples/*.opus; do
   [ "$(ffprobe -v error -select_streams a:0 -show_entries stream=codec_name -of csv=p=0 "$f")" = opus ] || continue
   whole=(-flags2 +skip_manual)
   [[ $f == *.mp4 ]] && whole+=(-ignore_editlist 1)
@@ -1441,6 +1496,11 @@ done
 for f in samples/*.wav; do
   ffprobe -v error -show_packets -show_data_hash MD5 -show_entries packet=stream_index,pts,dts,duration,size,flags,data_hash \
     -of csv=p=0 "$f" > "${f%.wav}.packets.csv"
+done
+# Ogg Opus: packets as FFmpeg's demuxer gives them, with their skip-samples side data (the pre-skip and the end's trim).
+for f in samples/*.opus; do
+  ffprobe -v error -show_packets -show_data_hash MD5 -show_entries packet=stream_index,pts,dts,duration,size,flags,data_hash \
+    -of csv=p=0 "$f" > "${f%.opus}.packets.csv"
 done
 # Raw MP3: packets as FFmpeg's demuxer gives them, and in .packets.csv with their skip-samples side data (the gapless
 # trim at both ends).
@@ -1495,12 +1555,16 @@ port=$((port + 2))
 # (-single), as cameras send; and its RFC 3551 one on the G.711 .wav files: A-law mono as the static payload type 8
 # with no a=rtpmap, μ-law stereo as "PCMU/8000/2". FFmpeg's encoder never writes an access unit larger than a packet,
 # so fragments are hand-made in the tests.
+# rtp-opus-*: its RFC 7587 one ("opus/48000/2", a packet an Opus packet) on three Opus samples: hybrid that turns into
+# CELT, SILK stereo, and SILK with in-band FEC (LBRR frames, for a lost packet recovered from the next), for
+# LiveRtspAudioTests.
 # -latm: the AAC LC sample as LATM (RFC 6416's MP4A-LATM, -rtpflags latm: an access unit an audioMuxElement, one a
 # packet, the StreamMuxConfig as the SDP's config=), for RtpLatmTests. Not the HE-AAC one: FFmpeg writes that config
 # from the stream's rate and channels alone (AAC LC at 44.1 kHz for a 22.05 kHz core with SBR).
 for spec in aac-stereo-48k.mp4:aac-stereo-48k: "aac-stereo-48k.mp4:aac-stereo-48k-single:-max_delay 0" heaac-stereo-44k.mp4:heaac-stereo-44k: \
   "aac-stereo-48k.mp4:aac-stereo-48k-latm:-rtpflags latm" \
-  wav-alaw-codes.wav:wav-alaw-codes: wav-mulaw-codes.wav:wav-mulaw-codes:; do
+  wav-alaw-codes.wav:wav-alaw-codes: wav-mulaw-codes.wav:wav-mulaw-codes: \
+  opus-hybrid-fb.webm:rtp-opus-hybrid: opus-silk-wb-stereo.webm:rtp-opus-silk: opus-silk-fec.webm:rtp-opus-fec:; do
   IFS=: read -r input name options <<< "$spec"
   python3 tools/rtp-record.py "$port" "samples/$name.rtp" &
   recorder=$!
@@ -1532,5 +1596,11 @@ for bits in 2 3 4 5; do
   done
 done
 rm "$g726_codes" "$g726_le"
+
+# Ambisonic Opus: family 3 from libopusenc (committed: tools/make-opus-ambisonics-samples.sh), copied after FFmpeg's
+# references, which fail on it (FFmpeg 6.1 implements no mapping type 3); and the references of both families from
+# libopus itself, through its multistream and projection decoders (name.opus.f32 and name.opus.trim.f32, full float).
+cp samples/opus-ambisonics/*.opus samples/
+for f in samples/opus-ambi-*.opus samples/opus-proj-*.opus; do python3 -I tools/opus-ambisonics-decode.py "$f"; done
 
 echo "Samples and references written to samples/."

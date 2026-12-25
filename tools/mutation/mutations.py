@@ -114,7 +114,7 @@ MUTATIONS = [
          tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~celt-silence"),
     # Anti-collapse (4.3.5): transient frames' empty short blocks filled.
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
-         find="            AntiCollapse(x, collapseMasks, lm, c2, n, Start, end, pulses, _rng);\n", replace="",
+         find="            AntiCollapse(x, collapseMasks, lm, c2, n, start, end, pulses, _rng);\n", replace="",
          tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-celt-transient"),
     # Intensity stereo's 180-degree phase shift (RFC 8251 10 lets it go; libopus applies it, and the samples' references
     # with it).
@@ -130,6 +130,208 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
          find="                _oldBandE[i] = Math.Max(_oldBandE[i], _oldBandE[Bands + i]);\n", replace="",
          tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~celt-switch"),
+    # Opus multichannel (RFC 7845 5.1.1): the mapping's channels in WAVE's order, as FFmpeg's libopus decoding gives them.
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="_sources[c] = vorbis[family == 1 ? VorbisToWave[channels - 1][c] : c];", replace="_sources[c] = vorbis[c];",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ogg-5_1"),
+    # Ambisonics (RFC 8486): family 3's demixing matrix is stored a column (a stream channel) at a time ...
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="float weight = matrix[(k * Channels) + c];", replace="float weight = matrix[(c * _inputs.Length) + k];",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-proj-1-stereo"),
+    # ... and family 2's channels keep their ACN order, not reordered as family 1's speakers are ...
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="_sources[c] = vorbis[family == 1 ? VorbisToWave[channels - 1][c] : c];",
+         replace="_sources[c] = vorbis[channels <= 8 ? VorbisToWave[channels - 1][c] : c];",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-ambi-1-stereo"),
+    # ... and the players add the non-diegetic pair to their stereo.
+    dict(file="src/ManagedCodecs.Playback/Downmix.cs",
+         find="                samples[2 * i] += left[i];\n", replace="",
+         tests="FullyQualifiedName~DownmixTests.DecodesAmbisonicsAsTwoCardioids"),
+    # A self-delimited CBR packet's one size is every frame's (RFC 6716 Appendix B).
+    dict(file="src/ManagedCodecs.Opus/OpusPacket.cs",
+         find="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n                    frames[i] = (0, size);\n",
+         replace="            if (cbr)\n            {\n                for (int i = 0; i < count - 1; i++)\n                {\n",
+         tests="FullyQualifiedName~OpusUnitTests.DecodesSelfDelimitedStreams"),
+    # Ogg: a page whose CRC is wrong is skipped with its packets ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            if (Crc(page) != BinaryPrimitives.ReadUInt32LittleEndian(page[22..]))\n",
+         replace="            if (false)\n",
+         tests="FullyQualifiedName~OggDemuxerTests.ADamagedPageIsSkippedWithItsPackets"),
+    # ... a stream of one page starts at 0, not counted back from its (trimmed) end, as FFmpeg's demuxer does ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="link.FirstGranule = (flags & 4) != 0 ? link.Audio.Count == 0 ? 0 : link.Audio.Sum(a => (long)a.Samples) : granule;",
+         replace="link.FirstGranule = granule;",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket&DisplayName~opus-ogg-120ms"),
+    # ... and the last page's granule position trims the last packet.
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="                skipEnd = (int)Math.Min(samples, time + samples - link.LastGranule);\n", replace="",
+         tests="FullyQualifiedName~OggDemuxerTests.MatchesFfmpegPacketByPacket"),
+    # A chained Ogg file: each link's times go on from where the last one's presentation ended ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            long pts = offset + time - preSkip;\n", replace="            long pts = time - preSkip;\n",
+         tests="FullyQualifiedName~OggDemuxerTests.AChainedFileGivesEachLinkAfterTheLast"),
+    # ... which is the trimmed end, not the last packet's whole ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="            time += samples - skipEnd;\n", replace="            time += samples;\n",
+         tests="FullyQualifiedName~OggDemuxerTests.AChainedFileGivesEachLinkAfterTheLast"),
+    # ... the first packet a read gives after a seek carries its link's OpusHead ...
+    dict(file="src/ManagedCodecs.Containers/Ogg/OggDemuxer.cs",
+         find="return i == _start && _chained && info.NewCodecPrivate.IsEmpty ?", replace="return false ?",
+         tests="FullyQualifiedName~OggDemuxerTests.ASeekInAChainedFileStartsWithItsLinksHead"),
+    # ... and the decoder starts afresh on it, as opusdec decodes each link (a stream of its own).
+    dict(file="src/ManagedCodecs.Opus/OpusDecoder.cs",
+         find="            Configure(packet.NewCodecPrivate.Span, Channels, Channels);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.ChainedLinksDecodeAsEachAlone"),
+    # SILK's side channel starts its prediction anew after mid-only frames (dec_API.c; the RFC encoder's splice).
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            channels[1].ResetPrediction();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
+    # A side frame after a skipped one codes its first gain on its own, without LTP scaling.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="? SilkChannelDecoder.CodeIndependentlyNoLtpScaling", replace="? SilkChannelDecoder.CodeConditionally",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
+    # Stereo after mono: the side channel's resampler starts where the mid's is ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            channels[1].Resampler = channels[0].Resampler.Clone();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
+    # ... and mono just after stereo resamples the right channel through its own resampler.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="            if (stereoToMono)\n", replace="            if (false)\n",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-switch"),
+    # LBRR frames are read past in a normal decode (libopus's in-band FEC).
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="                channels[n].SkipLbrrFrame(ref dec, i, condCoding);\n", replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-fec"),
+    # SILK to CELT with a redundant frame: SILK's last 2.5 ms fade into the redundant CELT frame (RFC 6716 4.5.1.4).
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="            SmoothFade(pcm[(ch * (n - Short))..], redundant.AsSpan(ch * Short), pcm[(ch * (n - Short))..], Short, ch);\n",
+         replace="",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
+    # ... and the CELT frame after it continues from the redundant frame's state, not reset.
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="            if (_prevMode is { } last && mode != last && !_prevRedundancy)\n",
+         replace="            if (_prevMode is { } last && mode != last)\n",
+         tests="FullyQualifiedName~OpusConformanceTests.MatchesLibopus&DisplayName~opus-silk-to-celt"),
+    # Hybrid (RFC 6716 4.5): no pitch post-filter in a frame starting at band 17, so its bits are not read.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="        if (start == 0 && tell + 16 <= totalBits)\n", replace="        if (tell + 16 <= totalBits)\n",
+         tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders&DisplayName~testvector05"),
+    # A hybrid frame's redundant bytes come off the range decoder's end, so CELT's raw bits come from before them.
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="                dec.Shrink(redundancyBytes);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.FinalRangesMatchTheEncoders"),
+    # RFC 8251 9's hybrid folding: the second band folds from the first, though narrower.
+    dict(file="src/ManagedCodecs.Opus/CeltBands.cs",
+         find=" || i == start + 1) && (updateLowband", replace=") && (updateLowband",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep"),
+    # Hybrid to SILK: CELT's upper band fades out through a silent frame (vector 12 switches so).
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="            _celt.Decode([0xFF, 0xFF], streamChannels, end, Short, pcm[..(Short * ch)]);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~testvector12"),
+    # LivePlayer conceals lost Opus packets with the decoder, before the packet after the gap (RFC 6716 4.4).
+    dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
+         find="                    _audioUnits.Enqueue(new QueuedAudio(last ? frames[0] : [], decoder, rtcp, times[0].Timestamp, last ? Recovered : Concealed));\n", replace="",
+         tests="FullyQualifiedName~LiveRtspAudioTests.ConcealsLostOpusPackets"),
+    # ... the last lost packet recovered from the next packet's in-band FEC (rtp-opus-fec's LBRR frames).
+    dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
+         find="last ? Recovered : Concealed", replace="Concealed",
+         tests="FullyQualifiedName~LiveRtspAudioTests.ConcealsLostOpusPackets&DisplayName~rtp-opus-fec"),
+    # In-band FEC (opus_demo -inbandfec on libopus's LBRR frames, samples/opus-rfc/silk-fec): the LBRR frames read, not
+    # skipped ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="skipLbrr: !lbrr", replace="skipLbrr: true",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... no redundant CELT frame read in a frame recovered ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="if (!fec && mode != OpusMode.Celt && dec.Tell + 17", replace="if (mode != OpusMode.Celt && dec.Tell + 17",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... stereo: the predictors kept where the mid has no LBRR frame, the mid-only flag read where the side has none ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="(lost || (lbrr && !channels[0].LbrrFlags[frame]))", replace="lost",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="lbrr ? !channels[1].LbrrFlags[frame] : !channels[1].VadFlags[frame]", replace="!channels[1].VadFlags[frame]",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... the side decoded from its own LBRR frame after mid-only frames ...
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="!_prevDecodeOnlyMiddle || (streamChannels == 2 && lbrr && channels[1].LbrrFlags[channels[1].FramesDecoded])",
+         replace="!_prevDecodeOnlyMiddle",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # ... and a channel's LBRR frame without one before it in the packet coded independently.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="channels[n].LbrrFlags[frameIndex - 1] ? SilkChannelDecoder.CodeConditionally : SilkChannelDecoder.CodeIndependently",
+         replace="SilkChannelDecoder.CodeConditionally",
+         tests="FullyQualifiedName~OpusVectorTests.FecMatchesTheReferenceDecoderExactly"),
+    # SILK's concealment, which the reference computes in integers (the RFC encoder's lossy stream, samples/opus-rfc/):
+    # the first good frame's bandwidth expansion after a loss ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="            SilkLpc.BandwidthExpand(_predCoefQ12[0].AsSpan(0, _lpcOrder), BweAfterLossQ16);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... its fade in from the concealed frames' energy ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="        GlueFrames(output[..FrameLength]);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... comfort noise added to concealed frames ...
+    dict(file="src/ManagedCodecs.Opus/SilkChannelDecoder.cs",
+         find="            frame[i] = (short)Sat16(frame[i] + RshiftRound(sumQ6, 6));\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+    # ... and the gain clamp forgotten after a loss.
+    dict(file="src/ManagedCodecs.Opus/SilkDecoder.cs",
+         find="                channels[n].ForgetGain();\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SilkMatchesTheReferenceDecoderExactly&DisplayName~silk-loss"),
+
+    # CELT's concealment, the reference's (samples/opus-rfc/celt-loss and hybrid-loss): noise from the fifth loss in a
+    # row, and in hybrid ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="if (_lossCount >= 5 || start != 0)", replace="if (start != 0)",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="if (_lossCount >= 5 || start != 0)", replace="if (_lossCount >= 5)",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~hybrid-loss"),
+    # ... the noise's energies falling 1.5 dB at the first loss, then 0.5 ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="float decay = _lossCount == 0 ? 1.5f : .5f;", replace="float decay = .5f;",
+         tests="FullyQualifiedName~OpusVectorTests.MatchesTheReferenceDecoderWithinOneStep&DisplayName~hybrid-loss"),
+    # ... the pitch period faded after the first loss ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="            fade = .8f;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... decaying as the history's last two periods did ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                    decay *= decay;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... no louder than the history ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                else if (s1 < s2)", replace="                else if (false)",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... the overlap folded for the next frame (TDAC) ...
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="                outMem[at + MaxPeriod + i] = window[Overlap - i - 1] * tmp;\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+    # ... and a decoded frame ends a run of losses.
+    dict(file="src/ManagedCodecs.Opus/CeltDecoder.cs",
+         find="        _lossCount = 0;\n        if (dec.Tell", replace="        if (dec.Tell",
+         tests="FullyQualifiedName~OpusVectorTests.CeltConcealmentFollowsTheReferenceDecoder"),
+
+    # A mode switch without a redundant frame (samples/opus-rfc/mode-switch): into CELT ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="((mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy) || (mode != OpusMode.Celt && prev == OpusMode.Celt))",
+         replace="(mode != OpusMode.Celt && prev == OpusMode.Celt)",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... and out of it, fading in from the old mode's concealment ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="((mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy) || (mode != OpusMode.Celt && prev == OpusMode.Celt))",
+         replace="(mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy)",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... after its first 2.5 ms ...
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="        if (n >= 2 * Short)\n        {\n            concealed[..(ch * Short)].CopyTo(pcm);",
+         replace="        if (false)\n        {\n            concealed[..(ch * Short)].CopyTo(pcm);",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
+    # ... or from its start in a frame shorter than 5 ms.
+    dict(file="src/ManagedCodecs.Opus/OpusStreamDecoder.cs",
+         find="            SmoothFade(concealed, pcm, pcm, Short, ch);\n", replace="",
+         tests="FullyQualifiedName~OpusVectorTests.SwitchesWithoutARedundantFrameFollowTheReferenceDecoder"),
 
     # ---- H.264
     # A picture's list 1 motion arrays, and the decoder's list 1 handles, are cleared only after a B slice wrote them
@@ -527,8 +729,14 @@ MUTATIONS = [
     # ... and the layout kept on a frame the priming or the end's padding trims (no multichannel sample is trimmed
     # mid-frame: a unit test).
     dict(file="src/ManagedCodecs.Core/AudioFrame.cs",
-         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, };", replace="new AudioFrame(SampleRate, Channels, count);",
+         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, Ambisonic = Ambisonic, };",
+         replace="new AudioFrame(SampleRate, Channels, count) { Ambisonic = Ambisonic, };",
          tests="FullyQualifiedName~DownmixTests.ATrimmedFrameKeepsItsLayout"),
+    # ... and that its channels are ambisonic (players decode them to stereo, not as speakers).
+    dict(file="src/ManagedCodecs.Core/AudioFrame.cs",
+         find="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, Ambisonic = Ambisonic, };",
+         replace="new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, };",
+         tests="FullyQualifiedName~DownmixTests.DecodesAmbisonicsAsTwoCardioids"),
     # PairMonoTracks false plays an MXF file's mono track alone (as players before 0.18.0 did).
     dict(file="src/ManagedCodecs.Playback/AudioPipeline.cs",
          find="var right = options.PairMonoTracks && demuxer", replace="var right = demuxer",

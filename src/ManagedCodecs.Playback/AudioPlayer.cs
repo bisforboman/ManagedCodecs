@@ -68,7 +68,7 @@ public sealed class AudioPlayer : IDisposable
         try
         {
             _played = PlayedAudio.Choose(demuxer, _options) ?? throw new NotSupportedException("The file has no audio stream.");
-            if (!AudioPipeline.CanPlay(_played.Track.Codec))
+            if (!AudioPipeline.CanPlay(_played.Track))
             {
                 throw new NotSupportedException($"No decoder for {_played.Track.Codec}.");
             }

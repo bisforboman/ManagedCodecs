@@ -1,8 +1,8 @@
 # ManagedCodecs
 
 Pure managed C# media codecs: no native binaries, Native AOT friendly, and running on WebAssembly too. Decoders for
-MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), SMPTE RDD 36 (4:2:2, 10 bits), AAC LC and HE-AAC, MP3 and Opus (CELT), with AVI, MP4, Matroska/WebM, raw
-AAC (ADTS) and raw MP3 demuxing, every one checked against FFmpeg sample by sample: video **bit-exact**, AAC LC and MP3 within 2^-17 of FFmpeg's float
+MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), SMPTE RDD 36 (4:2:2, 10 bits), AAC LC and HE-AAC, MP3 and Opus, with AVI, MP4, Matroska/WebM, raw
+AAC (ADTS), raw MP3 and Ogg Opus demuxing, every one checked against FFmpeg sample by sample: video **bit-exact**, AAC LC and MP3 within 2^-17 of FFmpeg's float
 output. H.264 decodes
 on several threads if asked, and every decoder has an async API.
 
@@ -29,17 +29,17 @@ in between. That comparison is not measured here.
 | Project | What it holds |
 | --- | --- |
 | `src/ManagedCodecs.Core` | `VideoFrame`, `PixelFormat`, `Packet`, `Rational`, `IDemuxer`, `IVideoDecoder` |
-| `src/ManagedCodecs.Containers` | `AviDemuxer`, `Mp4Demuxer`, `MatroskaDemuxer` (Matroska and WebM), `AdtsDemuxer` (raw .aac), and `Demuxer.Open` to pick one by content |
+| `src/ManagedCodecs.Containers` | `AviDemuxer`, `Mp4Demuxer`, `MatroskaDemuxer` (Matroska and WebM), `AdtsDemuxer` (raw .aac), `OggDemuxer` (.opus), and `Demuxer.Open` to pick one by content |
 | `src/ManagedCodecs.Mjpeg` | `MjpegDecoder`: baseline/extended Huffman JPEG, interlaced AVI1, bit-exact with FFmpeg |
 | `src/ManagedCodecs.Rdd36` | `Rdd36Decoder`: SMPTE RDD 36 video, 4:2:2, progressive, to 10 bits, bit-exact with FFmpeg (Status) |
 | `src/ManagedCodecs.H264` | `H264Decoder`: Constrained Baseline, Main, High, High 10, High 4:2:2 and High 4:4:4 Predictive profile H.264 (CAVLC, CABAC, I/P/B, weighted prediction, 8x8 transform, scaling matrices, deblocking, monochrome, 4:2:0, 4:2:2 and 4:4:4, also as separate colour planes, 8 to 14 bits, lossless, progressive and interlaced), bit-exact |
 | `src/ManagedCodecs.Thumbnails` | `VideoProbe`: a video file's duration, displayed size, codecs and rotation as ffprobe reports them, without decoding; `VideoThumbnail`: a frame as a small upright RGBA image, PNG or JPEG; the `ManagedCodecs.Thumbnails` package (see Probing a video, Thumbnails; docs/decisions/2026-10-31-thumbnails.md) |
-| `src/ManagedCodecs.Playback` | `MediaPlayer`: plays a video file for a game engine, decoding on a thread of its own into RGBA frames and float stereo, and handing the game loop the frame due by its clock; `AudioPlayer`: the same for a file's audio alone (.wav, raw MP3 and AAC); `LivePlayer`: shows a camera's MJPEG over HTTP, or its H.264 or JPEG over RTSP (with its AAC or G.711 sound, if asked), the newest frame each render; the `ManagedCodecs.Playback` package (see In-game video, Live cameras) |
+| `src/ManagedCodecs.Playback` | `MediaPlayer`: plays a video file for a game engine, decoding on a thread of its own into RGBA frames and float stereo, and handing the game loop the frame due by its clock; `AudioPlayer`: the same for a file's audio alone (.wav, raw MP3 and AAC, .opus); `LivePlayer`: shows a camera's MJPEG over HTTP, or its H.264 or JPEG over RTSP (with its AAC or G.711 sound, if asked), the newest frame each render; the `ManagedCodecs.Playback` package (see In-game video, Live cameras) |
 | `src/ManagedCodecs.MonoGame` | `VideoTexture`: `MediaPlayer` for MonoGame, into a `Texture2D` and a `DynamicSoundEffectInstance`, drawn letterboxed and upright; `AudioTrack`: `AudioPlayer` for sound-only files; the `ManagedCodecs.MonoGame` package (see In-game video) |
 | `src/ManagedCodecs.Unity` | The netstandard2.1 build for Unity (Mono, IL2CPP): every decoder's sources (and Thumbnails' and Playback's) in one assembly, without the vector paths, 1 to 3.4 times slower on CoreCLR; the `ManagedCodecs.Unity` package (see Unity) |
 | `src/ManagedCodecs.Aac` | `AacDecoder`: AAC LC (mono to 7.1, M/S, intensity, PNS, TNS), within 5e-7 of FFmpeg's float output; HE-AAC (spectral band replication) |
 | `src/ManagedCodecs.Mp3` | `Mp3Decoder`: MPEG audio Layer III at every MPEG-1, MPEG-2 and MPEG-2.5 rate (mono to joint stereo, the bit reservoir), within 2e-6 of FFmpeg's float output |
-| `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus's CELT mode (RFC 6716, from its prose and its normative reference code), the RFC's test vectors' final ranges and output, and within one 16-bit step of libopus |
+| `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus in all three modes, CELT, SILK and hybrid (RFC 6716, from its prose and its normative reference code), the RFC's twelve test vectors' final ranges and output (SILK's bit-exact), and within one 16-bit step of libopus |
 | `src/Shared` | Source files linked into several codec projects (the VLC decoder, powers and cosines with the same bits on every runtime) |
 | `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading and HE-AAC's channels) |
 | `tools/ManagedCodecs.Godot` | A Godot 4 (.NET) node that plays a video into an `ImageTexture` and an `AudioStreamGenerator` with `ManagedCodecs.Playback`, as an addon (`addons/managedcodecs/`, a global class) to copy into a game; CI builds it with the Godot .NET SDK, Godot has not run it |
@@ -62,6 +62,7 @@ in between. That comparison is not measured here.
 | `tools/compare.sh` | Times mcdec and FFmpeg on the same file |
 | `tools/live555-check.py` | `LivePlayer` against live555MediaServer (built from source, pinned), H.264 and AAC over both transports, Digest, a session held past live555's 65 s, and a file's end (RTCP BYE, a new session at once); by hand, not in a workflow |
 | `tools/opus-vectors.sh` | RFC 8251's Opus test vectors (checked against the RFC's hashes, `tools/opus-vectors.sha1`) and RFC 6716's `opus_compare`, built from the RFC's own source, into `samples/opus/`; `make-samples.sh` calls it |
+| `tools/opus-silk-tables.py` | Writes `src/ManagedCodecs.Opus/SilkTables.cs` from RFC 6716's Appendix A source (SILK's iCDFs, codebooks and resampler coefficients) |
 | `tools/make-opus-rfc-samples.sh` | Bitstreams from RFC 6716's own encoder, with their final ranges, for what the vectors lack (silent frames, a stereo-to-mono switch with the reference decoder's output), committed in `samples/opus-rfc/` |
 | `tools/onvif-discovery-check.py` | ONVIF discovery against Python's `WSDiscovery` (an independent responder) publishing a camera, with both ONVIF types and with `dn:NetworkVideoTransmitter` alone, found by `mcdec --onvif`; by hand, not in a workflow |
 | `tools/h264-stages.py` | Shares of H.264 decoding by stage, for mcdec and FFmpeg, from perf and callgrind profiles (docs/notes/h264-stages-2026-11.md) |
@@ -119,13 +120,21 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   under 2e-6, LAME and shine streams). The MP4 edit list trims the priming (LAME's 1105 samples), Matroska's
   DiscardPadding the end. `MediaPlayer` plays it (In-game video); raw `.mp3` files gapless by their LAME tag (`Mp3Demuxer`);
   AVI's in both its chunk layouts. Not yet: free-format bitrates, Layers I and II (docs/decisions/2026-11-08-mp3-decoder.md).
-- **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): so far its CELT mode, the music and fullband one (2.5 to
+- **Opus** (`OpusDecoder`, ManagedCodecs.Opus; RFC 6716): all three modes. CELT, the music and fullband one (2.5 to
   20 ms frames, every bandwidth, mono and stereo with intensity and dual stereo, transients, the pitch post-filter,
-  packets of up to 48 frames), at 48 kHz; from WebM, Matroska and MP4 (`CodecIds.Opus`; Matroska's codec delay and the
-  MP4 edit list trim the pre-skip). Checked as RFC 6716 defines conformance: RFC 8251's CELT test vectors (01, 07, 11)
-  end every packet at the encoder's final range, pass `opus_compare` and come out within one 16-bit step of the
-  reference decoder's output, and every sample is within one 16-bit step of libopus's. Not yet: SILK and hybrid (speech;
-  `NotSupportedException` by name), RTP, Ogg, more than two channels; `MediaPlayer` and `LivePlayer` skip it until SILK
+  packets of up to 48 frames); SILK, the speech one (narrowband, mediumband and wideband, 10 to 60 ms, mono and mid-side
+  stereo); hybrid (SILK below 8 kHz, CELT above); the switches between them (redundant CELT
+  frames) and lost packets concealed (SILK's and CELT's concealment the reference's) or recovered from the next
+  packet's in-band FEC (`OpusDecoder.Recover`: SILK's LBRR frames). Up to eight channels
+  (RFC 7845's channel mapping family 1: several streams a packet), in WAVE's order with their speakers named, which the
+  players downmix. At 48 kHz, from Ogg (`.opus`), WebM, Matroska and MP4 (`CodecIds.Opus`; the pre-skip trimmed by the
+  Ogg granule positions, Matroska's codec delay or the MP4 edit list); `MediaPlayer` and `AudioPlayer` play it, and
+  `LivePlayer` over RTP (RFC 7587), lost packets concealed, the last of a gap recovered from the next packet's FEC. Checked as RFC 6716 defines conformance: RFC 8251's twelve
+  test vectors end every packet at the encoder's final range, pass `opus_compare` and come out within one 16-bit step
+  of the reference decoder's output (SILK's bit for bit, and a lossy SILK stream's too, concealed or recovered by FEC; a
+  lossy CELT stream's near it, a lossy hybrid one's within the step); every sample of libopus's
+  samples, 5.1 and 7.1 included, is within one 16-bit step of its output, and ambisonics (RFC 8486's families 2 and
+  3, up to third order here, the players decoding them to stereo) within 4.2e-7 of libopus's own
   (docs/decisions/2026-11-29-opus-decoder.md).
 - **PCM** (`PcmDecoder`, in ManagedCodecs.Core): unsigned 8-bit, signed 16-, 24- and 32-bit and 32- and 64-bit float,
   either byte order, and G.711 A-law and μ-law, exactly FFmpeg's float output; from AVI and `.wav` files (format tags
@@ -141,9 +150,10 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   and 4-bit IMA and Microsoft ADPCM, which `PcmDecoder`, `ImaAdpcmDecoder` and `MsAdpcmDecoder` decode exactly as
   FFmpeg, others by their format tag such as `0x0031` for GSM 6.10; docs/decisions/2026-11-08-avi-audio.md), MP4 (video and audio tracks, fragmented files too, edit lists of several edits),
   Matroska and WebM (video and audio tracks, every kind of lacing, BlockGroups, live files of unknown size, header
-  stripping and zlib, the display rotation, DiscardPadding; VP9, AV1, Opus and other codecs this library doesn't decode
-  by their Codec IDs; MP3 as `CodecIds.Mp3` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
-  tag, as FFmpeg's), `.wav` files (`WavDemuxer`: PCM, IMA ADPCM and MP3, packets as FFmpeg's, seeking by packet), MXF
+  stripping and zlib, the display rotation, DiscardPadding; VP9, AV1 and other codecs this library doesn't decode
+  by their Codec IDs; MP3 and Opus as `CodecIds.Mp3` and `CodecIds.Opus` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
+  tag, as FFmpeg's), Ogg Opus (`.opus`, `OggDemuxer`: RFC 7845, its pages' CRCs checked and packets across pages, timed
+  as FFmpeg's with the pre-skip and the end's trim; a chained file's links one after another, each decoded afresh as opusdec does), `.wav` files (`WavDemuxer`: PCM, IMA ADPCM and MP3, packets as FFmpeg's, seeking by packet), MXF
   (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, H.264 and PCM decoded, ProRes, DNxHR and MPEG-2 named; issue #469) and raw H.264 (`.h264`,
   `.264`: access units as FFmpeg's parser cuts them, timed by the SPS's VUI, seeking to IDR pictures;
   docs/decisions/2026-11-09-raw-h264.md), with
@@ -153,7 +163,6 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 ### Open
 
-- Opus: SILK and hybrid (speech, slices 2 and 3), RTP for `LivePlayer` (4), Ogg and multichannel (5): docs/decisions/2026-11-29-opus-decoder.md.
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: interlaced frames, 4:4:4 and alpha, 12 bits; decoding from MXF; speed (one thread, no vector path yet);
@@ -501,8 +510,8 @@ while (player.TakeAudio() is { } audio) { /* audio.Samples at audio.SampleRate t
   FFmpeg's scaler (tools/ManagedCodecs.MonoGame.Sample/README.md); the fast path is checked against the formula on random
   samples of every 8-bit layout.
 - **Speed:** on 4 vCPUs at 2.1 GHz, 1080p24 and 1080p30 keep up, decoding and conversion included (mcplay's README).
-- **Audio it doesn't decode** (Opus, Vorbis, GSM 6.10, ...; AAC, MP3, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
-  `SkippedAudioCodec` names it (the container's Codec ID, such as `A_OPUS`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
+- **Audio it doesn't decode** (Vorbis, AC-3, GSM 6.10, ...; AAC, MP3, Opus, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
+  `SkippedAudioCodec` names it (the container's Codec ID, such as `A_AC3`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
   mcplay samples print one.
 - **Not a media player:** no seeking and no clock of its own (pause by stopping the clock you pass); `Loop` plays the
   file again from its start, its frames' times running on.
@@ -516,7 +525,7 @@ while (player.TakeAudio() is { } audio) { /* audio.Samples at audio.SampleRate t
   `tools/ManagedCodecs.Unity.Sample` (a `MonoBehaviour`; `ManagedCodecs.Unity` holds `MediaPlayer` too). Only mcplay
   has been run; CI builds the others.
 - **Audio-only files:** `MediaPlayer` needs video; `AudioPlayer` plays a file's audio alone (`.wav`, raw MP3 and AAC,
-  or the audio of any file the demuxers open), the same way: `Start()`, then `TakeAudio()` as the sound has room, with
+  `.opus`, or the audio of any file the demuxers open), the same way: `Start()`, then `TakeAudio()` as the sound has room, with
   `Loop`, `IsFinished` and `Error` (docs/decisions/2026-11-11-audio-player.md). mcplay, the Godot node and the Unity
   sample fall back to it for a file without video, playing its sound alone; `VideoTexture` itself stays video-only.
 
@@ -586,8 +595,8 @@ if (player.TakeLatest() is { } frame)
   (docs/decisions/2026-11-27-live-onvif.md). `mcdec --onvif` lists them. Checked against a simulated camera and an
   independent WS-Discovery responder, not yet against a real camera (docs/conformance.md, ONVIF).
 - **Sound:** `new RtspSource(uri) { Audio = true }` plays the camera's sound too: the first audio track of its SDP
-  that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law) or G.726,
-  set up beside the video on the
+  that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law), G.726
+  or Opus (RFC 7587's `opus/48000/2`, WebRTC's sound), set up beside the video on the
   same transport. `player.TakeAudio()` returns it as float stereo chunks, in order, for the application's sound output
   (as `MediaPlayer.TakeAudio()` does).
   - Lip sync is the application's, by capture times: the picture and the sound each come as soon as they are decoded,
@@ -598,7 +607,8 @@ if (player.TakeLatest() is { } frame)
   - Half a second waits at most. Past that the oldest chunk is dropped (`LiveStatistics.DroppedAudioFrames`), so a
     sound that plays slower than the camera sends never falls further behind.
   - Sound never stops the picture: a camera that refuses the audio's SETUP plays without it (`Error` says why), audio
-    of another kind (Opus, LATM with its config in the stream) is named by `SkippedAudioCodec`, and lost packets are a gap in the sound.
+    of another kind (AMR, LATM with its config in the stream) is named by `SkippedAudioCodec`, and lost packets are a gap in the sound
+    (Opus's concealed by the decoder, up to 100 ms after a gap).
   - Off by default: without `Audio` the session is for the video alone.
   - **Sound only:** a stream with an audio track and no H.264 or JPEG one plays with `Audio` on, the sound as the
     session's one track: its packets make the player `Playing` and are what `StallTimeout` watches, and `TakeLatest()`
@@ -711,7 +721,9 @@ The samples: MJPEG `testsrc-420.avi`, `testsrc-444.avi` and `noise-q1.avi`; H.26
 `h264-high-default.mp4` (libx264's Main and High defaults), `h264-high-b.mp4`, `h264-10bit-b.mp4`,
 `h264-high-motion.mp4`, `h264-10bit-motion.mp4`, `h264-mbaff-default.mp4` and `jm/jm-paff-b.mp4` (field pictures);
 AAC `aac-stereo-48k.mp4` and `aac-5.1.mp4`, HE-AAC `heaac/heaac-5.1.mp4` and `heaac/heaacv2-stereo.mp4`, MP3
-`mp3-joint.mp4` (added after that run: on a 4-core cloud VM, 1.20 whole process and 0.82 steady). On GitHub's
+`mp3-joint.mp4` (added after that run: on a 4-core cloud VM, 1.20 whole process and 0.82 steady), Opus
+`opus-celt-stereo.webm`, `opus-hybrid-fb.webm`, `opus-silk-wb-stereo.webm` and `opus-silk-nb.webm` (added later still,
+against FFmpeg's own Opus decoder, its default; libopus itself is timed in docs/conformance.md, Opus). On GitHub's
 4-core runners (the benchmark run of 2026-10-30 at 0.4.0, x64 on a Xeon Platinum 8370C; FFmpeg 6.1.1), each sample
 comes out two ways: mcdec's whole process over FFmpeg's, .NET's startup and JIT included, and its last loop alone
 (steady state, what a long file costs a frame) over FFmpeg's, whose startup is a few percent. The short samples'
@@ -849,7 +861,9 @@ this code be MIT. Codec patents (e.g. H.264, AAC) apply regardless of language.
 Opus is the exception to "the specification, not code": RFC 6716 makes its reference decoder's source (its Appendix
 A, BSD-licensed, part of the standard) normative, ahead of its prose wherever they differ, so the Opus decoder is
 written from the prose with that code read as the RFC's own text, not ported; its CELT tables were extracted from it by
-a script and checked against the RFC's prose tables (docs/decisions/2026-11-29-opus-decoder.md).
+a script and checked against the RFC's prose tables, and SILK's by `tools/opus-silk-tables.py`. SILK's resampler is
+left to implementations (RFC 6716 4.2.9); the decoder's is the reference's, written from that code (the owner's choice),
+so that its output is the reference decoder's bit for bit (docs/decisions/2026-11-29-opus-decoder.md).
 
 Two things the specifications leave to others. T.81 does not fix the IDCT's arithmetic, and output bit-exact with
 FFmpeg's needs its integer arithmetic: `SimpleIdct` implements the same arithmetic independently (its constants are

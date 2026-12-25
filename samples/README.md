@@ -18,7 +18,10 @@ them where they are. And for `heaac/`: HE-AAC (spectral band
 replication, parametric stereo, and the header's second part from a patched copy; and AAC LC: noise in M/S bands, and
 a 5.1 stream with a program config element, from another patched copy) from the Fraunhofer FDK encoder, made
 again by `tools/make-heaac-samples.sh <fdk-aac tree>`. `opus-rfc/` holds Opus bitstreams from RFC 6716's own encoder (silent frames, a stereo-to-mono splice with the reference
-decoder's output), made again by `tools/make-opus-rfc-samples.sh`; `opus/`, not committed, holds RFC 8251's test
+decoder's output), made again by `tools/make-opus-rfc-samples.sh`; `opus-ambisonics/` holds ambisonic Opus in RFC 8486's family 3 (projection) from libopusenc, which neither FFmpeg
+writes nor reads, made again by `tools/make-opus-ambisonics-samples.sh`; `tools/make-samples.sh` copies them here last
+and writes their references (and family 2's) with libopus itself (`tools/opus-ambisonics-decode.py`).
+`opus/`, not committed, holds RFC 8251's test
 vectors and `opus_compare`, which `tools/opus-vectors.sh` fetches and builds. From the repository root:
 
 ```

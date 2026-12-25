@@ -1,1 +1,11 @@
 #nullable enable
+ManagedCodecs.Containers.OggDemuxer
+ManagedCodecs.Containers.OggDemuxer.Audio.get -> ManagedCodecs.AudioStreamInfo!
+ManagedCodecs.Containers.OggDemuxer.Dispose() -> void
+ManagedCodecs.Containers.OggDemuxer.OggDemuxer(System.IO.Stream! stream, bool leaveOpen = false) -> void
+ManagedCodecs.Containers.OggDemuxer.ReadPacketInfo() -> System.Collections.Generic.IEnumerable<ManagedCodecs.PacketInfo>!
+ManagedCodecs.Containers.OggDemuxer.ReadPackets() -> System.Collections.Generic.IEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
+ManagedCodecs.Containers.OggDemuxer.Seek(long pts, int streamIndex) -> void
+ManagedCodecs.Containers.OggDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
+static ManagedCodecs.Containers.OggDemuxer.Open(string! path) -> ManagedCodecs.Containers.OggDemuxer!

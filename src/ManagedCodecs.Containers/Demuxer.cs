@@ -9,8 +9,8 @@ public static class Demuxer
 
     /// <summary>
     /// An <see cref="AviDemuxer"/>, <see cref="Mp4Demuxer"/>, <see cref="MatroskaDemuxer"/> (Matroska or WebM), <see cref="MxfDemuxer"/>,
-    /// <see cref="WavDemuxer"/>, <see cref="H264Demuxer"/>, <see cref="AdtsDemuxer"/> or <see cref="Mp3Demuxer"/>, by the
-    /// stream's first bytes.
+    /// <see cref="WavDemuxer"/>, <see cref="OggDemuxer"/> (Ogg Opus), <see cref="H264Demuxer"/>, <see cref="AdtsDemuxer"/> or
+    /// <see cref="Mp3Demuxer"/>, by the stream's first bytes.
     /// </summary>
     /// <param name="stream">A seekable stream holding the file; it is read from its start.</param>
     /// <param name="leaveOpen">Whether disposing the demuxer (or a failure here) leaves <paramref name="stream"/> open.</param>
@@ -45,6 +45,12 @@ public static class Demuxer
             if (read >= 4 && head[..4].SequenceEqual((ReadOnlySpan<byte>)[0x1A, 0x45, 0xDF, 0xA3]))
             {
                 return new MatroskaDemuxer(stream, leaveOpen);
+            }
+
+            // Ogg: a page's capture pattern ("OggS", version 0).
+            if (read >= 5 && head[..4].SequenceEqual("OggS"u8) && head[4] == 0)
+            {
+                return new OggDemuxer(stream, leaveOpen);
             }
 
             // MXF: a header partition pack, after a run-in of under 64 KiB.

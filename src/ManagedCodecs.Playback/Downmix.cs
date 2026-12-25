@@ -16,6 +16,45 @@ internal static class Downmix
     private static readonly ulong[] Defaults = [0xB, 0x107, 0x37, 0x3F, 0x70F, 0x63F];
 
     /// <summary>
+    /// Ambisonic channels (ACN order, SN3D: <see cref="AudioFrame.Ambisonic"/>) as interleaved stereo, by a pair of
+    /// coincident cardioid microphones facing left and right: left = (W + Y) / 2, right = (W - Y) / 2, from the zeroth
+    /// and the first channel of the first order (W, and Y, which points left); the higher orders and the vertical and
+    /// front-back channels add nothing to such a pair. A sound from the left is all in the left channel, one from ahead
+    /// half in each. The two non-diegetic channels after them, where there are (n + 1)² + 2, are a stereo pair already
+    /// and are added as they are. FFmpeg has no rule for it (its resampler refuses an ambisonic layout), so this is the
+    /// players' own (docs/decisions/2026-11-29-opus-decoder.md).
+    /// </summary>
+    public static float[] Ambisonic(AudioFrame frame)
+    {
+        int channels = frame.Channels;
+        int root = (int)Math.Sqrt(channels);
+        bool nonDiegetic = channels != root * root;
+        int count = frame.SampleCount;
+        var w = frame.Samples[0];
+        var y = channels - (nonDiegetic ? 2 : 0) >= 4 ? frame.Samples[1] : null;
+        var samples = new float[count * 2];
+        for (int i = 0; i < count; i++)
+        {
+            float side = y is null ? 0f : y[i];
+            samples[2 * i] = Half * (w[i] + side);
+            samples[(2 * i) + 1] = Half * (w[i] - side);
+        }
+
+        if (nonDiegetic)
+        {
+            var left = frame.Samples[channels - 2];
+            var right = frame.Samples[channels - 1];
+            for (int i = 0; i < count; i++)
+            {
+                samples[2 * i] += left[i];
+                samples[(2 * i) + 1] += right[i];
+            }
+        }
+
+        return samples;
+    }
+
+    /// <summary>
     /// Each channel's weight into left and right, or null where the channels keep today's rule (the first two): two or
     /// fewer, or more than eight with no layout named (FFmpeg has no default layout for them).
     /// </summary>

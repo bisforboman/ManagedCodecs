@@ -43,7 +43,7 @@ public class LiveRtspUdpTests
             Ssrc = SsrcOf(units[0][0]),
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < units.Count; i++)
         {
@@ -97,7 +97,7 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {
@@ -144,7 +144,7 @@ public class LiveRtspUdpTests
             Ssrc = ssrc,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {
@@ -160,10 +160,11 @@ public class LiveRtspUdpTests
     [Fact]
     public void CountsAPacketLaterThanTheWindowAsLost()
     {
-        // The third frame's second packet comes 300 ms after the rest of the frame (the window is 50 ms): by then its
-        // frame was given up, incomplete, and the packet itself is dropped.
+        // The third frame's second packet comes once the window has passed since the rest of the frame: its frame was
+        // given up, incomplete, and the packet itself is dropped.
         var frames = LiveRtspJpegTests.Frames(RtpJpegDepacketizerTests.GStreamer("jpeg-422"));
         using var gate = new SemaphoreSlim(0);
+        using var givenUp = new SemaphoreSlim(0);
         using var server = new RtspTestServer(JpegSdp, async play =>
         {
             for (int f = 0; f < frames.Count; f++)
@@ -178,7 +179,9 @@ public class LiveRtspUdpTests
 
                 if (f == 2)
                 {
-                    await Task.Delay(300, play.Token);
+                    // Once the player has given the packet up, not after a time: a player stalled for longer than that
+                    // reads the packet with the others, in the window, and rightly loses nothing.
+                    await givenUp.WaitAsync(play.Token);
                     await play.SendAsync(frames[f][1]);
                 }
 
@@ -191,15 +194,15 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         foreach (int i in new[] { 0, 1, 3, 4 })
         {
             if (i == 3)
             {
                 WaitFor(player, () => player.Statistics.DamagedFrames == 1 ? player : null);
-                Thread.Sleep(400); // past the late packet
-                gate.Release();
+                givenUp.Release();
+                gate.Release(); // the next frame comes after the late packet
             }
 
             var shown = WaitFor(player, player.TakeLatest);
@@ -286,7 +289,7 @@ public class LiveRtspUdpTests
             UdpOnly = true,
         };
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int f = 0; f < frames.Count; f++)
         {

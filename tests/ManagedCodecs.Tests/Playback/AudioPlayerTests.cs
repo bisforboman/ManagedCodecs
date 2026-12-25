@@ -6,7 +6,7 @@ using ManagedCodecs.Playback;
 namespace ManagedCodecs.Tests.Playback;
 
 /// <summary>
-/// <see cref="AudioPlayer"/>: every audio-only sample (.wav, raw MP3 and AAC) of one or two channels plays its decoder's
+/// <see cref="AudioPlayer"/>: every audio-only sample (.wav, raw MP3 and AAC, Ogg Opus) of one or two channels plays its decoder's
 /// own output, as interleaved stereo in file order (more channels: <see cref="DownmixTests"/>); Loop plays it again; what ends the decoding is kept in Error.
 /// </summary>
 public class AudioPlayerTests
@@ -21,8 +21,9 @@ public class AudioPlayerTests
 
         foreach (var file in Directory.EnumerateFiles(TestSamples.Directory).Order())
         {
-            // More than two channels are downmixed: DownmixTests compares them with FFmpeg's (name.stereo.f32).
-            if (Path.GetExtension(file) is ".wav" or ".mp3" or ".aac" && !File.Exists(TestSamples.ReferenceOf(file, ".stereo.f32")))
+            // More than two channels are downmixed: DownmixTests compares them with FFmpeg's (name.stereo.f32); ambisonics
+            // are decoded as Expected says.
+            if (Path.GetExtension(file) is ".wav" or ".mp3" or ".aac" or ".opus" && !File.Exists(TestSamples.ReferenceOf(file, ".stereo.f32")))
             {
                 names.Add(Path.GetFileName(file));
             }
@@ -318,14 +319,32 @@ public class AudioPlayerTests
             CodecIds.AdpcmImaWav => new ImaAdpcmDecoder(audio),
             CodecIds.AdpcmMs => new MsAdpcmDecoder(audio),
             CodecIds.AdpcmG726 => new G726Decoder(audio),
+            CodecIds.Opus => new ManagedCodecs.Opus.OpusDecoder(audio),
             _ => new PcmDecoder(audio),
         };
+
+        // Ambisonic Opus (RFC 8486's families 2 and 3) as a pair of cardioids facing left and right, (W ± Y) / 2, and
+        // the non-diegetic pair after the ambisonic channels added as it is.
+        bool ambisonic = audio.Codec == CodecIds.Opus && audio.CodecPrivate.Length > 18 && audio.CodecPrivate.Span[18] is 2 or 3;
         var samples = new List<float>();
         foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == audio.StreamIndex))
         {
             var frame = decoder.Decode(packet);
+            int square = (int)Math.Sqrt(frame.Channels);
+            bool nonDiegetic = square * square != frame.Channels;
             for (int i = 0; i < frame.SampleCount; i++)
             {
+                if (ambisonic)
+                {
+                    float w = frame.Samples[0][i];
+                    float y = square >= 2 ? frame.Samples[1][i] : 0f;
+                    float left = nonDiegetic ? frame.Samples[^2][i] : 0f;
+                    float right = nonDiegetic ? frame.Samples[^1][i] : 0f;
+                    samples.Add((0.5f * (w + y)) + left);
+                    samples.Add((0.5f * (w - y)) + right);
+                    continue;
+                }
+
                 samples.Add(frame.Samples[0][i]);
                 samples.Add(frame.Samples[frame.Channels > 1 ? 1 : 0][i]);
             }

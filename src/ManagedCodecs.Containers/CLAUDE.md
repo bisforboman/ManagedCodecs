@@ -1,4 +1,4 @@
-# Containers: notes for working on the AVI, MP4, Matroska, ADTS, MP3 and MXF demuxers
+# Containers: notes for working on the AVI, MP4, Matroska, ADTS, MP3, Ogg and MXF demuxers
 
 The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies too.
 
@@ -112,3 +112,11 @@ The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies t
   Matroska Language as "eng" and FlagDefault as set, and QuickTime's Macintosh language codes by a table of FFmpeg's
   (`Mp4Demuxer.MacintoshLanguages`, read code by code from ffprobe). FFmpeg's Matroska muxer writes FlagDefault 0 on a
   lone audio track; its MP4 muxer enables the first track of a kind where none is marked, and writes no title.
+- Ogg Opus timestamps (FFmpeg's oggparseopus): the first audio page's packets count back from its granule position,
+  unless that page is also the stream's last, whose granule position is the trimmed end: then they start at 0 (a file
+  of one audio page, like a short 120 ms-packet one). The last packet of an end-of-stream page is cut to its granule
+  position: duration shortened, the rest as SkipEndSamples (ffprobe's "Skip Samples" side data, 0 and the trim).
+- Chained Ogg files: FFmpeg restarts each link's times (from minus its pre-skip) and keeps one decoder across links
+  (no new extradata, a glitch at the join); opusdec (opus-tools) decodes each link afresh, which `OggDemuxer` and
+  `OpusDecoder` follow. `cat a.opus b.opus` makes one (FFmpeg's muxer picks each file's serial number at random; a
+  link with the last one's number is still told apart, by its first page's BOS flag after the last link's EOS).

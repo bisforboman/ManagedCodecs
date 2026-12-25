@@ -445,7 +445,12 @@ public class RtpAudioDepacketizerTests
 
     // The first format that plays, in the SDP's order, across audio tracks.
     [InlineData("m=audio 0 RTP/AVP 98 8\r\na=rtpmap:98 G729/8000\r\n", CodecIds.PcmAlaw, 8000, 1, null)]
-    [InlineData("m=audio 0 RTP/AVP 98\r\na=rtpmap:98 opus/48000/2\r\nm=audio 0 RTP/AVP 0\r\n", CodecIds.PcmMulaw, 8000, 1, null)]
+    [InlineData("m=audio 0 RTP/AVP 98\r\na=rtpmap:98 AMR/8000\r\nm=audio 0 RTP/AVP 0\r\n", CodecIds.PcmMulaw, 8000, 1, null)]
+
+    // Opus (RFC 7587): always opus/48000/2, decoded as stereo whatever the fmtp's stereo hints.
+    [InlineData("m=audio 0 RTP/AVP 111\r\na=rtpmap:111 opus/48000/2\r\na=fmtp:111 minptime=10;useinbandfec=1\r\n", CodecIds.Opus, 48000, 2, null)]
+    [InlineData("m=audio 0 RTP/AVP 97\r\na=rtpmap:97 OPUS/48000/2\r\na=fmtp:97 sprop-stereo=0\r\n", CodecIds.Opus, 48000, 2, null)]
+    [InlineData("m=audio 0 RTP/AVP 97\r\na=rtpmap:97 opus/16000/1\r\n", null, 0, 0, "opus")] // not RFC 7587's clock
 
     // None that plays: the first one's name.
     [InlineData("m=audio 0 RTP/AVP 96\r\na=rtpmap:96 MP4A-LATM/16000/1\r\na=fmtp:96 cpresent=1;config=400028103fc0\r\n", null, 0, 0, "MP4A-LATM")] // its config in the stream, which is not read

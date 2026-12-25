@@ -36,7 +36,7 @@ public class LiveRtspJpegTests
             await Task.Delay(Timeout.Infinite, play.Token);
         });
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {
@@ -72,7 +72,7 @@ public class LiveRtspJpegTests
             await Task.Delay(Timeout.Infinite, play.Token);
         });
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         foreach (int i in new[] { 0, 1, 3, 4 })
         {
@@ -134,7 +134,7 @@ public class LiveRtspJpegTests
             await Task.Delay(Timeout.Infinite, play.Token);
         });
 
-        using var player = new LivePlayer(new RtspSource(server.Uri));
+        using var player = new LivePlayer(server.Unstalled());
         player.Start();
         for (int i = 0; i < frames.Count; i++)
         {

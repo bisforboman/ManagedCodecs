@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Net;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
+using ManagedCodecs.Opus;
 using ManagedCodecs.Playback.Rtsp;
 
 namespace ManagedCodecs.Playback;
@@ -34,6 +35,12 @@ public sealed class LivePlayer : IDisposable
 
     // The RTP clock of H.264 (RFC 6184) and JPEG (RFC 2435).
     private const int VideoClockRate = 90000;
+
+    // A queued audio frame's index that marks an empty one standing in for a lost packet (Opus), and at most 100 ms of
+    // Opus's 20 ms packets concealed after a gap.
+    private const int Concealed = -1;
+    private const int Recovered = -2;
+    private const int MaxConcealedPackets = 5;
 
     // How long a UDP packet ahead of a missing one is held for it (docs/decisions/2026-11-14-live-rtsp-udp.md, decision 2).
     private static readonly TimeSpan ReorderWindow = TimeSpan.FromMilliseconds(50);
@@ -128,9 +135,10 @@ public sealed class LivePlayer : IDisposable
 
     /// <summary>
     /// The camera's audio as it plays, once connected: its codec (<see cref="CodecIds.Aac"/>,
-    /// <see cref="CodecIds.PcmAlaw"/>, <see cref="CodecIds.PcmMulaw"/>, or G.726 as <see cref="CodecIds.AdpcmG726Le"/>
-    /// or <see cref="CodecIds.AdpcmG726"/>, the bits a code its CodecPrivate), and the rate and channels its SDP gives (an
-    /// <see cref="AudioChunk"/> says the decoder's own rate, HE-AAC's twice this). Null without
+    /// <see cref="CodecIds.PcmAlaw"/>, <see cref="CodecIds.PcmMulaw"/>, G.726 as <see cref="CodecIds.AdpcmG726Le"/>
+    /// or <see cref="CodecIds.AdpcmG726"/>, the bits a code its CodecPrivate, or <see cref="CodecIds.Opus"/>, always
+    /// 48 kHz stereo), and the rate and channels its SDP gives (an <see cref="AudioChunk"/> says the decoder's own rate,
+    /// HE-AAC's twice this). Null without
     /// <see cref="RtspSource.Audio"/>, before the first connection, and when the camera has no audio that plays
     /// (<see cref="SkippedAudioCodec"/>) or refused to send it (<see cref="Error"/>).
     /// </summary>
@@ -138,7 +146,8 @@ public sealed class LivePlayer : IDisposable
 
     /// <summary>
     /// With <see cref="RtspSource.Audio"/>, when the camera has audio but none that plays (<see cref="Audio"/> is null):
-    /// the SDP's name for its first audio format (<c>MP4A-LATM</c>, <c>opus</c>). Null otherwise.
+    /// the SDP's name for its first audio format (<c>MP4A-LATM</c> with its config in the stream, <c>AMR</c>). Null
+    /// otherwise.
     /// </summary>
     public string? SkippedAudioCodec => _skippedAudio;
 
@@ -769,13 +778,29 @@ public sealed class LivePlayer : IDisposable
         var depacketizer = new RtpAudioDepacketizer(track);
         var frames = new List<byte[]>();
         var times = new List<(uint Timestamp, int Index)>();
+        bool conceals = track.Codec == CodecIds.Opus;
         long lost = 0;
         long damaged = 0;
         return packet =>
         {
             depacketizer.Add(packet, frames, times);
-            Interlocked.Add(ref _lost, depacketizer.LostPackets - lost);
+            long newlyLost = depacketizer.LostPackets - lost;
+            Interlocked.Add(ref _lost, newlyLost);
             lost = depacketizer.LostPackets;
+            if (conceals && newlyLost > 0 && frames.Count > 0)
+            {
+                // Opus conceals lost packets (RFC 6716 4.4): an empty one for each, up to 100 ms of them, decoded
+                // before the next packet's; past that the sound has a gap, as for the other codecs. The last, just
+                // before the packet that came, is recovered from that packet's in-band FEC where it has some (its
+                // SILK frames' LBRR copies, 4.2.5), concealed where not.
+                long count = Math.Min(newlyLost, MaxConcealedPackets);
+                for (long i = 0; i < count; i++)
+                {
+                    bool last = i == count - 1;
+                    _audioUnits.Enqueue(new QueuedAudio(last ? frames[0] : [], decoder, rtcp, times[0].Timestamp, last ? Recovered : Concealed));
+                }
+            }
+
             Interlocked.Add(ref _audioDamaged, depacketizer.Damaged - damaged);
             damaged = depacketizer.Damaged;
 
@@ -1237,10 +1262,15 @@ public sealed class LivePlayer : IDisposable
                         sincePacket = 0;
                     }
 
+                    // A concealed frame has no packet's time: not placed by the camera's clock.
+                    bool concealed = queued.Index is Concealed or Recovered;
+
                     AudioFrame frame;
                     try
                     {
-                        frame = queued.Decoder.Decode(queued.Data);
+                        frame = queued.Index == Recovered && queued.Decoder is OpusDecoder opus
+                            ? opus.Recover(queued.Data)
+                            : queued.Decoder.Decode(queued.Data);
                     }
                     catch (Exception e)
                     {
@@ -1258,8 +1288,12 @@ public sealed class LivePlayer : IDisposable
                         // Captured when the packet's RTP timestamp says, by the camera's clock, and the length of
                         // the packet's earlier frames after that (docs/decisions/2026-11-15-live-rtcp.md, point 3).
                         Interlocked.Increment(ref _audioDecoded);
-                        var chunk = AudioPipeline.ToStereo(frame, queued.Rtcp.CaptureTime(queued.Timestamp)?.AddTicks(sincePacket));
-                        sincePacket += Ticks(chunk);
+                        var chunk = AudioPipeline.ToStereo(frame, concealed ? null : queued.Rtcp.CaptureTime(queued.Timestamp)?.AddTicks(sincePacket));
+                        if (!concealed)
+                        {
+                            sincePacket += Ticks(chunk);
+                        }
+
                         Queue(chunk);
                     }
                 }
@@ -1426,7 +1460,9 @@ public sealed class LivePlayer : IDisposable
     private sealed record QueuedUnit(RtpAccessUnit Unit, TimeSpan Time, int Generation, RtcpSession Rtcp);
 
     // An audio frame and its connection's decoder (a new connection starts a new one).
-    // Its RTP timestamp is its packet's, and Index its place among the frames that packet completed.
+    // Its RTP timestamp is its packet's, and Index its place among the frames that packet completed, or Concealed: an
+    // empty one that stands in for a lost packet (Opus), or Recovered: the next packet, whose in-band FEC stands in for
+    // the lost one just before it (Opus).
     private sealed record QueuedAudio(byte[] Data, IAudioDecoder Decoder, RtcpSession Rtcp, uint Timestamp, int Index);
 
     // The audio track as set up: where its packets go, its channel on the RTSP connection or its UDP ports, and SETUP's answer.

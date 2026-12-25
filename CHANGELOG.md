@@ -18,11 +18,27 @@ run time.
 - ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, 4:2:2, progressive, to 10-bit frames,
   bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it `CodecIds.Rdd36`. Interlaced frames,
   4:4:4, alpha and 12 bits are refused for now (issue #461; docs/decisions/2026-11-15-rdd36-decoder.md).
-- ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus's CELT mode (RFC 6716; music and fullband, every frame
-  size and bandwidth, mono and stereo) to 48 kHz float, checked against RFC 8251's test vectors and libopus; SILK and
-  hybrid packets throw `NotSupportedException` for now. `CodecIds.Opus` for Matroska's A_OPUS (which kept its Codec ID
-  before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is dropped
-  at the start, as FFmpeg does (docs/decisions/2026-11-29-opus-decoder.md).
+- ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus (RFC 6716) in all three modes, CELT (music and
+  fullband, every frame size and bandwidth), SILK (speech, narrowband to wideband, 10 to 60 ms) and hybrid, mono,
+  stereo and up to eight channels (RFC 7845's channel mapping family 1) and ambisonics (RFC 8486's families 2 and 3:
+  ACN channels, mapped or through the demixing matrix), with the switches between them and lost
+  packets concealed as the reference decoder conceals them or, with `Recover`, recovered from the next packet's in-band
+  FEC (SILK's LBRR frames), to 48 kHz
+  float; checked against RFC 8251's
+  twelve test vectors (SILK's output bit-exact) and libopus. `CodecIds.Opus` for Matroska's A_OPUS (which kept its
+  Codec ID before: a change) and MP4's Opus entry, whose OpusHead the codec private data is; Matroska's codec delay is
+  dropped at the start, as FFmpeg does (docs/decisions/2026-11-29-opus-decoder.md).
+- Containers: `OggDemuxer` reads Ogg Opus files (`.opus`, RFC 7845), which `Demuxer.Open` recognizes: packets timed as
+  FFmpeg's, the pre-skip and the end's trim as skip samples, damaged pages skipped by their CRCs; a chained file's links (RFC 3533 4) one after another with
+  continuous times, each decoded afresh as opusdec does (a link of more channels than the first throws
+  `NotSupportedException`).
+- Core: `Packet.NewCodecPrivate` (and `PacketInfo`'s), the codec private data from a packet on where it changes inside
+  a stream: the `OpusHead` of a chained Ogg file's next link, on which `OpusDecoder` starts afresh.
+- Playback: `MediaPlayer` and `AudioPlayer` play Opus of up to eight channels (WebM's usual sound, .opus files) and
+  ambisonic Opus (by two cardioids facing left and right, the non-diegetic pair added),
+  and `LivePlayer` plays it over RTP (RFC 7587's `opus/48000/2`, WebRTC's sound), its lost packets concealed by the decoder (the last of a gap recovered from the next packet's FEC); all three
+  skipped it before, and `SkippedAudioCodec` no longer names it. ManagedCodecs.Playback now depends on
+  ManagedCodecs.Opus.
 - Playback: ONVIF cameras found and their streams' RTSP URLs asked for. `OnvifDiscovery.FindAsync` probes the
   machine's networks (WS-Discovery, ONVIF Core 7), and `OnvifDevice.GetStreamsAsync` asks a camera for each media
   profile's URL, encoding and size (GetProfiles, GetStreamUri), with HTTP Digest or the WS-Security UsernameToken

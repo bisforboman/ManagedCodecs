@@ -372,9 +372,10 @@ carries the requests in base64, one cookie joining them (docs/decisions/2026-11-
 
 ### Audio over RTSP
 
-With `RtspSource.Audio`, `LivePlayer` sets up the camera's first AAC or G.711 audio track beside the video
-(docs/decisions/2026-11-15-live-rtsp-audio.md). It adds no decoding of its own (`AacDecoder`, `PcmDecoder`), so the
-checks are of the packets and the player.
+With `RtspSource.Audio`, `LivePlayer` sets up the camera's first AAC, G.711, G.726 or Opus audio track beside the
+video (docs/decisions/2026-11-15-live-rtsp-audio.md; Opus: docs/decisions/2026-11-29-opus-decoder.md, slice 4). It adds
+no decoding of its own (`AacDecoder`, `PcmDecoder`, `G726Decoder`, `OpusDecoder`), so the checks are of the packets and
+the player.
 
 | Recording (make-samples.sh, `-c copy -f rtp`) | Packetizer | What it has |
 |---|---|---|
@@ -384,6 +385,7 @@ checks are of the packets and the player.
 | `wav-alaw-codes.rtp` | FFmpeg, RFC 3551 | A-law mono as the static payload type 8, no `a=rtpmap` |
 | `wav-mulaw-codes.rtp` | the same | µ-law stereo as `PCMU/8000/2` |
 | `aac-stereo-48k-latm.rtp` | FFmpeg, `-rtpflags latm`: RFC 6416's `MP4A-LATM`, `cpresent=0` | AAC LC, an access unit an audioMuxElement, an element a packet |
+| `rtp-opus-hybrid.rtp`, `rtp-opus-silk.rtp` | FFmpeg, RFC 7587: `opus/48000/2`, `sprop-stereo=1` | an Opus packet a packet: hybrid that turns into CELT, and SILK stereo (libopus voip samples) |
 | `gstreamer/aac-single.rtp` (committed, tools/gst-audio-record.py) | GStreamer 1.24's `rtpmp4gpay`, RFC 3640, `mode=AAC-hbr` | AAC LC (FFmpeg's encoder through `avenc_aac`), one access unit a packet |
 | `gstreamer/aac-fragmented.rtp` | the same with `mtu=200` | every access unit over 3 to 5 packets: 163 packets for 41 |
 | `gstreamer/alaw.rtp`, `gstreamer/mulaw.rtp` | GStreamer's `rtppcmapay`, `rtppcmupay` | the static payload types 8 and 0 with no `a=rtpmap`, 1024 samples a packet |
@@ -406,21 +408,24 @@ checks are of the packets and the player.
     ones; and through `LivePlayer`, interleaved sound alone as the decoder's chunks in order. The tests' packetizer
     and the depacketizer share one reading of the RFC.
   - The SDP's audio track: the static types 0 and 8, `PCMA` with a rate, `MPEG4-GENERIC` with its parameters in any
-    case and order, the first format that plays across tracks, and what doesn't play by name (`MP4A-LATM`, a payload
-    type with no `a=rtpmap`, `MPEG4-GENERIC` in another mode, or without a `config`).
+    case and order, `opus/48000/2` in any case (and refused at another clock rate), the first format that plays across
+    tracks, and what doesn't play by name (`MP4A-LATM` with its config in the stream, a payload type with no
+    `a=rtpmap`, `MPEG4-GENERIC` in another mode, or without a `config`).
 - **`LiveRtspAudioTests`** runs `RtspTestServer` with a video and an audio recording as two tracks:
   - In lockstep, every chunk taken is the decoder's for the access units in order (AAC LC over the connection and
-    over UDP, HE-AAC, A-law, µ-law over UDP), and the audio's SETUP is in the video's session, on channels 2 and 3 or
-    a port pair of its own.
+    over UDP, HE-AAC, A-law, µ-law over UDP, Opus hybrid and CELT over the connection and SILK over UDP), and the
+    audio's SETUP is in the video's session, on channels 2 and 3 or a port pair of its own.
   - Without `Audio` there is one SETUP and no sound, even from a server that sends it.
   - The audio's SETUP refused, LATM with its config in the stream (`cpresent=1`), and a `config` the decoder refuses:
     the video plays, `Audio` is null, and
     `Error` or `SkippedAudioCodec` says why.
   - 94 frames never taken leave the newest 23 (0.49 s) and count 71 dropped.
   - A lost packet and a frame the decoder rejects are counted, and the sound goes on.
+  - Opus's lost packets are concealed: before the packet after a gap, the decoder's concealment of one packet for each
+    lost, five at most (a gap of six concealed as five).
   - Video that stalls while audio still comes reconnects, over the connection and over UDP.
 - **Mutation entries:** no audio SETUP without `Audio`, the audio's packets not counting against a stall (both
-  transports), the queue's bound, and a fragmented unit ending where another starts.
+  transports), the queue's bound, a fragmented unit ending where another starts, and Opus's concealment.
 - **mediamtx 1.21.3, nightly** (tools/rtsp-nightly.py): a 640x360 H.264 clip with AAC LC sound (pink noise, FFmpeg's
   encoder without PNS), pushed by FFmpeg, served over the connection and with `rtspTransports: [udp]`.
   `mcdec --live --audio` checks each chunk taken against the clip's decoded audio. A frame's samples depend on the
@@ -2182,30 +2187,130 @@ every base run): about 0.9% of the frame. `h264-high-default.mp4` (I, P and B) m
 
 ## Opus
 
-`OpusDecoder` (ManagedCodecs.Opus), CELT so far (docs/decisions/2026-11-29-opus-decoder.md). Conformance as RFC 6716
-defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and the range decoder's final
-state after each packet equal to the encoder's.
+`OpusDecoder` (ManagedCodecs.Opus), all three modes: CELT, SILK and hybrid (docs/decisions/2026-11-29-opus-decoder.md).
+Conformance as RFC 6716 defines it (6): the output within `opus_compare`'s thresholds of the reference decoder's, and
+the range decoder's final state after each packet equal to the encoder's.
 
-- **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): 01, 07 and 11, the CELT-only
-  ones (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding). Every packet ends at the
-  encoder's final range; each passes `opus_compare` (99.9, 99.8 and 99.8%, where RFC 6716's own decoder scores 99.8,
-  99.6 and 99.7); and every 16-bit sample is within one step of the `.dec` reference (with intensity stereo's phase
-  shift, as libopus decodes), over 99.9% of them equal.
+- **RFC 8251's test vectors** (`OpusVectorTests`; samples/opus/, tools/opus-vectors.sh): all twelve. 01, 07 and 11 are
+  CELT only (2.5 to 20 ms, every bandwidth, mono and stereo, packets of every code, padding); 02, 03 and 04 SILK only
+  (narrowband, mediumband, wideband; 10 to 60 ms, mono and stereo); 05 and 06 hybrid (super-wideband and fullband);
+  08 and 09 SILK then CELT; 10 CELT and hybrid in turn; 12 SILK and hybrid in turn. Every packet ends at the encoder's
+  final range and each passes `opus_compare` (01, 07, 11: 99.9, 99.8 and 99.8%, where RFC 6716's own decoder scores
+  99.8, 99.6 and 99.7). SILK is integer and its resampler the reference's, so 02 to 04 are the `.dec` reference bit
+  for bit, as are vector 12's 386 SILK packets before its first hybrid one; the others within one 16-bit step of it
+  (with intensity stereo's phase shift, as libopus decodes).
 - **RFC 6716's encoder's bitstreams** (samples/opus-rfc/, tools/make-opus-rfc-samples.sh, committed): silent frames at a
   constant bitrate, 24 kbit/s stereo, and a stereo-mono-stereo splice with the reference decoder's output: final
-  ranges, and the splice within one step.
-- **libopus** (`OpusConformanceTests`): 20 samples of libopus (lowdelay, CELT only) and FFmpeg's own encoder, in WebM,
-  Matroska and MP4, whole and with the pre-skip dropped, within one 16-bit step of libopus's output (its values are
-  16-bit: every difference measured 2^-16, their rounding, plus about 1e-7).
+  ranges, and the splice within one step. A SILK splice (60 ms stereo packets with mid-only frames, 20 ms mono ones at
+  the same internal rate, stereo again), and SILK with 18 of 302 packets lost (alone and in runs, three where the level
+  falls): final ranges, and the reference's output bit for bit, its concealment, comfort noise and the glue into the
+  next good frame included. In-band FEC: libopus's SILK with LBRR frames (20 ms mono narrowband, 20 ms stereo
+  wideband, 60 ms mono wideband), 26 of 236 packets dropped, decoded as `opus_demo -inbandfec` does (a packet behind;
+  a lost packet from the next one's LBRR frames, `OpusDecoder.Recover`): the reference's output bit for bit
+  (`FecMatchesTheReferenceDecoderExactly`). CELT with 26 of 502 packets lost (20 ms stereo, 10 ms mono; alone, in pairs,
+  in runs of eight) and hybrid with 12 of 101, against the reference decoder with RFC 8251's decoder fixes (RFC 6716's
+  lacks 8251 9's hybrid folding, so differs on lossless hybrid frames too): CELT's concealment is the reference's (the
+  last pitch period through an order-24 linear prediction for four losses, then noise; noise in hybrid), float like the
+  rest of CELT. Hybrid is within one step throughout; CELT outside the lost packets too, and each lost one at least
+  30 dB from the reference's (measured 38 dB and up: the prediction amplifies the history's last-bit differences; the
+  fading overlap before it, 0 to 3 dB) (`CeltConcealmentFollowsTheReferenceDecoder`). Mode switches without a
+  redundant frame (4.5.2, not normative; the RFC's encoder writes one at almost every switch, so CELT, SILK and hybrid
+  streams spliced every 100 ms): into and out of CELT at 20, 10, 5 and 2.5 ms, from SILK and from hybrid, against the
+  same reference. Into CELT, from SILK's concealment, within one step; out of CELT the first 5 ms come from CELT's
+  concealment, at least 40 dB from the reference's (measured 49 dB and up), the rest within one step
+  (`SwitchesWithoutARedundantFrameFollowTheReferenceDecoder`).
+- **libopus** (`OpusConformanceTests`): 38 samples, of libopus (lowdelay, CELT only; voip, SILK: each bandwidth, 10 to
+  60 ms, stereo with mid-only frames, LBRR, a switch to CELT with a redundant frame; voip at hybrid rates, fullband and
+  super-wideband, 10 and 20 ms, switching to CELT; Ogg files: mono, stereo, 120 ms packets, 5.1 and 7.1, the 5.1 one
+  also in Matroska and MP4) and FFmpeg's own encoder, whole and with the pre-skip dropped, within one 16-bit step of
+  libopus's output (its values are 16-bit: every difference measured 2^-16, their rounding, plus about 1e-7). The
+  multichannel files show the channels in FFmpeg's order (WAVE's), each its own tone.
+- **Ambisonics** (RFC 8486; `OpusConformanceTests` too): family 2 from FFmpeg's libopus encoder (`-mapping_family 2`:
+  first order, first order with the non-diegetic pair, third order, 16 channels) and family 3 from libopusenc
+  (projection: first order, with the pair, second and third order; committed in samples/opus-ambisonics/, as FFmpeg's
+  encoder writes no family 3), each channel its own tone. The references are libopus's own float output
+  (tools/opus-ambisonics-decode.py, its multistream and projection decoders through ctypes), not FFmpeg's: FFmpeg 6.1
+  can't open family 3 at all, and its libopus decoding reorders 3 to 8 ambisonic channels as Vorbis's speakers (the
+  6-channel sample's channels came out in 5.1's order). Every sample within 4.2e-7 of it (one 16-bit step is the
+  tolerance), a third to a half of the values equal. By hand-made heads (`OpusUnitTests`): the demixing matrix's
+  layout (a column a stream channel, Q15) on known weights, family 2's channels in ACN order unreordered, and channel
+  counts that aren't (n + 1)² or 2 more, a mapping table or a matrix cut short, refused as malformed. Played
+  (`DownmixTests`, `AudioPlayerTests`): two cardioids facing left and right, (W ± Y) / 2, the non-diegetic pair added;
+  FFmpeg has no rule to check it against (its resampler refuses ambisonic layouts). Not checked: orders above third
+  (up to 14 and 227 channels are taken), a file from another encoder.
+- **Multistream** (`OpusUnitTests`): a self-delimited stream (RFC 6716 Appendix B) in codes 0, 1 (CBR) and 2 before a
+  second, each output channel what its stream decodes to alone, a channel mapped to 255 silent; family 255 and more
+  than eight channels in family 1 refused by name, malformed mapping tables and unequal or missing streams
+  refused as malformed. Played (`DownmixTests`), 5.1 and 7.1 come out as FFmpeg's `-ac 2` downmixes libopus's
+  output, within one 16-bit step times the downmix's weights.
 - **Coverage** (`OpusUnitTests`): each sample reaches what it is named for, and the samples and vectors together every
-  tool the decoder counts; the packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on
-  small codebooks; the FFT against its definition; malformed and cut packets end in `InvalidDataException`.
+  tool the decoder counts (SILK's bandwidths, signal types, mid-only and LBRR frames, hybrid and redundant frames among
+  them); the
+  packet framing and RFC 6716's malformed packets (3.4); the PVQ index as a bijection on small codebooks, and the
+  codebook sizes made once (every V(N,K) that fits 32 bits) against their recurrence; the FFT against its definition;
+  SILK's LPC synthesis (64-bit products, straight-line) against the RFC's macros on random input, bit for bit;
+  malformed and cut packets end in `InvalidDataException`.
+- **SILK's parts** (`SilkUnitTests`): the fixed-point steps against 64-bit arithmetic, the approximate divisions,
+  logarithms and square root within their error, NLSF stabilization's spacings, the stability test on known filters,
+  every stabilized NLSF vector a stable filter, the resampler's gain.
 - **Tables** (`CeltTablesTests`): the band edges and the static allocation, extracted from the RFC's code, against its
-  prose Tables 55 and 57.
+  prose Tables 55 and 57. SILK's tables are written by `tools/opus-silk-tables.py` from the same code; the bit-exact
+  vectors check them.
 - **Mutations**: Matroska's codec delay, the silence flag, anti-collapse, the phase shift, dual stereo's end at the
-  intensity band, a mono frame's energy prediction after stereo, each caught.
-- **Not checked**: the band energy cap of RFC 8251 8 (no stream reaches it), a lost packet's concealment (not normative;
-  a fading overlap here), more than two channels.
+  intensity band, a mono frame's energy prediction after stereo; SILK's side channel reset after mid-only frames, the
+  side frame's coding after a skipped one, the resamplers at mono-stereo switches, LBRR frames read past, and decoded
+  for FEC (read, no redundant frame read, the stereo predictors and mid-only flag, the side's own LBRR frame, an LBRR
+  frame's coding), the fade into
+  a redundant CELT frame and the CELT state kept after it; hybrid's missing post-filter, its redundant bytes off the
+  range decoder's end, RFC 8251 9's folding, the silent CELT frame at hybrid to SILK; SILK concealment's bandwidth
+  expansion, glue, comfort noise and forgotten gain clamp; CELT concealment's choice of noise or pitch, the noise's
+  energy decay, the pitch period's fade and decay, the energy limit, TDAC and the loss count's reset; the switch
+  without a redundant frame into CELT and out of it, its fade after 2.5 ms and in a shorter frame, each caught.
+- **Playback** (`MediaPlayerTests`): Opus in Matroska plays as the decoder decodes it; AC-3 is named as skipped.
+- **Not checked**: the band energy cap of RFC 8251 8 and SILK's wrap-around guards of RFC 8251 6 and 7 (no valid stream
+  reaches them); more than two channels.
+
+### Performance notes
+
+Timed against libopus itself (Ubuntu's 1.4, `opus_decode_float` packet by packet from a small C harness, best of five
+loops) rather than `ffmpeg -benchmark`, which took 0.42 to 0.50 s for a minute of Opus, SILK or CELT, where libopus's own
+decoding takes 0.04 to 0.08 s: the rest is FFmpeg's. Six 60 s libopus streams (2026-12-24, a 4-core cloud VM, mcdec's last loop of 10, medians of five
+interleaved runs), microseconds a 20 ms packet:
+
+| Stream | Before | Now | libopus |
+|---|---|---|---|
+| CELT stereo 128 kbit/s | 139.0 | 49.1 | 26.8 |
+| CELT stereo 64 kbit/s | 116.8 | 41.7 | 22.8 |
+| hybrid then CELT, fullband stereo 32 kbit/s | 133.4 | 57.3 | 30.8 |
+| hybrid then CELT, super-wideband mono 24 kbit/s | 68.1 | 30.6 | 16.4 |
+| SILK then CELT, wideband stereo 24 kbit/s | 84.3 | 41.9 | 20.3 |
+| SILK wideband mono 16 kbit/s | 23.7 | 20.2 | 12.1 |
+
+What it took, by perf: the FFT was 33 to 43% of every CELT frame, a recursion down to single points with an O(p^2)
+combine; now iterative, digit-reversed by a table and radix-2, 3, 4 and 5 butterflies, the MDCT's pre-rotation writing
+straight into that order. The PVQ codebook's V(N,K) table was built per band (9%); now once. The post-filter ran its
+taps with both gains 0 (most CELT frames of noise-like music); it returns as libopus does. De-emphasis decayed into
+subnormals in silence (12% of the hybrid stream); 1e-30 a sample keeps it out, as libopus adds, and a stereo frame's
+two channels share one loop. SILK's LPC synthesis computes SMULWB as one 64-bit product, which is exact (13% of the
+SILK stream). A second round: the FFT's twiddles stored per factor in the order its butterflies read them (they were
+strided reads across one table) and the MDCT's post-rotation and de-shuffle in one pass, the output the same bits;
+`compare.yml` on GitHub's runners (bench.py's Opus samples, medians of 7 interleaved runs, mcdec's last loop) put CELT
+at 0.942 (x64) and 0.948 (ARM64) of the time before, hybrid at 0.964 and 0.957, SILK unchanged. Tried and dropped, no
+change by perf: stopping the PVQ index's conversion at its last pulse, a branchless sign there, `[SkipLocalsInit]` on
+the MDCT and bounds-check-free mirror loops in it. A third: a packet's working buffers (CELT's bands, spectrum and
+MDCT output, SILK's samples, the interleaved output) kept by the decoder and cleared for each use rather than
+allocated, and a mode switch's fade buffers allocated only at a switch: a stereo packet allocates 7.9 kB (the frame it
+returns) instead of 37 to 48 kB, and on a 4-core cloud VM (6 pairs interleaved, medians) CELT took 0.93 of the time,
+hybrid 0.94 and SILK stereo 0.93, the allocator's and collector's share. A fourth: Vector128 where it is
+accelerated, every lane computing the scalar expressions without fused multiply-adds, so the same bits (tests compare
+the two on random input, wide values included): the FFT's radix-2, 3 and 4 butterflies two consecutive k at a time
+(two complex points of a row fill a vector; radix 5 runs at q = 1, with nothing to pair), the MDCT's post-rotation
+two points at a time, front and back paired so that each pair's results fill the other's odd slots; and the window's
+two plain mirror loops, which run in the same direction, as copies. By perf's shares the MDCT and FFT went from about
+22% of a CELT frame to 15.5%. What is left, on the 128 kbit/s stream: the PVQ index's conversion 12% (a dependent load
+and an unpredictable branch a coordinate, as in libopus's), band decoding 9%, the MDCT's pre-rotation (a scatter into
+the FFT's order) about 5%, radix 5 3.5%; on SILK, synthesis and the resampler's interpolation (already about 9 cycles
+an output sample).
 
 ## AAC
 
@@ -2591,6 +2696,34 @@ file's. `SeekTests` checks each sample's reads after a seek as the tail of a rea
 delay (the first packet's SkipSamples) comes only with a read from the first frame; a mutation entry each. FFmpeg's
 `-ss` on such files is not compared (it seeks by bitrate or its parser, not by frames). `AudioPlayerTests` plays every
 .wav, raw MP3 and AAC sample: its decoders' own output, interleaved as stereo, and again on `Loop`.
+
+## Ogg Opus
+
+Ogg Opus files (`OggDemuxer`, RFC 3533 and 7845; docs/decisions/2026-11-29-opus-decoder.md, slice 5) demux packet by
+packet as FFmpeg's demuxer does (`OggDemuxerTests` against name.packets.csv: pts, dts, duration, size and MD5, and the
+skip-samples side data: the pre-skip on the first packet, the end's trim on the last), for five libopus files (mono,
+stereo, 120 ms packets, 5.1, 7.1). Times count back from the first audio page's granule position, except where that
+page is the stream's last: then from 0, as FFmpeg's demuxer does (the 120 ms file is one page; a mutation entry). The
+decoded samples are compared with libopus's in OpusConformanceTests.
+
+- **Built from the samples**, for what libopus's files don't have: a damaged page (its CRC no longer holds: skipped
+  with its packets, the rest as before), the audio cut into pages of 100 bytes (most packets over two or more pages:
+  the same packets and times), another stream multiplexed beside the Opus one (skipped), a Vorbis file (refused by name);
+  seeking.
+- **Chained files** (files one after another, RFC 3533 4), built from the samples: each link's packets as the file alone
+  gives them (FFmpeg's on the chain are the same, each link's times restarting), times going on from where the last
+  link's presentation ended, each link's first packet carrying its `OpusHead` (`Packet.NewCodecPrivate`), and the first
+  packet after a seek its link's; a next link that isn't Opus refused by name. Decoded (`OpusConformanceTests.
+  ChainedLinksDecodeAsEachAlone`: stereo then mono, mono then stereo, three links) within one 16-bit step of each
+  link's own libopus output, in the first link's channels: what opusdec gives, which decodes each link afresh (opus-tools
+  0.2's output on two chains, stereo then stereo and stereo then mono with `--force-stereo`, equals this decoder's
+  within 3e-8). FFmpeg is no reference for the audio: it keeps one decoder across the links, which glitches at each
+  join (by up to 0.08 there).
+- **The CRC** against a bit-by-bit computation of RFC 3533's definition on random pages, and every page of a libopus
+  file carrying its own.
+- **Malformed input**: two Ogg files in the mutation sweep (`MalformedInputTests`), and the fuzzer's seeds.
+- **Not checked**: an Ogg file from another muxer than FFmpeg's (libopus's own `opusenc` writes the same layout), a
+  chained link of more channels than the first (refused: `NotSupportedException`).
 
 ## Raw MP3
 

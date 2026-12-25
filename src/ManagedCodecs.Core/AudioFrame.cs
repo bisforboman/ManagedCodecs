@@ -47,6 +47,13 @@ public sealed class AudioFrame
     internal ulong ChannelMask { get; set; }
 
     /// <summary>
+    /// The channels are ambisonic (RFC 8486's Opus channel mapping families 2 and 3): ACN order, SN3D normalization
+    /// (AmbiX), and two non-diegetic channels (a head-locked stereo pair) after them where their count is
+    /// (n + 1)² + 2; no speakers.
+    /// </summary>
+    internal bool Ambisonic { get; set; }
+
+    /// <summary>
     /// This frame without its first <paramref name="start"/> samples and its last <paramref name="end"/> (all of them if
     /// it has fewer).
     /// </summary>
@@ -61,7 +68,7 @@ public sealed class AudioFrame
 
         int first = Math.Min(start, SampleCount);
         int count = Math.Max(0, SampleCount - first - end);
-        var trimmed = new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, };
+        var trimmed = new AudioFrame(SampleRate, Channels, count) { ChannelMask = ChannelMask, Ambisonic = Ambisonic, };
         for (int c = 0; c < Channels; c++)
         {
             Samples[c].AsSpan(first, count).CopyTo(trimmed.Samples[c]);

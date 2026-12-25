@@ -2253,10 +2253,14 @@ strided reads across one table) and the MDCT's post-rotation and de-shuffle in o
 `compare.yml` on GitHub's runners (bench.py's Opus samples, medians of 7 interleaved runs, mcdec's last loop) put CELT
 at 0.942 (x64) and 0.948 (ARM64) of the time before, hybrid at 0.964 and 0.957, SILK unchanged. Tried and dropped, no
 change by perf: stopping the PVQ index's conversion at its last pulse, a branchless sign there, `[SkipLocalsInit]` on
-the MDCT and bounds-check-free mirror loops in it. What is left, on the 128 kbit/s stream after both rounds: the PVQ
-index's conversion 12% (a dependent load and an unpredictable branch a coordinate, as in libopus's), the MDCT's
-rotations and windowing 9%, band decoding 9%, the FFT 10%, per-frame allocations about 3%; on SILK, synthesis and the
-resampler's interpolation (already about 9 cycles an output sample).
+the MDCT and bounds-check-free mirror loops in it. A third: a packet's working buffers (CELT's bands, spectrum and
+MDCT output, SILK's samples, the interleaved output) kept by the decoder and cleared for each use rather than
+allocated, and a mode switch's fade buffers allocated only at a switch: a stereo packet allocates 7.9 kB (the frame it
+returns) instead of 37 to 48 kB, and on a 4-core cloud VM (6 pairs interleaved, medians) CELT took 0.93 of the time,
+hybrid 0.94 and SILK stereo 0.93, the allocator's and collector's share. What is left, on the 128 kbit/s stream: the
+PVQ index's conversion 12% (a dependent load and an unpredictable branch a coordinate, as in libopus's), the MDCT's
+rotations and windowing 9%, band decoding 9%, the FFT 10%; on SILK, synthesis and the resampler's interpolation
+(already about 9 cycles an output sample).
 
 ## AAC
 

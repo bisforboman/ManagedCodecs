@@ -45,6 +45,7 @@ public sealed class OpusDecoder : IAudioDecoder
     private readonly Rational? _timeBase;
     private float _gain = 1f;
     private OpusStreamDecoder[] _streams = [];
+    private ArraySegment<float>[] _decoded = [];
     private (int Stream, int Channel)[] _sources = []; // each output channel's, in WAVE's order; stream -1: silent
     private ulong _channelMask;
     private bool _ambisonic;
@@ -322,7 +323,7 @@ public sealed class OpusDecoder : IAudioDecoder
 
     private AudioFrame Decode(ReadOnlySpan<byte> packet, bool fec)
     {
-        var decoded = new float[_streams.Length][];
+        var decoded = _decoded.Length == _streams.Length ? _decoded : _decoded = new ArraySegment<float>[_streams.Length];
         int samples = -1;
         int at = 0;
         for (int s = 0; s < _streams.Length; s++)
@@ -335,7 +336,7 @@ public sealed class OpusDecoder : IAudioDecoder
 
             decoded[s] = _streams[s].Decode(data, s < _streams.Length - 1, fec, out int length);
             at += length;
-            int count = decoded[s].Length / _streams[s].Channels;
+            int count = decoded[s].Count / _streams[s].Channels;
             if (samples >= 0 && count != samples)
             {
                 throw new InvalidDataException("An Opus multistream packet's streams are of different durations (RFC 7845 5.1.1).");

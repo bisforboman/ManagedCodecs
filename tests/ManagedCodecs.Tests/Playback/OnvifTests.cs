@@ -34,9 +34,28 @@ public class OnvifTests
     {
         // A device listing only dn:NetworkVideoTransmitter (older cameras) matches only the probe naming that type alone.
         using var device = new OnvifTestDevice { Types = ["dn:NetworkVideoTransmitter"] };
-        var found = await Probe(device);
 
-        Assert.Single(found);
+        // Ended once the last copies have come, not after a fixed wait, which a busy machine can spend before they are
+        // sent; then 600 ms more, for a copy too many (at most 500 ms after the last).
+        using var stop = new CancellationTokenSource();
+        var probing = OnvifDiscovery.ProbeAsync(TimeSpan.FromSeconds(30), device.DiscoveryEndPoint, [IPAddress.Loopback], stop.Token);
+        while (!probing.IsCompleted && Received() < 6)
+        {
+            await Task.Delay(10);
+        }
+
+        await Task.Delay(600);
+        stop.Cancel();
+        Assert.Single(await probing);
+
+        int Received()
+        {
+            lock (device.ProbeIds)
+            {
+                return device.ProbeIds.Count;
+            }
+        }
+
         lock (device.ProbeIds)
         {
             // Two probes, each sent three times (SOAP over UDP's repetition) with the same message ID.

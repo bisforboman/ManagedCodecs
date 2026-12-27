@@ -51,6 +51,16 @@ internal sealed class CeltDecoder
     private int _lastPitchIndex;
     private int _end = Bands;
 
+    // A frame's working buffers, kept between frames (cleared before each use) rather than allocated per packet.
+    private const int MaxFrame = 960;
+    private const int MaxBins = 8 * 100;
+    private readonly float[] _x = new float[2 * MaxFrame];
+    private readonly float[] _freq = new float[2 * MaxFrame];
+    private readonly float[] _bandE = new float[2 * Bands];
+    private readonly float[] _mdctBuffer = new float[MaxFrame + Overlap];
+    private readonly float[] _norm = new float[2 * MaxBins];
+    private readonly float[] _bandScratch = new float[8 * (100 - 78)];
+
     /// <summary>A decoder for <paramref name="channels"/> output channels (1 or 2), whatever each frame codes.</summary>
     public CeltDecoder(int channels)
         : this(channels, new OpusStatistics())
@@ -401,9 +411,12 @@ internal sealed class CeltDecoder
         var edges = CeltTables.BandEdges;
         int effEnd = Math.Min(end, Bands);
 
-        var x = new float[c2 * n];
-        var freq = new float[Math.Max(cc, c2) * n];
-        var bandE = new float[Bands * c2];
+        var x = _x;
+        var freq = _freq;
+        var bandE = _bandE;
+        Array.Clear(x, 0, c2 * n);
+        Array.Clear(freq, 0, Math.Max(cc, c2) * n);
+        Array.Clear(bandE, 0, Bands * c2);
 
         // Each channel's synthesis buffer: its last DecodeBufferSize samples (the post-filter's history), then the overlap.
         for (int c = 0; c < cc; c++)
@@ -539,7 +552,7 @@ internal sealed class CeltDecoder
         DecodeFineEnergy(ref dec, start, end, fineQuant, c2);
 
         Span<byte> collapseMasks = stackalloc byte[c2 * Bands];
-        _rng = CeltBands.DecodeAll(ref dec, start, end, x.AsSpan(0, n), c2 == 2 ? x.AsSpan(n, n) : default, collapseMasks, pulses, isTransient, spread, dualStereo, intensity, tfRes, (len * (8 << BitRes)) - antiCollapseRsv, balance, lm, codedBands, _rng);
+        _rng = CeltBands.DecodeAll(ref dec, start, end, x.AsSpan(0, n), c2 == 2 ? x.AsSpan(n, n) : default, collapseMasks, pulses, isTransient, spread, dualStereo, intensity, tfRes, (len * (8 << BitRes)) - antiCollapseRsv, balance, lm, codedBands, _rng, _norm, _bandScratch);
 
         bool antiCollapseOn = antiCollapseRsv > 0 && dec.Bits(1) != 0;
         FinaliseEnergy(ref dec, start, end, fineQuant, finePriority, (len * 8) - dec.Tell, c2);
@@ -684,11 +697,11 @@ internal sealed class CeltDecoder
         int blocks = shortBlocks ? 1 << lm : 1;
         int blockSize = shortBlocks ? CeltTables.ShortMdctSize : n;
         var mdct = CeltMdct.Of(2 * blockSize);
-        var buffer = new float[n + Overlap];
+        var buffer = _mdctBuffer;
         for (int c = 0; c < cc; c++)
         {
             var mem = _decodeMem[c];
-            Array.Clear(buffer);
+            Array.Clear(buffer, 0, n + Overlap);
             for (int b = 0; b < blocks; b++)
             {
                 // Short blocks' bins are interleaved: block b's from bin b, every B-th.

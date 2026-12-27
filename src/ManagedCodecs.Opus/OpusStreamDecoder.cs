@@ -12,6 +12,8 @@ internal sealed class OpusStreamDecoder
     private readonly CeltDecoder _celt;
     private readonly SilkDecoder _silk;
     private OpusMode? _prevMode;
+    private short[] _silkPcm = [];
+    private float[] _pcm = [];
     private int _silkInternalKHz = 16;
     private int _silkStreamChannels = 1;
     private bool _prevRedundancy;
@@ -38,18 +40,19 @@ internal sealed class OpusStreamDecoder
     /// <summary>
     /// Decodes the packet at the start of <paramref name="packet"/> (a <paramref name="selfDelimited"/> one in a
     /// multistream packet: <paramref name="length"/> says where it ends) into interleaved samples, <see cref="Channels"/>
-    /// a sample; an empty packet is a lost one, concealed for the last frame's duration. With <paramref name="fec"/>,
+    /// a sample, in a buffer this decoder reuses for the next packet; an empty packet is a lost one, concealed for the
+    /// last frame's duration. With <paramref name="fec"/>,
     /// what is decoded is the packet lost before this one, from this one's in-band FEC (the reference's decode_fec):
     /// SILK's LBRR frames (RFC 6716 4.2.5) where it has them, concealment elsewhere, as long as this packet.
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is malformed (RFC 6716 3.4) or a frame damaged.</exception>
-    public float[] Decode(ReadOnlySpan<byte> packet, bool selfDelimited, bool fec, out int length)
+    public ArraySegment<float> Decode(ReadOnlySpan<byte> packet, bool selfDelimited, bool fec, out int length)
     {
         var statistics = Statistics;
         if (packet.IsEmpty)
         {
             // A lost packet: one frame of the last frame's duration (RFC 6716 4.4), concealed by the last frame's mode.
-            var lost = new float[_lastFrameSamples * Channels];
+            var lost = Output(_lastFrameSamples * Channels);
             statistics.LostFrames++;
             Conceal(lost, _lastFrameSamples);
             FinalRange = 0;
@@ -72,7 +75,7 @@ internal sealed class OpusStreamDecoder
 
         int n = parsed.FrameSamples;
         int streamChannels = parsed.IsStereo ? 2 : 1;
-        var pcm = new float[n * parsed.FrameCount * Channels];
+        var pcm = Output(n * parsed.FrameCount * Channels);
         for (int f = 0; f < parsed.FrameCount; f++)
         {
             if (!fec && streamChannels == 2)
@@ -89,6 +92,18 @@ internal sealed class OpusStreamDecoder
 
         _lastFrameSamples = n;
         return pcm;
+    }
+
+    /// <summary>The output buffer's first <paramref name="count"/> samples, cleared (SILK's are added to them).</summary>
+    private ArraySegment<float> Output(int count)
+    {
+        if (_pcm.Length < count)
+        {
+            _pcm = new float[count];
+        }
+
+        Array.Clear(_pcm, 0, count);
+        return new ArraySegment<float>(_pcm, 0, count);
     }
 
     /// <summary>
@@ -121,7 +136,7 @@ internal sealed class OpusStreamDecoder
         // normative). Into CELT, the concealment comes first, from the old mode's state.
         bool transition = _prevMode is { } prev
             && ((mode == OpusMode.Celt && prev != OpusMode.Celt && !_prevRedundancy) || (mode != OpusMode.Celt && prev == OpusMode.Celt));
-        var concealed = new float[Math.Min(2 * Short, n) * ch];
+        float[] concealed = transition ? new float[Math.Min(2 * Short, n) * ch] : [];
         if (transition && mode == OpusMode.Celt)
         {
             Conceal(concealed, concealed.Length / ch);
@@ -138,7 +153,15 @@ internal sealed class OpusStreamDecoder
             }
 
             int internalKHz = mode == OpusMode.Hybrid ? 16 : OpusPacket.Bandwidth(parsed.Config) switch { 0 => 8, 1 => 12, _ => 16 };
-            silk = new short[n * ch];
+
+            // Reused between frames, cleared as a new one was.
+            if (_silkPcm.Length < n * ch)
+            {
+                _silkPcm = new short[n * ch];
+            }
+
+            silk = _silkPcm;
+            Array.Clear(silk, 0, n * ch);
             int decoded = 0;
             while (decoded < n)
             {
@@ -185,7 +208,7 @@ internal sealed class OpusStreamDecoder
         }
 
         uint redundantRange = 0;
-        var redundant = new float[2 * Short * ch];
+        float[] redundant = redundancy ? new float[2 * Short * ch] : [];
         if (redundancy && celtToSilk)
         {
             // CELT to SILK: the redundant frame continues CELT's state, before it is reset below.

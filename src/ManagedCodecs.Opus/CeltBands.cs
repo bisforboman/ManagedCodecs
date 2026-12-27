@@ -74,7 +74,9 @@ internal ref struct CeltBands
         int balance,
         int lm,
         int codedBands,
-        uint seed)
+        uint seed,
+        Span<float> norm,
+        Span<float> scratch)
     {
         var edges = CeltTables.BandEdges;
         int m = 1 << lm;
@@ -82,10 +84,12 @@ internal ref struct CeltBands
         int channels = y.IsEmpty ? 1 : 2;
         int bins = m * edges[CeltTables.Bands];
 
-        // The bands decoded so far, normalized, for folding (norm), and the right channel's for dual stereo (norm2).
-        Span<float> norm = new float[channels * bins];
+        // The bands decoded so far, normalized, for folding (norm), and the right channel's for dual stereo (norm2):
+        // the caller's buffers, norm at least channels times the bins, cleared here, scratch at least the last band.
+        norm = norm[..(channels * bins)];
+        norm.Clear();
         Span<float> norm2 = norm[bins..];
-        Span<float> scratch = new float[m * (edges[CeltTables.Bands] - edges[CeltTables.Bands - 1])];
+        scratch = scratch[..(m * (edges[CeltTables.Bands] - edges[CeltTables.Bands - 1]))];
         var bands = new CeltBands(dec, spread, intensity, seed, scratch);
         int lowbandOffset = 0;
         bool updateLowband = true;

@@ -87,7 +87,9 @@ public class LivePlayerTests
 
         using var player = new LivePlayer(Unstalled(server.Uri));
         player.Start();
-        WaitFor(player, () => player.Statistics is { ReceivedFrames: 40 } s && s.DecodedFrames + s.SkippedFrames == 40 ? player : null);
+
+        // A frame is counted as decoded just before TakeLatest can have it, and the one it replaces as dropped just after.
+        WaitFor(player, () => player.Statistics is { ReceivedFrames: 40 } s && s.DecodedFrames + s.SkippedFrames == 40 && s.DroppedFrames == s.DecodedFrames - 1 ? player : null);
         var frame = player.TakeLatest();
         Assert.NotNull(frame);
         Assert.Equal(LiveSamples.Rgba(jpegs[^1]), frame.Pixels);
@@ -120,7 +122,8 @@ public class LivePlayerTests
         player.Start();
         for (int i = 1; i <= jpegs.Length; i++)
         {
-            WaitFor(player, () => player.Statistics.DecodedFrames == i ? player : null);
+            // Its count of dropped frames too, which only follows once TakeLatest has the new one.
+            WaitFor(player, () => player.Statistics is var s && s.DecodedFrames == i && s.DroppedFrames == i - 1 ? player : null);
             clock.Advance(TimeSpan.FromSeconds(1));
             gate.Release();
         }

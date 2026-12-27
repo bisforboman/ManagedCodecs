@@ -4,7 +4,7 @@ using System.Numerics;
 namespace ManagedCodecs.Rdd36;
 
 /// <summary>
-/// Reads the variable-length codes of one colour component's scanned coefficients (RDD 36, 5.3.2 and 7.1.1): bits
+/// Reads the variable-length codes of one component's scanned coefficients (RDD 36, 5.3.2 and 7.1.1) or alpha values (7.1.2): bits
 /// most significant first, Golomb-Rice/exponential-Golomb combination codes, and the end of the data as the syntax
 /// function endOfData() defines it.
 /// </summary>
@@ -65,6 +65,51 @@ internal ref struct Rdd36BitReader
         return value - (1 << codebook.ExpOrder) + ((codebook.LastRiceQ + 1) << codebook.RiceOrder);
     }
 
+    /// <summary>
+    /// One alpha_difference (7.1.2, Tables 13 and 14): a 0 bit, <paramref name="magnitudeBits"/> bits of the absolute value
+    /// less one, and the sign; or a 1 bit and the difference modulo 2^<paramref name="alphaBits"/>. The caller takes the
+    /// alpha value modulo that either way, which the document says has no effect on the first kind.
+    /// </summary>
+    /// <exception cref="InvalidDataException">The codeword runs past the data's end.</exception>
+    public int ReadAlphaDifference(int alphaBits, int magnitudeBits)
+    {
+        ulong window = Peek64();
+        if (window >> 63 != 0)
+        {
+            Skip(1 + alphaBits);
+            return (int)((window << 1) >> (64 - alphaBits));
+        }
+
+        Skip(magnitudeBits + 2);
+        int magnitude = (int)((window << 1) >> (64 - magnitudeBits)) + 1;
+        return ((window >> (62 - magnitudeBits)) & 1) == 0 ? magnitude : -magnitude;
+    }
+
+    /// <summary>One run of alpha values (Table 12): 1 for a 1 bit, 2 to 16 in five bits, or five 0 bits and eleven for up to 2048.</summary>
+    /// <exception cref="InvalidDataException">The codeword runs past the data's end.</exception>
+    public int ReadAlphaRun()
+    {
+        ulong window = Peek64();
+        if (window >> 63 != 0)
+        {
+            Skip(1);
+            return 1;
+        }
+
+        int run = (int)(window >> 59);
+        if (run != 0)
+        {
+            Skip(5);
+            return run + 1;
+        }
+
+        Skip(16);
+        return (int)(window >> 48) + 1;
+    }
+
+    /// <summary>Whether nothing but the padding to a whole byte is left: fewer than eight bits, all 0.</summary>
+    public readonly bool OnlyPaddingLeft => _lengthInBits - _position < 8 && Peek64() == 0;
+
     /// <summary>Reads one bit.</summary>
     /// <exception cref="InvalidDataException">No bit is left.</exception>
     public int ReadBit()
@@ -111,7 +156,7 @@ internal ref struct Rdd36BitReader
         _position += bits;
         if (_position > _lengthInBits)
         {
-            throw new InvalidDataException("A coefficient's codeword runs past the end of its component's data.");
+            throw new InvalidDataException("A codeword runs past the end of its component's data.");
         }
     }
 }

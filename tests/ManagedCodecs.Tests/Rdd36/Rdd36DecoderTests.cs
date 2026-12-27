@@ -121,6 +121,122 @@ public class Rdd36DecoderTests
         Assert.Equal((interlaceMode != 0, interlaceMode == 1), (frame.IsInterlaced, frame.IsTopFieldFirst));
     }
 
+    [Theory]
+    [InlineData(16, 16, 0, 3, 1)]
+    [InlineData(16, 16, 0, 3, 2)]
+    [InlineData(17, 33, 0, 1, 1)] // values for the 15 columns past the right edge, none for the 15 rows below
+    [InlineData(17, 33, 0, 1, 2)]
+    [InlineData(1, 1, 0, 0, 2)]
+    [InlineData(330, 250, 0, 3, 1)]
+    [InlineData(330, 250, 1, 3, 2)] // interlaced: a field's rows, its last slices 13 of them
+    [InlineData(17, 33, 2, 2, 1)]
+    public void DecodesAlphaAsAFourthPlane(int width, int height, int interlaceMode, int log2SliceSize, int alphaChannelType)
+    {
+        // Steps small and large, up and down, runs of one to more than a slice row (thirds of the picture: flat, a ramp, noise).
+        var random = new Random((width * 1000) + height + alphaChannelType);
+        int max = alphaChannelType == 1 ? 255 : 65535;
+        var noise = new int[(height + 16) * (width + 16)];
+        for (int i = 0; i < noise.Length; i++)
+        {
+            noise[i] = random.Next(4) == 0 && i > 0 ? noise[i - 1] : random.Next(max + 1);
+        }
+
+        var writer = new Rdd36FrameWriter(width, height)
+        {
+            Version = 1,
+            ChromaFormat = 3,
+            InterlaceMode = interlaceMode,
+            Log2SliceSize = log2SliceSize,
+            AlphaChannelType = alphaChannelType,
+            ExtraHeaderBytes = (0, 0, 2),
+            Alpha = (x, y) => ((y / 5) % 3) switch { 0 => y % 2 == 0 ? max : 0, 1 => (x * 7) & max, _ => noise[(y * (width + 16)) + x] },
+        };
+        var picture = RandomPicture(writer, random);
+
+        using var frame = new Rdd36Decoder().Decode(writer.Write(picture));
+
+        AssertSamples(writer.Expected(picture), frame);
+        Assert.Equal(PixelFormat.Yuva444P12, frame.Format);
+    }
+
+    [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void DecodesAlphaAsFfmpegCodesIt(int alphaChannelType, bool flat)
+    {
+        // All 16 rows of the last slices, where the picture has 10 of them, and no run for a last value that is one of its
+        // kind: opaque throughout, whose runs go on past the bottom edge, and a value a pixel, whose last runs are left out.
+        int max = alphaChannelType == 1 ? 255 : 65535;
+        var writer = new Rdd36FrameWriter(40, 26)
+        {
+            Version = 1,
+            ChromaFormat = 3,
+            AlphaChannelType = alphaChannelType,
+            AlphaAsFfmpeg = true,
+            Alpha = (x, y) => flat ? max : ((x * 31) + (y * 7)) & max,
+        };
+        using var frame = new Rdd36Decoder().Decode(writer.Write((_, _, _) => new int[64]));
+
+        AssertSamples(writer.Expected((_, _, _) => new int[64]), frame);
+    }
+
+    [Fact]
+    public void RejectsAnAlphaRunPastTheSixteenthRow()
+    {
+        // 16x10: a run may go on into the six rows below the picture, 256 values in all, but not past them.
+        var writer = new Rdd36FrameWriter(16, 10) { Version = 1, ChromaFormat = 3, AlphaChannelType = 1, AlphaAsFfmpeg = true };
+        byte[] whole = writer.Write((_, _, _) => new int[64]);
+        Assert.Equal([0x00, 0x07, 0xF8], whole[^3..]); // +1 and a run of 256
+        new Rdd36Decoder().Decode(whole).Dispose();
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(Changed(whole, whole.Length - 2, 0x08), whole.Length - 1, 0x00))); // of 257: 0000000100000000
+    }
+
+    [Fact]
+    public void RejectsAnAlphaRunMissingBeforeTheLastValue()
+    {
+        // 254 values of 0, a 1 and a 2, each difference +1 (00000): only the 2 may go without its run. Without the 1's
+        // run six 0 bits are left, which could pass for padding, then for another +1.
+        var writer = new Rdd36FrameWriter(16, 16) { Version = 1, ChromaFormat = 3, AlphaChannelType = 1, AlphaAsFfmpeg = true, Alpha = (x, y) => Math.Max(0, (y * 16) + x - 253) };
+        byte[] whole = writer.Write((_, _, _) => new int[64]);
+        Assert.Equal([0x00, 0x07, 0xE8, 0x20], whole[^4..]); // 00000, 0000000011111101, 00000, the run 1, 00000
+        new Rdd36Decoder().Decode(whole).Dispose();
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, whole.Length - 1, 0x00)));
+    }
+
+    [Theory]
+    [InlineData(1, 256)]
+    [InlineData(2, 65536)]
+    public void DecodesEveryAlphaValue(int alphaChannelType, int values)
+    {
+        // What FFmpeg gives for each (measured): 8 bits a with (a << 4) | (a >> 4), 16 bits a >> 4; 0 and the top are 0 and 4095.
+        var writer = new Rdd36FrameWriter(256, 256) { Version = 1, ChromaFormat = 3, AlphaChannelType = alphaChannelType, Alpha = (x, y) => ((((y * 256) + x) * 40503) & 0xFFFF) % values };
+        using var frame = new Rdd36Decoder().Decode(writer.Write((_, _, _) => new int[64]));
+
+        AssertSamples(writer.Expected((_, _, _) => new int[64]), frame);
+        var alpha = MemoryMarshal.Cast<byte, ushort>(frame.Planes[3].AsSpan()).ToArray();
+        Assert.Equal((0, 4095), (alpha.Min(), alpha.Max()));
+    }
+
+    [Fact]
+    public void RejectsAlphaRunsPastTheSliceAndAlphaThatEndsEarly()
+    {
+        var writer = new Rdd36FrameWriter(16, 16) { Version = 1, ChromaFormat = 3, AlphaChannelType = 1 };
+        byte[] whole = writer.Write((_, _, _) => new int[64]);
+
+        // The last three bytes are the slice's alpha: the difference +1 (00000), the run 256 (0000000011111111), padding.
+        Assert.Equal([0x00, 0x07, 0xF8], whole[^3..]);
+        new Rdd36Decoder().Decode(whole).Dispose();
+        var e = Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, whole.Length - 2, 0x0F))); // a run of 512
+        Assert.Contains("run of alpha", e.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, whole.Length - 1, 0xF0))); // of 255, then no data for the last
+        int slice = whole.Length - BinaryPrimitives.ReadUInt16BigEndian(whole.AsSpan(36));
+        Assert.Equal(8 << 3, whole[slice]);
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, slice, 7 << 3))); // slice_header_size without coded_size_of_cr_data
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, slice + 6, 1))); // Cr data longer than the slice
+    }
+
     [Fact]
     public void Takes444InAVersion0Bitstream()
     {
@@ -277,9 +393,9 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
-    [InlineData(1, 2, 0, 1)] // 8-bit alpha
+    [InlineData(1, 2, 0, 1)] // alpha beside 4:2:2, 8 bits
+    [InlineData(1, 2, 0, 2)] // 16 bits
     [InlineData(0, 2, 0, 1)] // in version 0, which should have none (6.1.1)
-    [InlineData(1, 3, 0, 2)] // 4:4:4 with 16-bit alpha
     public void RefusesWhatItDoesNotDecodeYet(int version, int chromaFormat, int interlaceMode, int alphaChannelType)
     {
         // Only the headers are those of such a frame: the decoder refuses before it reads a slice.
@@ -307,13 +423,15 @@ public class Rdd36DecoderTests
     [InlineData(0, 2)]
     [InlineData(1, 2)]
     [InlineData(0, 3)]
-    public void RejectsEveryTruncation(int interlaceMode, int chromaFormat)
+    [InlineData(0, 3, 1)]
+    [InlineData(1, 3, 2)]
+    public void RejectsEveryTruncation(int interlaceMode, int chromaFormat, int alphaChannelType = 0)
     {
         // Cut anywhere, the frame's frame_size is beyond its data. With frame_size set to what is left, as a damaged
         // file might have it, each structure's own size catches it, or the coefficients end early (which is still a
         // frame, the missing ones zero) or decode to other values; never an exception outside the contract.
         var random = new Random(8);
-        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
+        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, AlphaChannelType = alphaChannelType, Alpha = (x, y) => (x * 9 / 4) + y, InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int length = 0; length < whole.Length; length++)
         {
@@ -331,10 +449,12 @@ public class Rdd36DecoderTests
     [InlineData(0, 2)]
     [InlineData(2, 2)]
     [InlineData(0, 3)]
-    public void KeepsTheContractForEveryByteChanged(int interlaceMode, int chromaFormat)
+    [InlineData(0, 3, 1)]
+    [InlineData(1, 3, 2)]
+    public void KeepsTheContractForEveryByteChanged(int interlaceMode, int chromaFormat, int alphaChannelType = 0)
     {
         var random = new Random(9);
-        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, InterlaceMode = interlaceMode, ChromaMatrix = RandomMatrix(random) };
+        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, AlphaChannelType = alphaChannelType, Alpha = (x, y) => (x * 9 / 4) + y, InterlaceMode = interlaceMode, ChromaMatrix = RandomMatrix(random) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int at = 0; at < whole.Length; at++)
         {
@@ -623,7 +743,8 @@ public class Rdd36DecoderTests
 
     private static void AssertSamples(ushort[][] expected, VideoFrame frame)
     {
-        for (int plane = 0; plane < 3; plane++)
+        Assert.Equal(expected.Length, frame.Planes.Length);
+        for (int plane = 0; plane < expected.Length; plane++)
         {
             var (width, height) = frame.Format.PlaneSize(plane, frame.Width, frame.Height);
             Assert.Equal(expected[plane].Length, width * height);

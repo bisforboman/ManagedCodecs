@@ -274,7 +274,7 @@ internal sealed class RgbaConverter
         var (kr, kb) = Coefficients(said);
         var saidRange = range ?? frame.ColorRange;
         bool full = saidRange == ColorRange.Full || (saidRange == ColorRange.Unspecified && codec == CodecIds.Mjpeg);
-        bool identity = said == ColorMatrix.Identity && frame.Format.PlaneCount() == 3
+        bool identity = said == ColorMatrix.Identity && frame.Format.PlaneCount() >= 3
             && frame.Format.PlaneSize(1, frame.Width, frame.Height) == (frame.Width, frame.Height);
         return new RgbaConverter(kr, kb, full, frame.Format.BitDepth(), identity);
     }

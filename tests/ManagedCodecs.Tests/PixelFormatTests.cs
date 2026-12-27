@@ -27,7 +27,29 @@ public class PixelFormatTests
         // MJPEG's two layouts H.264 has no chroma_format_idc for.
         Assert.True(seen.Add(PixelFormat.Yuv411P));
         Assert.True(seen.Add(PixelFormat.Yuv440P));
+
+        // And the one with alpha, SMPTE RDD 36's.
+        Assert.True(seen.Add(PixelFormat.Yuva444P12));
         Assert.Equal(Enum.GetValues<PixelFormat>().Length, seen.Count);
+    }
+
+    [Fact]
+    public void Yuva444P12_HasAFourthPlaneOfFullSize()
+    {
+        const PixelFormat Format = PixelFormat.Yuva444P12;
+        Assert.Equal((12, 2, 4), (Format.BitDepth(), Format.BytesPerSample(), Format.PlaneCount()));
+        for (int plane = 0; plane < 4; plane++)
+        {
+            Assert.Equal((5, 3), Format.PlaneSize(plane, 5, 3));
+        }
+
+        Assert.Throws<ArgumentOutOfRangeException>(() => Format.PlaneSize(4, 5, 3));
+        using var frame = new VideoFrame(5, 3, Format);
+        using var packed = new MemoryStream();
+        frame.GetRow(3, 2)[9] = 7;
+        frame.WritePacked(packed);
+        Assert.Equal(4 * 5 * 3 * 2, packed.Length);
+        Assert.Equal(7, packed.ToArray()[^1]);
     }
 
     [Theory]

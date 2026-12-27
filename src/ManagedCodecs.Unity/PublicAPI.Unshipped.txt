@@ -1,5 +1,6 @@
 #nullable enable
 const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
+ManagedCodecs.PixelFormat.Yuva444P12 = 22 -> ManagedCodecs.PixelFormat
 ManagedCodecs.Rdd36.Rdd36Decoder
 ManagedCodecs.Rdd36.Rdd36Decoder.Decode(ManagedCodecs.Packet packet) -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
 ManagedCodecs.Rdd36.Rdd36Decoder.Decode(System.ReadOnlySpan<byte> packet) -> ManagedCodecs.VideoFrame!

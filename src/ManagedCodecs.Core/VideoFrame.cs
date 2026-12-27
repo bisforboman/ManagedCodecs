@@ -94,7 +94,7 @@ public sealed class VideoFrame : IDisposable
     /// <summary>The planes' layout and sample depth.</summary>
     public PixelFormat Format { get; }
 
-    /// <summary>The planes (Y, or Y, Cb and Cr), each a byte array laid out by <see cref="Strides"/> and <see cref="Offsets"/>.</summary>
+    /// <summary>The planes (Y; Y, Cb and Cr; or those and alpha), each a byte array laid out by <see cref="Strides"/> and <see cref="Offsets"/>.</summary>
     /// <exception cref="ObjectDisposedException">The frame was disposed.</exception>
     public byte[][] Planes => _disposed ? throw new ObjectDisposedException(nameof(VideoFrame)) : _planes;
 

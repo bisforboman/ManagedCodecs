@@ -32,7 +32,7 @@ public class Rdd36ConformanceTests
         // The theories above pass with no rows: with samples generated, the RDD 36 ones must be among them.
         if (TestSamples.Directory is not null && File.Exists(TestSamples.PathOf("testsrc-420.avi")))
         {
-            Assert.True(Samples().Count >= 48, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 49.");
+            Assert.True(Samples().Count >= 56, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 57.");
         }
     }
 
@@ -78,7 +78,8 @@ public class Rdd36ConformanceTests
         Assert.NotNull(interlacing);
 
         // 4:4:4 comes out at 12 bits, 4:2:2 at 10: by the frame's sampling here, by the sample entry in FFmpeg.
-        var format = sampleName.Contains("-4444", StringComparison.Ordinal) ? PixelFormat.Yuv444P12 : PixelFormat.Yuv422P10;
+        var format = sampleName.Contains("-alpha", StringComparison.Ordinal) ? PixelFormat.Yuva444P12
+            : sampleName.Contains("-4444", StringComparison.Ordinal) ? PixelFormat.Yuv444P12 : PixelFormat.Yuv422P10;
         int index = 0;
         foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex))
         {

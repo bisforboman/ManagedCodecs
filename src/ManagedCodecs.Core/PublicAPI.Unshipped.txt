@@ -1,2 +1,3 @@
 #nullable enable
 const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
+ManagedCodecs.PixelFormat.Yuva444P12 = 22 -> ManagedCodecs.PixelFormat

@@ -22,7 +22,8 @@ header's reserved bits as part of the slice size).
 
 Each frame keeps its size in the file: what the rewriting saves becomes stuffing (5.1.2), which FFmpeg's encoders
 never write either, and a rewrite that makes a frame larger is refused (scale the coefficients down with
---quantization-index). Only 4:2:2 progressive frames without alpha. Needs ffprobe, for the packets' places.
+--quantization-index). Only 4:2:2 frames without alpha, progressive or
+interlaced (whose two pictures are rewritten alike). Needs ffprobe, for the packets' places.
 
     python3 -I tools/rdd36-rewrite.py in.mov out.mov --quantization-index 129,160,224 --zero-bytes 2
 """
@@ -179,11 +180,37 @@ def rewrite(frame, options, counter):
         sys.exit("not an RDD 36 frame")
     header = bytearray(frame[8:8 + struct.unpack(">H", frame[8:10])[0]])
     width, height = struct.unpack(">HH", header[8:12])
-    if header[12] >> 6 != 2 or (header[12] >> 2) & 3 != 0 or header[17] & 15 != 0:
-        sys.exit("only 4:2:2 progressive frames without alpha")
+    interlace_mode = (header[12] >> 2) & 3
+    if header[12] >> 6 != 2 or header[17] & 15 != 0:
+        sys.exit("only 4:2:2 frames without alpha")
     matrices = bytes(header[20:20 + 64 * ((header[19] >> 1 & 1) + (header[19] & 1))])
 
-    picture = frame[8 + len(header):]
+    # picture_vertical_size (6.2): the frame's height, or the fields' in the order of time.
+    heights = [height] if interlace_mode == 0 else [(height + 1) // 2, height // 2]
+    if interlace_mode == 2:
+        heights.reverse()
+    new_pictures = b""
+    at = 8 + len(header)
+    for picture_height in heights:
+        picture_size = struct.unpack(">I", frame[at + 1:at + 5])[0]
+        new_pictures += rewrite_picture(frame[at:at + picture_size], width, picture_height, options, counter)
+        at += picture_size
+
+    if options.version is not None:
+        header[3] = options.version
+    if options.aspect is not None:
+        header[13] = (options.aspect << 4) | (header[13] & 15)
+    if options.colour:
+        header[14:17] = bytes(options.colour)
+    new_header = bytes(header[:20]) + matrices + bytes([0xA5]) * options.extra[0]
+    new_header = struct.pack(">H", len(new_header)) + new_header[2:]
+    stuffing = len(frame) - 8 - len(new_header) - len(new_pictures)
+    if stuffing < 0:
+        sys.exit(f"a rewritten frame is {-stuffing} bytes larger than the frame it replaces")
+    return struct.pack(">I4s", len(frame), b"icpf") + new_header + new_pictures + bytes(stuffing)
+
+
+def rewrite_picture(picture, width, height, options, counter):
     picture_header_size = picture[0] >> 3
     log2_size = (picture[7] >> 4) & 3
     width_in_mb, height_in_mb = (width + 15) // 16, (height + 15) // 16
@@ -215,24 +242,11 @@ def rewrite(frame, options, counter):
             written.append(write_coefficients(coefficients, blocks) + bytes(options.zero_bytes))
         slices.append(bytes([6 << 3, new_index]) + struct.pack(">HH", len(written[0]), len(written[1])) + b"".join(written))
 
-    if options.version is not None:
-        header[3] = options.version
-    if options.aspect is not None:
-        header[13] = (options.aspect << 4) | (header[13] & 15)
-    if options.colour:
-        header[14:17] = bytes(options.colour)
-    new_header = bytes(header[:20]) + matrices + bytes([0xA5]) * options.extra[0]
-    new_header = struct.pack(">H", len(new_header)) + new_header[2:]
-
     extra = bytes([0xA5]) * options.extra[1]
     table = b"".join(struct.pack(">H", len(s)) for s in slices)
     picture_size = 8 + len(extra) + len(table) + sum(map(len, slices))
-    new_picture = (bytes([(8 + len(extra)) << 3]) + struct.pack(">IH", picture_size, count if count <= 65535 else 0)
-                   + bytes([log2_size << 4]) + extra + table + b"".join(slices))
-    stuffing = len(frame) - 8 - len(new_header) - len(new_picture)
-    if stuffing < 0:
-        sys.exit(f"a rewritten frame is {-stuffing} bytes larger than the frame it replaces")
-    return struct.pack(">I4s", len(frame), b"icpf") + new_header + new_picture + bytes(stuffing)
+    return (bytes([(8 + len(extra)) << 3]) + struct.pack(">IH", picture_size, count if count <= 65535 else 0)
+            + bytes([log2_size << 4]) + extra + table + b"".join(slices))
 
 
 def numbers(text):

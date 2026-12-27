@@ -31,7 +31,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Core` | `VideoFrame`, `PixelFormat`, `Packet`, `Rational`, `IDemuxer`, `IVideoDecoder` |
 | `src/ManagedCodecs.Containers` | `AviDemuxer`, `Mp4Demuxer`, `MatroskaDemuxer` (Matroska and WebM), `AdtsDemuxer` (raw .aac), `OggDemuxer` (.opus), and `Demuxer.Open` to pick one by content |
 | `src/ManagedCodecs.Mjpeg` | `MjpegDecoder`: baseline/extended Huffman JPEG, interlaced AVI1, bit-exact with FFmpeg |
-| `src/ManagedCodecs.Rdd36` | `Rdd36Decoder`: SMPTE RDD 36 video, 4:2:2, progressive, to 10 bits, bit-exact with FFmpeg (Status) |
+| `src/ManagedCodecs.Rdd36` | `Rdd36Decoder`: SMPTE RDD 36 video, 4:2:2, progressive and interlaced, to 10 bits, bit-exact with FFmpeg (Status) |
 | `src/ManagedCodecs.H264` | `H264Decoder`: Constrained Baseline, Main, High, High 10, High 4:2:2 and High 4:4:4 Predictive profile H.264 (CAVLC, CABAC, I/P/B, weighted prediction, 8x8 transform, scaling matrices, deblocking, monochrome, 4:2:0, 4:2:2 and 4:4:4, also as separate colour planes, 8 to 14 bits, lossless, progressive and interlaced), bit-exact |
 | `src/ManagedCodecs.Thumbnails` | `VideoProbe`: a video file's duration, displayed size, codecs and rotation as ffprobe reports them, without decoding; `VideoThumbnail`: a frame as a small upright RGBA image, PNG or JPEG; the `ManagedCodecs.Thumbnails` package (see Probing a video, Thumbnails; docs/decisions/2026-10-31-thumbnails.md) |
 | `src/ManagedCodecs.Playback` | `MediaPlayer`: plays a video file for a game engine, decoding on a thread of its own into RGBA frames and float stereo, and handing the game loop the frame due by its clock; `AudioPlayer`: the same for a file's audio alone (.wav, raw MP3 and AAC, .opus); `LivePlayer`: shows a camera's MJPEG over HTTP, or its H.264 or JPEG over RTSP (with its AAC or G.711 sound, if asked), the newest frame each render; the `ManagedCodecs.Playback` package (see In-game video, Live cameras) |
@@ -95,9 +95,9 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   output straight into the frame's planes (`ZeroCopy`).
 - **SMPTE RDD 36** (`ManagedCodecs.Rdd36`): decodes SMPTE RDD 36 streams, compatible with Apple ProRes (Apple ProRes is
   a trademark of Apple Inc.; this is an independent implementation, written from the published RDD 36 document, not
-  certified or endorsed by Apple). 4:2:2, progressive, to 10 bits, from MOV (Proxy, LT, 422 and HQ sample entries);
+  certified or endorsed by Apple). 4:2:2, progressive and interlaced, to 10 bits, from MOV (Proxy, LT, 422 and HQ sample entries);
   bit-exact with FFmpeg on streams from FFmpeg's two encoders and rewritten ones (no Apple-encoded file among them,
-  docs/conformance.md). Interlaced frames, 4:4:4, alpha and 12 bits are refused for now (issue #461).
+  docs/conformance.md). 4:4:4, alpha and 12 bits are refused for now (issue #461).
 - **H.264**: Constrained Baseline to High 4:4:4 Predictive. CAVLC and CABAC; I, P and B pictures; weighted
   prediction, the 8x8 transform, scaling matrices; MBAFF frames and field pictures; monochrome, 4:2:0, 4:2:2 and
   4:4:4, also as separate colour planes (progressive and interlaced); 8, 9, 10, 12 and 14 bits; lossless. Bit-exact on
@@ -165,7 +165,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
-- RDD 36: interlaced frames, 4:4:4 and alpha, 12 bits; decoding from MXF; speed (one thread, no vector path yet);
+- RDD 36: 4:4:4 and alpha, 12 bits; decoding from MXF; speed (one thread, no vector path yet);
   frames from Apple's encoders (issue #461).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).

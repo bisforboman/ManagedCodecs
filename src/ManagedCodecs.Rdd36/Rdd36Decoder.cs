@@ -4,13 +4,14 @@ using System.Runtime.InteropServices;
 namespace ManagedCodecs.Rdd36;
 
 /// <summary>
-/// Decoder for SMPTE RDD 36 video: 4:2:2, progressive, to 10-bit frames (<see cref="PixelFormat.Yuv422P10"/>). Every
-/// frame stands alone (intra-only), so each packet gives one frame.
+/// Decoder for SMPTE RDD 36 video: 4:2:2, progressive and interlaced, to 10-bit frames
+/// (<see cref="PixelFormat.Yuv422P10"/>). Every frame stands alone (intra-only), so each packet gives one frame; an
+/// interlaced one's two fields come woven together, row by row.
 /// </summary>
 /// <remarks>
 /// Implemented from SMPTE RDD 36:2022 (https://pub.smpte.org/doc/rdd36/). RDD 36 qualifies an inverse transform's
 /// accuracy rather than fixing its arithmetic; this decoder's follows FFmpeg's, found by measuring its output, so
-/// that decoded frames are bit-exact with it. Interlaced frames, 4:4:4 sampling and alpha are refused with
+/// that decoded frames are bit-exact with it. 4:4:4 sampling and alpha are refused with
 /// <see cref="NotSupportedException"/>.
 /// </remarks>
 public sealed class Rdd36Decoder : IVideoDecoder
@@ -51,7 +52,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// packet (which, every frame standing alone, is not decoded at all).
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">An interlaced frame, 4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
     public IReadOnlyList<VideoFrame> Decode(Packet packet)
     {
         if (packet.Discard)
@@ -78,19 +79,14 @@ public sealed class Rdd36Decoder : IVideoDecoder
     public ValueTask<IReadOnlyList<VideoFrame>> FlushAsync(CancellationToken cancellationToken = default) => new(Flush());
 
     /// <summary>
-    /// Decodes one frame: frame_size, the 'icpf' identifier, the frame header and one picture. Bytes after frame_size
-    /// are ignored. Disposing the frame when done with it gives its planes back for a later frame.
+    /// Decodes one frame: frame_size, the 'icpf' identifier, the frame header and one picture, or two of an
+    /// interlaced frame. Bytes after frame_size are ignored. Disposing the frame when done with it gives its planes back for a later frame.
     /// </summary>
     /// <exception cref="InvalidDataException">The data is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">An interlaced frame, 4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
     public VideoFrame Decode(ReadOnlySpan<byte> packet)
     {
         var header = Rdd36FrameHeader.Parse(packet);
-        if (header.InterlaceMode != 0)
-        {
-            throw new NotSupportedException("Interlaced RDD 36 frames are not supported.");
-        }
-
         if (header.ChromaFormat != 2)
         {
             throw new NotSupportedException("RDD 36 frames with 4:4:4 sampling are not supported.");
@@ -101,13 +97,35 @@ public sealed class Rdd36Decoder : IVideoDecoder
             throw new NotSupportedException("RDD 36 frames with an alpha channel are not supported.");
         }
 
-        var picture = packet[header.PictureOffset..header.FrameSize];
-        var layout = PictureLayout.Read(picture, header.Width, header.Height);
+        // The frame's one picture, or its fields in the order they were taken (6.2): the top field has the odd row of an
+        // odd height. Both pictures are checked against the data before a frame is allocated.
+        bool interlaced = header.InterlaceMode != 0;
+        bool topFirst = header.InterlaceMode == 1;
+        int topHeight = (header.Height + 1) / 2;
+        int bottomHeight = header.Height / 2;
+        var first = packet[header.PictureOffset..header.FrameSize];
+        var firstLayout = PictureLayout.Read(first, header.Width, !interlaced ? header.Height : topFirst ? topHeight : bottomHeight);
+        ReadOnlySpan<byte> second = [];
+        PictureLayout secondLayout = default;
+        if (interlaced)
+        {
+            // The second picture starts where the first's picture_size says (6.2.1).
+            second = first[firstLayout.Size..];
+            secondLayout = PictureLayout.Read(second, header.Width, topFirst ? bottomHeight : topHeight);
+        }
 
         var frame = _framePool.Rent(header.Width, header.Height, PixelFormat.Yuv422P10);
         try
         {
-            DecodeSlices(picture, layout, header, frame);
+            if (interlaced)
+            {
+                DecodePicture(first, firstLayout, header, frame, topFirst ? 0 : 1, 2);
+                DecodePicture(second, secondLayout, header, frame, topFirst ? 1 : 0, 2);
+            }
+            else
+            {
+                DecodePicture(first, firstLayout, header, frame, 0, 1);
+            }
         }
         catch
         {
@@ -116,6 +134,8 @@ public sealed class Rdd36Decoder : IVideoDecoder
         }
 
         frame.PictureType = PictureType.I;
+        frame.IsInterlaced = interlaced;
+        frame.IsTopFieldFirst = topFirst;
         SetColor(frame, header);
         return frame;
     }
@@ -185,16 +205,24 @@ public sealed class Rdd36Decoder : IVideoDecoder
 
     private static bool Specified(int code) => code is not (0 or 2);
 
-    private void DecodeSlices(ReadOnlySpan<byte> picture, PictureLayout layout, Rdd36FrameHeader header, VideoFrame frame)
+    /// <summary>
+    /// The slices of one picture into the frame: its row r is the frame's row <paramref name="rowStep"/> * r +
+    /// <paramref name="firstRow"/> (7.5.3: a field has every other row, the top field the even ones).
+    /// </summary>
+    private void DecodePicture(ReadOnlySpan<byte> picture, PictureLayout layout, Rdd36FrameHeader header, VideoFrame frame, int firstRow, int rowStep)
     {
         // A row of 4096 macroblocks (the widest a 16-bit horizontal_size gives) has 512 slices of 8 or 4096 of one.
         Span<int> sliceSizes = stackalloc int[layout.SlicesInRow];
         SliceSizes(layout.WidthInMacroblocks, layout.Log2DesiredSliceSize, sliceSizes);
 
-        var luma = MemoryMarshal.Cast<byte, ushort>(frame.Planes[0].AsSpan());
-        var cb = MemoryMarshal.Cast<byte, ushort>(frame.Planes[1].AsSpan());
-        var cr = MemoryMarshal.Cast<byte, ushort>(frame.Planes[2].AsSpan());
+        var luma = MemoryMarshal.Cast<byte, ushort>(frame.Planes[0].AsSpan(firstRow * frame.Strides[0]));
+        var cb = MemoryMarshal.Cast<byte, ushort>(frame.Planes[1].AsSpan(firstRow * frame.Strides[1]));
+        var cr = MemoryMarshal.Cast<byte, ushort>(frame.Planes[2].AsSpan(firstRow * frame.Strides[2]));
+        int lumaStride = frame.Strides[0] / 2 * rowStep;
+        int cbStride = frame.Strides[1] / 2 * rowStep;
+        int crStride = frame.Strides[2] / 2 * rowStep;
         int chromaWidth = (header.Width + 1) / 2;
+        var scan = header.InterlaceMode == 0 ? Rdd36Tables.ProgressiveScan : Rdd36Tables.InterlacedScan;
 
         int table = layout.SliceTableOffset;
         int at = layout.FirstSliceOffset;
@@ -238,12 +266,12 @@ public sealed class Rdd36Decoder : IVideoDecoder
 
                 int macroblocks = sliceSizes[j];
                 var data = slice[headerSize..];
-                DecodeComponent(data[..lumaSize], macroblocks * 4, _lumaScale);
-                PutLuma(luma, frame.Strides[0] / 2, header.Width, header.Height, macroblock * 16, row * 16, macroblocks);
-                DecodeComponent(data.Slice(lumaSize, cbSize), macroblocks * 2, _chromaScale);
-                PutChroma(cb, frame.Strides[1] / 2, chromaWidth, header.Height, macroblock * 8, row * 16, macroblocks);
-                DecodeComponent(data[(lumaSize + cbSize)..], macroblocks * 2, _chromaScale);
-                PutChroma(cr, frame.Strides[2] / 2, chromaWidth, header.Height, macroblock * 8, row * 16, macroblocks);
+                DecodeComponent(data[..lumaSize], macroblocks * 4, _lumaScale, scan);
+                PutLuma(luma, lumaStride, header.Width, layout.Height, macroblock * 16, row * 16, macroblocks);
+                DecodeComponent(data.Slice(lumaSize, cbSize), macroblocks * 2, _chromaScale, scan);
+                PutChroma(cb, cbStride, chromaWidth, layout.Height, macroblock * 8, row * 16, macroblocks);
+                DecodeComponent(data[(lumaSize + cbSize)..], macroblocks * 2, _chromaScale, scan);
+                PutChroma(cr, crStride, chromaWidth, layout.Height, macroblock * 8, row * 16, macroblocks);
                 macroblock += macroblocks;
             }
         }
@@ -254,7 +282,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// place in its block (inverse slice and block scanning, 7.2) and times its quantization weight and the slice's
     /// scale (7.3, without the division by 8, which the inverse transform's scaling has).
     /// </summary>
-    private void DecodeComponent(ReadOnlySpan<byte> data, int blockCount, int[] scale)
+    private void DecodeComponent(ReadOnlySpan<byte> data, int blockCount, int[] scale, ReadOnlySpan<byte> scan)
     {
         var blocks = _blocks.AsSpan(0, blockCount * 64);
         blocks.Clear();
@@ -290,7 +318,6 @@ public sealed class Rdd36Decoder : IVideoDecoder
         int previousLevel = 1;
         var runCodebooks = Rdd36Tables.Run;
         var levelCodebooks = Rdd36Tables.Level;
-        var scan = Rdd36Tables.ProgressiveScan;
         while (!reader.EndOfData)
         {
             int run = reader.ReadCode(runCodebooks[Math.Min(previousRun, 15)]);
@@ -360,11 +387,13 @@ public sealed class Rdd36Decoder : IVideoDecoder
         }
     }
 
-    /// <summary>The picture_header() and slice_table() of a frame's one picture (5.2), checked against the data there is.</summary>
+    /// <summary>The picture_header() and slice_table() of one picture (5.2), checked against the data there is.</summary>
     private readonly struct PictureLayout
     {
-        private PictureLayout(int widthInMacroblocks, int heightInMacroblocks, int log2DesiredSliceSize, int slicesInRow, int sliceTableOffset, int firstSliceOffset)
+        private PictureLayout(int size, int height, int widthInMacroblocks, int heightInMacroblocks, int log2DesiredSliceSize, int slicesInRow, int sliceTableOffset, int firstSliceOffset)
         {
+            Size = size;
+            Height = height;
             SlicesInRow = slicesInRow;
             WidthInMacroblocks = widthInMacroblocks;
             HeightInMacroblocks = heightInMacroblocks;
@@ -372,6 +401,12 @@ public sealed class Rdd36Decoder : IVideoDecoder
             SliceTableOffset = sliceTableOffset;
             FirstSliceOffset = firstSliceOffset;
         }
+
+        /// <summary>picture_size: the picture's bytes, its header's included.</summary>
+        public int Size { get; }
+
+        /// <summary>picture_vertical_size (6.2): the frame's height, or a field's.</summary>
+        public int Height { get; }
 
         public int WidthInMacroblocks { get; }
 
@@ -426,7 +461,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 throw new InvalidDataException("The slice table's sizes add up to more than the picture's.");
             }
 
-            return new PictureLayout(widthInMacroblocks, heightInMacroblocks, log2DesiredSliceSize, slicesInRow, headerSize, (int)tableEnd);
+            return new PictureLayout((int)pictureSize, height, widthInMacroblocks, heightInMacroblocks, log2DesiredSliceSize, slicesInRow, headerSize, (int)tableEnd);
         }
     }
 }

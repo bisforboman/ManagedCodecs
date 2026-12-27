@@ -1198,7 +1198,7 @@ ff -i samples/mxf-h264-mono4.mxf -filter_complex '[0:a:2][0:a:3]join=inputs=2:ch
 rm -f samples/mxf-h264-pcm-cut-video.h264.framemd5 samples/mxf-h264-pcm-cut-video.color
 
 # ---- SMPTE RDD 36 in MOV ----
-# For Rdd36Decoder (issue #461): 4:2:2, progressive, 10 bits, from FFmpeg's two encoders. No Apple-encoded file is here
+# For Rdd36Decoder (issue #461): 4:2:2, progressive and interlaced, 10 bits, from FFmpeg's two encoders. No Apple-encoded file is here
 # (none found under a licence that allows it in a public repository; docs/conformance.md says so). What neither
 # encoder writes (a quantization_index above 128, stuffing, zero bytes after a component's data, bitstream version 1
 # in 4:2:2, a frame header's aspect ratio) is covered by hand-made frames in Rdd36DecoderTests.
@@ -1254,6 +1254,21 @@ ff -f lavfi -i testsrc2=size=320x240:rate=25 -f lavfi -i sine=frequency=440:samp
   -c:v prores_ks -profile:v 2 -c:a pcm_s16le samples/rdd36-ks-pcm.mov
 # A picture of a size in use, 1280x720 HQ: 80 macroblocks a row, 45 rows, 450 slices a frame.
 ff -f lavfi -i testsrc2=size=1280x720:rate=25 -t 0.08 -pix_fmt yuv422p10le -c:v prores_ks -profile:v 3 samples/rdd36-ks-720p.mov
+# Interlaced (-flags +ildct, and frames marked by setfield: interlace_mode follows the field order): two pictures a
+# frame, the field that is first in time first, blocks in the interlaced scan. The rows come from two moments
+# (tinterlace weaves pairs of a 50 Hz source), top field first and bottom field first, from both encoders; 330x250,
+# fields of 125 rows, 13 of the last macroblocks' 16; and noise at quantization_index 1, coefficients at every place
+# of the scan.
+for e in ks aw; do
+  for order in top:tff bottom:bff; do
+    ff -f lavfi -i testsrc2=size=320x240:rate=50 -t 0.4 -vf "tinterlace=interleave_${order%:*},setfield=${order#*:},format=yuv422p10le" \
+      -flags +ildct -c:v prores_$e -profile:v 2 "samples/rdd36-$e-${order#*:}.mov"
+  done
+  ff -f lavfi -i testsrc2=size=330x250:rate=50 -t 0.2 -vf "tinterlace=interleave_top,setfield=tff,format=yuv422p10le" \
+    -flags +ildct -c:v prores_$e -profile:v 2 "samples/rdd36-$e-tff-edges.mov"
+done
+ff -f lavfi -i "testsrc2=size=320x240:rate=50,noise=alls=60:allf=t" -t 0.2 -vf "tinterlace=interleave_bottom,setfield=bff,format=yuv422p10le" \
+  -flags +ildct -c:v prores_ks -profile:v 3 -qscale:v 1 samples/rdd36-ks-bff-noise.mov
 
 # What FFmpeg's encoders never write, by rewriting rdd36-ks-standard's frames (tools/rdd36-rewrite.py: each slice's
 # coefficients scaled to another quantization_index, towards zero, the bytes saved becoming stuffing after the picture,
@@ -1273,6 +1288,9 @@ rw zero-byte --quantization-index 20 --zero-bytes 1
 rw zero-bytes --quantization-index 20 --zero-bytes 3
 rw headers --quantization-index 20 --extra 5,3
 rw header-colour --colour 1,18,9 --aspect 2
+# An interlaced frame's two pictures with headers longer than their elements (the second found by the first's
+# picture_size), zero bytes, indices around 128, and stuffing after the second.
+python3 -I tools/rdd36-rewrite.py samples/rdd36-ks-bff.mov samples/rdd36-rw-bff.mov --quantization-index 20,140,60 --extra 5,3 --zero-bytes 1
 
 # ---- FFmpeg's references ----
 # name.framemd5: decoded frames. name.packets.csv: demuxed packets as ffprobe lists them (the demuxer's own timestamps,

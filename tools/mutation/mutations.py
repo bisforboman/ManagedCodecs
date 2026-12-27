@@ -1075,6 +1075,17 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
          find="int index = Math.Clamp(quantizationIndex, 1, 224);", replace="int index = quantizationIndex;",
          tests="FullyQualifiedName~Rdd36"),
+    # Interlaced frames: a field's blocks by the interlaced scan (Figure 5), the bottom field in the odd rows, the second
+    # picture where the first's picture_size ends, and the odd row of an odd height the top field's (no encoder takes one).
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="header.InterlaceMode == 0 ? Rdd36Tables.ProgressiveScan : Rdd36Tables.InterlacedScan", replace="Rdd36Tables.ProgressiveScan",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="bool topFirst = header.InterlaceMode == 1;", replace="bool topFirst = interlaced;",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="int topHeight = (header.Height + 1) / 2;", replace="int topHeight = header.Height / 2;",
+         tests="FullyQualifiedName~Rdd36DecoderTests"),
     # Rules of the document only some streams reach: a DC difference negated after a negative one (Table 9's text),
     # the end of a component's data with up to 31 zero bits left (rdd36-rw-zero-bytes), colour codes 0 and 2 both
     # unknown (the container's then; rdd36-aw-colour), and the limited range of 7.5.1.

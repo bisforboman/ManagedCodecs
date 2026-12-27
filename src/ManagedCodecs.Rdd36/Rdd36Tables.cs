@@ -1,6 +1,6 @@
 namespace ManagedCodecs.Rdd36;
 
-/// <summary>The tables of SMPTE RDD 36: the block scan and the codebooks of the coefficients' variable-length codes.</summary>
+/// <summary>The tables of SMPTE RDD 36: the block scans and the codebooks of the coefficients' variable-length codes.</summary>
 internal static class Rdd36Tables
 {
     /// <summary>
@@ -17,6 +17,19 @@ internal static class Rdd36Tables
         49, 56, 57, 50, 43, 36, 37, 44,
         51, 58, 59, 52, 45, 38, 39, 46,
         53, 60, 61, 54, 47, 55, 62, 63,
+    ];
+
+    /// <summary>The interlaced block scan (RDD 36, Figure 5), for a field's blocks, as <see cref="ProgressiveScan"/>.</summary>
+    public static ReadOnlySpan<byte> InterlacedScan =>
+    [
+        0, 8, 1, 9, 16, 24, 17, 25,
+        2, 10, 3, 11, 18, 26, 19, 27,
+        32, 40, 33, 34, 41, 48, 56, 49,
+        42, 35, 43, 50, 57, 58, 51, 59,
+        4, 12, 5, 6, 13, 20, 28, 21,
+        14, 7, 15, 22, 29, 36, 44, 37,
+        30, 23, 31, 38, 45, 52, 60, 53,
+        46, 39, 47, 54, 61, 62, 55, 63,
     ];
 
     /// <summary>The codebook of a dc_coeff_difference by the previous difference's size, 3 for 3 and above (Table 9).</summary>

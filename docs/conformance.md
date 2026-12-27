@@ -587,7 +587,7 @@ frame or reconnect (but the one at a file's end).
   code), H.265 and its other formats, multicast, a file the SPS of which has no timing, and a camera built on live555.
 ## SMPTE RDD 36
 
-`Rdd36Decoder` (slice 1 of issue #461): 4:2:2, progressive, 10 bits, from MOV, against FFmpeg 6.1.1's decoder:
+`Rdd36Decoder` (issue #461): 4:2:2, progressive and interlaced, 10 bits, from MOV, against FFmpeg 6.1.1's decoder:
 every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio (`Rdd36ConformanceTests`, every
 `samples/rdd36-*.mov`), and the packets as FFmpeg's MOV demuxer gives them (`Mp4ConformanceTests`). RDD 36 fixes no
 inverse transform, only its accuracy; the decoder's arithmetic is FFmpeg's C one, found by measuring its output and
@@ -609,7 +609,10 @@ found under a licence that allows it in a public repository), so the decoder has
 | `rdd36-ks-coarse`, `rdd36-{ks,aw}-noise` | both | quantization_index 64 throughout (long runs, small levels); noise at index 1 (levels up to about 3700) |
 | `rdd36-{ks,aw}-colour` | both | colour in the frame header and 'colr'; prores_aw's transfer 0 (below) |
 | `rdd36-ks-sar`, `rdd36-ks-pcm`, `rdd36-ks-720p` | prores_ks | a 'pasp' of 16:11; beside a PCM track; 1280x720 HQ (450 slices) |
-| `rdd36-rw-*` | tools/rdd36-rewrite.py on `rdd36-ks-standard` | what neither encoder writes: quantization_index 97 to 224 (`index`) and the reserved 0, 225, 255 (`reserved-index`, which FFmpeg takes as 1 and 224); bitstream version 1 in 4:2:2 (`version1`); 1 and 3 zero bytes after each component's data (`zero-byte`, `zero-bytes`); frame and picture headers longer than their elements (`headers`); colour in the frame header alone and an aspect_ratio_information (`header-colour`); stuffing after the picture (all of them) |
+| `rdd36-{ks,aw}-{tff,bff}` | both | interlaced frames, rows from two moments: two pictures a frame, top field first and bottom field first, the interlaced scan |
+| `rdd36-{ks,aw}-tff-edges`, `rdd36-ks-bff-noise` | both | 330x250 interlaced: fields of 125 rows, 13 of the last macroblocks' 16; interlaced noise at index 1 (coefficients at every place of the scan) |
+| `rdd36-rw-bff` | tools/rdd36-rewrite.py on `rdd36-ks-bff` | an interlaced frame's pictures with longer headers (the second found by the first's picture_size), zero bytes, indices around 128, stuffing after the second |
+| `rdd36-rw-*` (others) | tools/rdd36-rewrite.py on `rdd36-ks-standard` | what neither encoder writes: quantization_index 97 to 224 (`index`) and the reserved 0, 225, 255 (`reserved-index`, which FFmpeg takes as 1 and 224); bitstream version 1 in 4:2:2 (`version1`); 1 and 3 zero bytes after each component's data (`zero-byte`, `zero-bytes`); frame and picture headers longer than their elements (`headers`); colour in the frame header alone and an aspect_ratio_information (`header-colour`); stuffing after the picture (all of them) |
 
 What FFmpeg's decoder refuses, and what neither encoder can be made to write, is covered by `Rdd36DecoderTests` on
 frames written by the tests' own writer (`Rdd36FrameWriter`, typed from the syntax tables): a slice header longer
@@ -627,7 +630,10 @@ for SMPTE 170M's transfer, beside a 'colr' that says it: `rdd36-aw-colour`). And
 frames' ratio where the container has no 'pasp' (FFmpeg ignores it; its muxer always writes a 'pasp', so no sample
 shows the difference). The range is limited, as 7.5.1 says and FFmpeg reports.
 
-Not in this slice (refused with `NotSupportedException`): interlaced frames, 4:4:4, alpha (slice 2); decoding from
+Interlaced frames of an odd height, whose fields differ by a row (and by a macroblock row, or where a one-row frame has
+no bottom field), are in `Rdd36DecoderTests` alone: no encoder at hand takes one.
+
+Not decoded yet (refused with `NotSupportedException`): 4:4:4, alpha (the rest of slice 2); decoding from
 MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
 
 ## Real films

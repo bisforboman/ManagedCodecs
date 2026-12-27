@@ -126,15 +126,15 @@ public sealed class VideoFrame : IDisposable
     /// <summary>
     /// Whether the frame is interlaced, as FFmpeg's <c>interlaced_frame</c> (<c>AV_FRAME_FLAG_INTERLACED</c>). H.264 takes
     /// the picture timing SEI's pic_struct where the SPS has one and it came, else whether the frame was coded interlaced
-    /// (two field pictures, or an MBAFF frame); false for every MJPEG frame, as in FFmpeg.
+    /// (two field pictures, or an MBAFF frame); SMPTE RDD 36 its interlace_mode; false for every MJPEG frame, as in FFmpeg.
     /// </summary>
     public bool IsInterlaced { get; internal set; }
 
     /// <summary>
     /// Whether the frame's top field comes first, as FFmpeg's <c>top_field_first</c> (<c>AV_FRAME_FLAG_TOP_FIELD_FIRST</c>):
     /// in H.264 the top field's order count below the bottom's where they differ, else pic_struct 3 or 5 where the SPS
-    /// has the picture timing SEI and it came, else whether the frame is <see cref="IsInterlaced"/>. False for every
-    /// MJPEG frame.
+    /// has the picture timing SEI and it came, else whether the frame is <see cref="IsInterlaced"/>; in SMPTE RDD 36 its
+    /// interlace_mode. False for every MJPEG frame.
     /// </summary>
     public bool IsTopFieldFirst { get; internal set; }
 

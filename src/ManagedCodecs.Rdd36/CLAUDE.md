@@ -1,7 +1,8 @@
 # RDD 36: notes for working on the SMPTE RDD 36 decoder and its samples
 
 The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies too. Issue #461 has the plan (slice 1
-is this: 4:2:2, progressive, 10 bits, from MOV; then interlaced, 4:4:4 and alpha, 12 bits; MXF; speed) and
+is 4:2:2, progressive, 10 bits, from MOV; slice 2 interlaced frames, which are in, then 4:4:4 and alpha, 12 bits; then
+MXF; speed) and
 docs/decisions/2026-11-15-rdd36-decoder.md the decisions.
 
 ## Rules of this work (the owner's, issue #461)
@@ -35,6 +36,8 @@ docs/decisions/2026-11-15-rdd36-decoder.md the decisions.
   FFmpeg's frame shows "reserved"; the decoder takes the container's there (`rdd36-aw-colour`).
 - FFmpeg's 4:2:2 pixel formats round odd sizes down, so no encoded sample has an odd width or height: the edges come
   from 330x250 (not a multiple of 16) and from `Rdd36FrameWriter` (17x33, 9x7, 2x2).
+- Both encoders write interlaced frames with `-flags +ildct`, their field order from the frames (`setfield`); `-top` is
+  deprecated. Neither takes an odd height, so fields of different heights are only in `Rdd36DecoderTests`.
 - FFmpeg 6.1's encoder named `prores` is `prores_aw` (byte for byte the same output); `rdd36-prores` is kept for a
   later FFmpeg where it might not be.
 - The encoders write the sample entry's fourcc by profile ('apco' Proxy, 'apcs' LT, 'apcn' 422, 'apch' HQ); the

@@ -49,6 +49,54 @@ public class Rdd36DecoderTests
         AssertSamples(writer.Expected(picture), frame);
         Assert.Equal((width, height, PixelFormat.Yuv422P10, PictureType.I), (frame.Width, frame.Height, frame.Format, frame.PictureType));
         Assert.False(frame.IsInterlaced);
+        Assert.False(frame.IsTopFieldFirst);
+    }
+
+    [Theory]
+    [InlineData(32, 64, 1)] // two macroblock rows a field
+    [InlineData(32, 64, 2)]
+    [InlineData(17, 33, 1)] // an odd height: 17 rows of top field (two macroblock rows), 16 of bottom (one)
+    [InlineData(17, 33, 2)] // the field that comes first is the shorter one, with fewer slices
+    [InlineData(330, 250, 1)] // fields of 125 rows, 13 of the last macroblocks' 16
+    [InlineData(9, 7, 2)]
+    [InlineData(16, 2, 1)] // a row a field
+    [InlineData(16, 1, 1)] // a frame of one row: a bottom field of none, a picture without slices
+    [InlineData(16, 1, 2)]
+    public void WeavesAnInterlacedFramesFields(int width, int height, int interlaceMode)
+    {
+        // Two pictures in the order of time (interlace_mode 1: the top field first), each of every other row (6.2,
+        // 7.5.3), their blocks scanned by Figure 5; the second found by the first's picture_size, its header longer
+        // here than its elements.
+        var random = new Random((width * 1000) + height + interlaceMode);
+        var writer = new Rdd36FrameWriter(width, height)
+        {
+            InterlaceMode = interlaceMode,
+            Log2SliceSize = 2,
+            LumaMatrix = RandomMatrix(random),
+            ChromaMatrix = RandomMatrix(random),
+            ExtraHeaderBytes = (0, 3, 0),
+            Stuffing = 9,
+            QuantizationIndex = slice => 1 + ((slice * 37) % 224),
+        };
+        var picture = RandomPicture(writer, random);
+
+        using var frame = new Rdd36Decoder().Decode(writer.Write(picture));
+
+        AssertSamples(writer.Expected(picture), frame);
+        Assert.Equal((width, height, PixelFormat.Yuv422P10, PictureType.I), (frame.Width, frame.Height, frame.Format, frame.PictureType));
+        Assert.Equal((true, interlaceMode == 1), (frame.IsInterlaced, frame.IsTopFieldFirst));
+    }
+
+    [Fact]
+    public void RejectsAnInterlacedFrameWithoutItsSecondPicture()
+    {
+        // A progressive frame that says it is interlaced: its one picture is taller than a field and has more slices
+        // than a field's table, and nothing follows it.
+        byte[] frame = new Rdd36FrameWriter(16, 16).Write((_, _, _) => new int[64]);
+        frame[20] |= 1 << 2; // interlace_mode
+
+        var e = Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(frame));
+        Assert.Contains("picture header", e.Message, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -166,8 +214,6 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
-    [InlineData(1, 2, 1, 0)] // interlaced, top field first
-    [InlineData(1, 2, 2, 0)] // interlaced, bottom field first
     [InlineData(1, 3, 0, 0)] // 4:4:4
     [InlineData(1, 2, 0, 1)] // 8-bit alpha
     [InlineData(1, 3, 0, 2)] // 4:4:4 with 16-bit alpha
@@ -196,14 +242,16 @@ public class Rdd36DecoderTests
         Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(frame));
     }
 
-    [Fact]
-    public void RejectsEveryTruncation()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void RejectsEveryTruncation(int interlaceMode)
     {
         // Cut anywhere, the frame's frame_size is beyond its data. With frame_size set to what is left, as a damaged
         // file might have it, each structure's own size catches it, or the coefficients end early (which is still a
         // frame, the missing ones zero) or decode to other values; never an exception outside the contract.
         var random = new Random(8);
-        var writer = new Rdd36FrameWriter(40, 24) { LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
+        var writer = new Rdd36FrameWriter(40, 24) { InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int length = 0; length < whole.Length; length++)
         {
@@ -217,11 +265,13 @@ public class Rdd36DecoderTests
         }
     }
 
-    [Fact]
-    public void KeepsTheContractForEveryByteChanged()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void KeepsTheContractForEveryByteChanged(int interlaceMode)
     {
         var random = new Random(9);
-        var writer = new Rdd36FrameWriter(40, 24) { ChromaMatrix = RandomMatrix(random) };
+        var writer = new Rdd36FrameWriter(40, 24) { InterlaceMode = interlaceMode, ChromaMatrix = RandomMatrix(random) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int at = 0; at < whole.Length; at++)
         {

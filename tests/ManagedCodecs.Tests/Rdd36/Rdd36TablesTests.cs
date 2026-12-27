@@ -5,17 +5,21 @@ namespace ManagedCodecs.Tests.Rdd36;
 /// <summary>The decoder's tables against RDD 36's as printed (typed apart, in <see cref="Rdd36FrameWriter"/> and here).</summary>
 public class Rdd36TablesTests
 {
-    [Fact]
-    public void TheScanIsFigure4TheOtherWayRound()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheScansAreFigures4And5TheOtherWayRound(bool interlaced)
     {
         // QF[v][u] = QFS[scan[v][u]] (7.2.2): the decoder's table gives 8 * v + u for each scanned frequency index.
+        var printed = interlaced ? Rdd36FrameWriter.InterlacedScan : Rdd36FrameWriter.ProgressiveScan;
+        var scan = interlaced ? Rdd36Tables.InterlacedScan : Rdd36Tables.ProgressiveScan;
         var seen = new bool[64];
         for (int v = 0; v < 8; v++)
         {
             for (int u = 0; u < 8; u++)
             {
-                int index = Rdd36FrameWriter.ProgressiveScan[v][u];
-                Assert.Equal((8 * v) + u, Rdd36Tables.ProgressiveScan[index]);
+                int index = printed[v][u];
+                Assert.Equal((8 * v) + u, scan[index]);
                 Assert.False(seen[index]);
                 seen[index] = true;
             }

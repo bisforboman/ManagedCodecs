@@ -6,7 +6,8 @@ namespace ManagedCodecs.Tests.Rdd36;
 /// <summary>
 /// Writes SMPTE RDD 36 frames for the tests, from the syntax tables of RDD 36:2022 (5.1 to 5.3) and the encoding side
 /// of 7.1.1, on its own tables (typed from the document, not the decoder's): what FFmpeg's encoders never write, and
-/// frames damaged in chosen places. A picture is given as quantized coefficients, a block at a time.
+/// frames damaged in chosen places. A frame is given as quantized coefficients, a block at a time; an interlaced one's
+/// block rows are the top field's, then the bottom field's, whichever comes first in the stream.
 /// </summary>
 internal sealed class Rdd36FrameWriter
 {
@@ -21,6 +22,19 @@ internal sealed class Rdd36FrameWriter
         [34, 36, 39, 44, 47, 52, 55, 60],
         [35, 40, 43, 48, 51, 56, 59, 61],
         [41, 42, 49, 50, 57, 58, 62, 63],
+    ];
+
+    /// <summary>Figure 5 as printed, for the blocks of a field.</summary>
+    public static readonly int[][] InterlacedScan =
+    [
+        [0, 2, 8, 10, 32, 34, 35, 41],
+        [1, 3, 9, 11, 33, 36, 40, 42],
+        [4, 6, 12, 14, 37, 39, 43, 49],
+        [5, 7, 13, 15, 38, 44, 48, 50],
+        [16, 18, 19, 25, 45, 47, 51, 57],
+        [17, 20, 24, 26, 46, 52, 56, 58],
+        [21, 23, 27, 30, 53, 55, 59, 62],
+        [22, 28, 29, 31, 54, 60, 61, 63],
     ];
 
     // Tables 9, 10 and 11 as printed: an exponential-Golomb order alone, or lastRiceQ, kRice and kExp.
@@ -40,7 +54,8 @@ internal sealed class Rdd36FrameWriter
 
     public int WidthInMacroblocks => (Width + 15) / 16;
 
-    public int HeightInMacroblocks => (Height + 15) / 16;
+    /// <summary>The macroblock rows of the frame: of its one picture, or of both fields' (6.2).</summary>
+    public int HeightInMacroblocks => Pictures.Sum(p => p.MacroblockRows);
 
     public int Log2SliceSize { get; init; } = 3;
 
@@ -78,8 +93,28 @@ internal sealed class Rdd36FrameWriter
     /// <summary>Stuffing after the picture (5.1.2), counted in frame_size.</summary>
     public int Stuffing { get; init; }
 
-    /// <summary>Each slice's quantization_index, by the slice's number in the picture; 4 where null.</summary>
+    /// <summary>Each slice's quantization_index, by the slice's number in the frame, a top field's before a bottom one's; 4 where null.</summary>
     public Func<int, int>? QuantizationIndex { get; init; }
+
+    /// <summary>
+    /// The frame's pictures, the top field before the bottom one: each one's first row in the frame and the step to its
+    /// next (7.5.3), its picture_vertical_size (6.2), and its macroblock rows among the frame's.
+    /// </summary>
+    private (int FirstRow, int RowStep, int Height, int FirstMacroblockRow, int MacroblockRows)[] Pictures
+    {
+        get
+        {
+            if (InterlaceMode == 0)
+            {
+                return [(0, 1, Height, 0, (Height + 15) / 16)];
+            }
+
+            int top = (Height + 1) / 2;
+            int bottom = Height / 2;
+            int topRows = (top + 15) / 16;
+            return [(0, 2, top, 0, topRows), (1, 2, bottom, topRows, (bottom + 15) / 16)];
+        }
+    }
 
     /// <summary>The luma weights in effect.</summary>
     public byte[] EffectiveLumaMatrix => LumaMatrix ?? Enumerable.Repeat((byte)4, 64).ToArray();
@@ -109,22 +144,11 @@ internal sealed class Rdd36FrameWriter
 
     /// <summary>
     /// The frame for <paramref name="picture"/>: for component 0, 1 or 2, the 64 quantized coefficients (at 8 * v + u)
-    /// of the block whose top left sample is at (8 * blockX, 8 * blockY) of the component's plane.
+    /// of the block whose top left sample is at (8 * blockX, 8 * blockY) of the component's plane (of a field's, counted
+    /// on from the top field's blocks for the bottom one's).
     /// </summary>
     public byte[] Write(Func<int, int, int, int[]> picture)
     {
-        var sizes = SliceSizes();
-        var slices = new List<byte[]>();
-        for (int row = 0; row < HeightInMacroblocks; row++)
-        {
-            int macroblock = 0;
-            foreach (int size in sizes)
-            {
-                slices.Add(Slice(picture, row, macroblock, size, QuantizationIndex?.Invoke(slices.Count) ?? 4));
-                macroblock += size;
-            }
-        }
-
         var header = new List<byte>();
         header.AddRange([0, 0]); // frame_header_size, below
         header.Add((byte)(ReservedOnes ? 0xFF : 0));
@@ -143,12 +167,39 @@ internal sealed class Rdd36FrameWriter
         header[0] = (byte)(header.Count >> 8);
         header[1] = (byte)header.Count;
 
-        int pictureHeaderSize = 8 + ExtraHeaderBytes.Picture;
-        int pictureSize = pictureHeaderSize + (2 * slices.Count) + slices.Sum(s => s.Length);
         var frame = new List<byte>();
         frame.AddRange(new byte[4]); // frame_size, below
         frame.AddRange("icpf"u8.ToArray());
         frame.AddRange(header);
+        var pictures = Pictures;
+        foreach (var (_, _, _, firstRow, rows) in InterlaceMode == 2 ? pictures.Reverse() : pictures)
+        {
+            WritePicture(frame, picture, firstRow, rows);
+        }
+
+        frame.AddRange(new byte[Stuffing]);
+        var bytes = frame.ToArray();
+        BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)bytes.Length);
+        return bytes;
+    }
+
+    /// <summary>picture() (5.2): its header, slice table and slices.</summary>
+    private void WritePicture(List<byte> frame, Func<int, int, int, int[]> picture, int firstRow, int rows)
+    {
+        var sizes = SliceSizes();
+        var slices = new List<byte[]>();
+        for (int row = firstRow; row < firstRow + rows; row++)
+        {
+            int macroblock = 0;
+            for (int j = 0; j < sizes.Count; j++)
+            {
+                slices.Add(Slice(picture, row, macroblock, sizes[j], QuantizationIndex?.Invoke((row * sizes.Count) + j) ?? 4));
+                macroblock += sizes[j];
+            }
+        }
+
+        int pictureHeaderSize = 8 + ExtraHeaderBytes.Picture;
+        int pictureSize = pictureHeaderSize + (2 * slices.Count) + slices.Sum(s => s.Length);
         frame.Add((byte)((pictureHeaderSize << 3) | (ReservedOnes ? 7 : 0)));
         frame.AddRange([(byte)(pictureSize >> 24), (byte)(pictureSize >> 16), (byte)(pictureSize >> 8), (byte)pictureSize]);
         frame.AddRange([(byte)(slices.Count >> 8), (byte)slices.Count]);
@@ -163,11 +214,6 @@ internal sealed class Rdd36FrameWriter
         {
             frame.AddRange(slice);
         }
-
-        frame.AddRange(new byte[Stuffing]);
-        var bytes = frame.ToArray();
-        BinaryPrimitives.WriteUInt32BigEndian(bytes, (uint)bytes.Length);
-        return bytes;
     }
 
     /// <summary>
@@ -187,25 +233,29 @@ internal sealed class Rdd36FrameWriter
             int planeWidth = component == 0 ? Width : chromaWidth;
             int blocksInMacroblock = component == 0 ? 2 : 1;
             var matrix = component == 0 ? EffectiveLumaMatrix : EffectiveChromaMatrix;
-            for (int blockY = 0; blockY < HeightInMacroblocks * 2; blockY++)
+            foreach (var (firstRow, rowStep, height, firstMacroblockRow, macroblockRows) in Pictures)
             {
-                for (int blockX = 0; blockX < WidthInMacroblocks * blocksInMacroblock; blockX++)
+                for (int blockY = firstMacroblockRow * 2; blockY < (firstMacroblockRow + macroblockRows) * 2; blockY++)
                 {
-                    int macroblock = blockX / blocksInMacroblock;
-                    int slice = ((blockY / 2) * sizes.Count) + SliceOf(sizes, macroblock);
-                    int scale = Rdd36Decoder.QuantizationScale(QuantizationIndex?.Invoke(slice) ?? 4);
-                    var levels = picture(component, blockX, blockY);
-                    for (int i = 0; i < 64; i++)
+                    int top = (blockY - (firstMacroblockRow * 2)) * 8;
+                    for (int blockX = 0; blockX < WidthInMacroblocks * blocksInMacroblock; blockX++)
                     {
-                        block[i] = unchecked((short)(levels[i] * matrix[i] * scale));
-                    }
-
-                    Rdd36Idct.PutReference(block, samples, 8);
-                    for (int y = 0; y < 8 && (blockY * 8) + y < Height; y++)
-                    {
-                        for (int x = 0; x < 8 && (blockX * 8) + x < planeWidth; x++)
+                        int macroblock = blockX / blocksInMacroblock;
+                        int slice = ((blockY / 2) * sizes.Count) + SliceOf(sizes, macroblock);
+                        int scale = Rdd36Decoder.QuantizationScale(QuantizationIndex?.Invoke(slice) ?? 4);
+                        var levels = picture(component, blockX, blockY);
+                        for (int i = 0; i < 64; i++)
                         {
-                            planes[component][((((blockY * 8) + y) * planeWidth) + (blockX * 8)) + x] = samples[(y * 8) + x];
+                            block[i] = unchecked((short)(levels[i] * matrix[i] * scale));
+                        }
+
+                        Rdd36Idct.PutReference(block, samples, 8);
+                        for (int y = 0; y < 8 && top + y < height; y++)
+                        {
+                            for (int x = 0; x < 8 && (blockX * 8) + x < planeWidth; x++)
+                            {
+                                planes[component][((((top + y) * rowStep) + firstRow) * planeWidth) + (blockX * 8) + x] = samples[(y * 8) + x];
+                            }
                         }
                     }
                 }
@@ -268,6 +318,7 @@ internal sealed class Rdd36FrameWriter
     private byte[] Slice(Func<int, int, int, int[]> picture, int row, int firstMacroblock, int macroblocks, int quantizationIndex)
     {
         var parts = new byte[3][];
+        var scan = InterlaceMode == 0 ? ProgressiveScan : InterlacedScan;
         for (int component = 0; component < 3; component++)
         {
             // Slice scanning (7.2.1): scanned[nB * sliceSizeInMb * n + nB * m + b], the luma blocks of a macroblock
@@ -286,7 +337,7 @@ internal sealed class Rdd36FrameWriter
                     {
                         for (int u = 0; u < 8; u++)
                         {
-                            scanned[(blocks * ProgressiveScan[v][u]) + (blocksInMacroblock * m) + b] = levels[(8 * v) + u];
+                            scanned[(blocks * scan[v][u]) + (blocksInMacroblock * m) + b] = levels[(8 * v) + u];
                         }
                     }
                 }

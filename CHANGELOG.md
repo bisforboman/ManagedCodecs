@@ -1,6 +1,6 @@
 # Changelog
 
-Versions are git tags (`vX.Y.Z`); each one publishes every package (ManagedCodecs.Core, .Containers, .Mjpeg, .H264,
+Versions are git tags (`vX.Y.Z`); each one publishes every package (ManagedCodecs.Core, .Containers, .Mjpeg, .Rdd36, .H264,
 .Aac, .Mp3, .Opus, .Thumbnails, .Playback, .MonoGame, .Avalonia, .Wpf, .Unity and the ManagedCodecs meta-package) to nuget.org at that version, and a GitHub release with this file's section
 as its notes. `release.yml` releases on the push to main that brings a version heading not yet tagged, so a release
 is a pull request that turns "Unreleased" into "## X.Y.Z – date" and runs `tools/ship-public-api.py`. From 0.1.0 on, the
@@ -10,6 +10,14 @@ the last baseline release on nuget.org (Directory.Build.props). 1.0 is a later d
 share internals, so each depends on the others at exactly its own version (`[X]`; Directory.Build.targets): NuGet
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
+
+## Unreleased
+
+### Added
+
+- ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, 4:2:2, progressive, to 10-bit frames,
+  bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it `CodecIds.Rdd36`. Interlaced frames,
+  4:4:4, alpha and 12 bits are refused for now (issue #461; docs/decisions/2026-11-15-rdd36-decoder.md).
 
 ## 0.20.0 – 2026-12-24
 

@@ -64,8 +64,8 @@ internal sealed record MxfTrack
 
     public int SampledHeight { get; init; }
 
-    /// <summary>The sample aspect ratio the descriptor's AspectRatio and display size give, reduced; or null without one.</summary>
-    public (int Numerator, int Denominator)? SampleAspectRatio { get; init; }
+    /// <summary>The sample aspect ratio the descriptor's AspectRatio and display size give, in lowest terms; 0:1 without one.</summary>
+    public Rational SampleAspectRatio { get; init; } = new(0, 1);
 
     /// <summary>The descriptor's FrameLayout (ST 377-1 G.2.1: 0 full frame, 1 separate fields, ...), or null.</summary>
     public byte? FrameLayout { get; init; }
@@ -308,12 +308,11 @@ internal sealed class MxfHeader
         long displayWidth = descriptor.UInt32(MxfLabels.DisplayWidth) ?? descriptor.UInt32(MxfLabels.SampledWidth) ?? (uint)width;
         long displayHeight = (descriptor.UInt32(MxfLabels.DisplayHeight) ?? descriptor.UInt32(MxfLabels.SampledHeight) ?? (uint)(height / fields)) * (long)fields;
 
-        (int, int)? sampleAspect = null;
-        if (descriptor.Rational(MxfLabels.AspectRatio) is { Numerator: > 0, Denominator: > 0 } aspect && displayWidth > 0 && displayHeight > 0)
-        {
-            // The picture's aspect over the display rectangle's: (num / den) / (width / height).
-            sampleAspect = Reduce(checked(aspect.Numerator * displayHeight), checked(aspect.Denominator * displayWidth));
-        }
+        // The picture's aspect over the display rectangle's: (num / den) / (width / height). Unknown where the file
+        // doesn't give one, or gives one that doesn't fit (a file is not refused for its aspect ratio).
+        var sampleAspect = descriptor.Rational(MxfLabels.AspectRatio) is { Numerator: > 0, Denominator: > 0 } aspect && displayWidth <= int.MaxValue && displayHeight <= int.MaxValue
+            ? ColorCodes.AspectRatio(aspect.Numerator * displayHeight, aspect.Denominator * displayWidth)
+            : new Rational(0, 1);
 
         byte[] coding = descriptor.Get(MxfLabels.PictureEssenceCoding) ?? [];
         int depth = (int)Math.Min(descriptor.UInt32(MxfLabels.ComponentDepth) ?? 0, int.MaxValue);
@@ -371,17 +370,5 @@ internal sealed class MxfHeader
             QuantizationBits = bits,
             BlockAlign = descriptor.UInt16(MxfLabels.BlockAlign) ?? 0,
         };
-    }
-
-    private static (int, int) Reduce(long numerator, long denominator)
-    {
-        long a = numerator;
-        long b = denominator;
-        while (b != 0)
-        {
-            (a, b) = (b, a % b);
-        }
-
-        return (checked((int)(numerator / a)), checked((int)(denominator / a)));
     }
 }

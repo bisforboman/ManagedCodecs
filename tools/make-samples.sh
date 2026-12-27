@@ -1075,7 +1075,7 @@ cp samples/mxf-h264-pcm.partitions.csv samples/mxf-h264-pcm-runin.partitions.csv
 # 160x120 (sample aspect 4:3), two stereo 16-bit PCM tracks (AES3 descriptors in a multiple descriptor) and a start
 # timecode; DNxHR SQ (VC-3, at its smallest size) with 24-bit PCM; interlaced H.264 (High 4:2:2 10-bit, FrameLayout
 # separate fields, so the stored height is a field's) at 29.97 with a drop-frame timecode; and MPEG-2, a coding label
-# of another family. No essence of these is decoded yet.
+# of another family. Of these the ProRes one's frames are decoded (below, with samples/rdd36-*) and the H.264's.
 ff "${mxf_src[@]}" -f lavfi -i sine=sample_rate=48000:frequency=660 -t 1 -map 0 -map 1 -map 2 -c:v prores_ks -profile:v 3 \
   -pix_fmt yuv422p10le -aspect 16:9 -c:a pcm_s16le -ac 2 -timecode 01:00:00:00 samples/mxf-prores-pcm16.mxf
 ff -f lavfi -i testsrc2=s=256x144:r=25 -f lavfi -i sine=sample_rate=48000 -t 1 -c:v dnxhd -profile:v dnxhr_sq \
@@ -1120,6 +1120,18 @@ ff -r 25 -i "$mxfcolour/plain.h264" -c copy -color_primaries smpte170m -color_tr
 rm -r "$mxfcolour"
 ff -f lavfi -i testsrc2=s=160x120:r=25 -t 0.4 -c:v libx264 -pix_fmt yuv422p10le -profile:v high422 -x264-params keyint=1 \
   -color_primaries bt709 -color_trc bt709 -colorspace bt709 -color_range tv samples/mxf-h264-422-10.mxf
+# SMPTE RDD 36 in MXF (RDD 44), for Rdd36Decoder; what MXF adds to samples/rdd36-*.mov: mxf-rdd36-tff: interlaced and
+# ending inside a macroblock both ways, the size the descriptor's sampled one. mxf-rdd36-4444-alpha: 4:4:4 with 16-bit
+# alpha, 24-bit PCM between the pictures. mxf-rdd36-colour: primaries, transfer and matrix that only the
+# descriptor gives (the muxer gets them, the frame headers say unspecified). mxf-rdd36-opatom: clip-wrapped (RDD 44 has frame wrapping only,
+# FFmpeg's muxer writes it all the same), the pictures cut by the index table.
+ff -f lavfi -i testsrc2=s=330x250:r=50 -t 0.2 -vf "tinterlace=interleave_top,setfield=tff,format=yuv422p10le" \
+  -flags +ildct -c:v prores_ks -profile:v 2 samples/mxf-rdd36-tff.mxf
+ff -f lavfi -i "testsrc2=s=320x240:r=25,format=yuva444p10le,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='mod(X*3+Y*5+N*7,1024)'" \
+  -f lavfi -i sine=sample_rate=48000 -t 0.2 -c:v prores_ks -profile:v 4 -alpha_bits 16 -c:a pcm_s24le samples/mxf-rdd36-4444-alpha.mxf
+ff -f lavfi -i testsrc2=s=320x240:r=25 -t 0.12 -pix_fmt yuv422p10le -c:v prores_aw -profile:v 2 -color_primaries smpte170m \
+  -color_trc smpte170m -colorspace smpte170m samples/mxf-rdd36-colour.mxf
+ff -f lavfi -i testsrc2=s=320x240:r=25 -t 0.2 -pix_fmt yuv422p10le -c:v prores_ks -profile:v 3 -f mxf_opatom samples/mxf-rdd36-opatom.mxf
 # Clip-wrapped essence, from FFmpeg's OP-Atom muxer (-f mxf_opatom, ST 390: one track a file, the whole clip one
 # essence element, though its essence container labels say frame wrapping): H.264 found by the index entries' stream
 # offsets, DNxHR SQ by the index's constant EditUnitByteCount (no entries), and 24-bit PCM (48 kHz mono, all it writes)
@@ -1416,11 +1428,11 @@ for f in samples/*.avi samples/*.mp4; do
     -show_entries frame=color_range,color_space,color_primaries,color_transfer,chroma_location,sample_aspect_ratio "$f")
   if [ -n "$t" ]; then echo "$t" > "${f%.*}.color"; fi
 done
-# The same for the RDD 36 samples (samples/rdd36-*.mov): frames, picture types, interlacing, colour and aspect ratio as
+# The same for the RDD 36 samples (samples/rdd36-*.mov, and the MXF ones): frames, picture types, interlacing, colour and aspect ratio as
 # FFmpeg's decoder gives them, and below the packets as its MOV demuxer does. -cpuflags 0: FFmpeg's C inverse transform,
 # the arithmetic Rdd36Idct follows. Its x64 SIMD one gives the same samples for these streams (measured; the two part
 # only for coefficients beyond the range a picture gives), and CI's ARM64 runner makes its own references.
-for f in samples/rdd36-*.mov; do
+for f in samples/rdd36-*.mov samples/mxf-rdd36-*.mxf samples/mxf-prores-pcm16.mxf; do
   ff -cpuflags 0 -noautorotate -i "$f" -map 0:v:0 -f framemd5 "${f%.*}.framemd5"
   ffprobe -v error -select_streams v:0 -show_entries frame=pict_type -of csv=p=0 "$f" | cut -d, -f1 > "${f%.*}.picttypes"
   ffprobe -v error -select_streams v:0 -show_entries stream=field_order:frame=interlaced_frame,top_field_first -of csv "$f" \

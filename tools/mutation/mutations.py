@@ -539,6 +539,14 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
          find="bool keyframe = intra || (entry", replace="bool keyframe = (entry",
          tests="FullyQualifiedName~MxfConformanceTests"),
+    # RDD 44's container label names the codec where the coding label doesn't: no sample lacks the latter.
+    dict(file="src/ManagedCodecs.Containers/Mxf/MxfLabels.cs",
+         find="0x1C => CodecIds.Rdd36,", replace="0x1C => null,",
+         tests="FullyQualifiedName~MxfHeaderTests"),
+    # The descriptor's aspect ratio reaches the stream, and so the frames (mxf-prores-pcm16: 16:9 over 160x120).
+    dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
+         find="SampleAspectRatio = video.SampleAspectRatio,", replace="",
+         tests="FullyQualifiedName~MxfConformanceTests|FullyQualifiedName~Rdd36ConformanceTests"),
     # An MPEG-2 I picture is a keyframe without the random access flag (an open GOP's), as libavformat's parser marks
     # it (mxf-mpeg2-b) ...
     dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",

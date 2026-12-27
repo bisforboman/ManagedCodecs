@@ -34,7 +34,7 @@ public static class CodecIds
 
     /// <summary>
     /// SMPTE RDD 36 video, each packet one frame (QuickTime's sample entries 'apco', 'apcs', 'apcn', 'apch', 'ap4h' and
-    /// 'ap4x'); <c>ManagedCodecs.Rdd36.Rdd36Decoder</c>.
+    /// 'ap4x'; MXF by SMPTE RDD 44's labels); <c>ManagedCodecs.Rdd36.Rdd36Decoder</c>.
     /// </summary>
     public const string Rdd36 = "RDD36";
 
@@ -235,7 +235,7 @@ public sealed record VideoStreamInfo(
     public ColorMatrix ColorMatrix { get; init; } = ColorMatrix.Unspecified;
 
     /// <summary>
-    /// The sample aspect ratio as the container says it (MP4's 'pasp', AVI's 'vprp'), in lowest terms; 0:1 where it says nothing. A
+    /// The sample aspect ratio as the container says it (MP4's 'pasp', AVI's 'vprp', the picture aspect ratio of MXF's descriptor), in lowest terms; 0:1 where it says nothing. A
     /// decoder given this stream gives its frames this ratio where there is one, as ffprobe shows frames (FFmpeg's
     /// <c>av_guess_sample_aspect_ratio</c> prefers the container's).
     /// </summary>

@@ -346,7 +346,7 @@ public class MxfConformanceTests
         Assert.Equal(25, h264.Video.FramesPerSecond);
 
         using var prores = Demuxer.Open(TestSamples.PathOf("mxf-prores-pcm16.mxf"));
-        Assert.Equal("prores", prores.Video!.Codec);
+        Assert.Equal(CodecIds.Rdd36, prores.Video!.Codec);
         Assert.Equal(CodecIds.PcmS16Le, prores.Audio!.Codec);
         Assert.Equal(2, prores.Audio.Channels);
 
@@ -380,6 +380,41 @@ public class MxfConformanceTests
         var decoder = new H264Decoder(video);
         using var frame = demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex).SelectMany(decoder.Decode).Concat(decoder.Flush()).First();
         Assert.Equal((frameRange, framePrimaries), (frame.ColorRange, frame.ColorPrimaries));
+    }
+
+    /// <summary>
+    /// Frames take the descriptor's aspect ratio over the bitstream's (FFmpeg 6.1 gives the same for these values, patched
+    /// in alike: 16:9 over 160x120 is 4:3), and the bitstream's, 1:1 here, where the descriptor has none.
+    /// </summary>
+    [Theory]
+    [InlineData(16, 9, 4, 3)]
+    [InlineData(37, 20, 111, 80)]
+    [InlineData(0, 0, 1, 1)]
+    public void GivesFramesTheDescriptorsAspectRatio(int numerator, int denominator, int expectedNumerator, int expectedDenominator)
+    {
+        if (TestSamples.Directory is null || !File.Exists(TestSamples.PathOf("mxf-h264-pcm.mxf")))
+        {
+            return;
+        }
+
+        // The AspectRatio property's static local tag and length (ST 377-1 Annex G), in every header metadata copy.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf("mxf-h264-pcm.mxf"));
+        int patched = 0;
+        for (int at = 0; file.AsSpan(at).IndexOf((ReadOnlySpan<byte>)[0x32, 0x0E, 0x00, 0x08]) is >= 0 and var next; patched++)
+        {
+            at += next + 4;
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(at), numerator);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(file.AsSpan(at + 4), denominator);
+        }
+
+        Assert.InRange(patched, 1, 2);
+        using var demuxer = new MxfDemuxer(new MemoryStream(file));
+        var video = demuxer.Video!;
+        Assert.Equal(numerator == 0 ? new Rational(0, 1) : new Rational(expectedNumerator, expectedDenominator), video.SampleAspectRatio);
+
+        var decoder = new H264Decoder(video);
+        using var frame = demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex).SelectMany(decoder.Decode).Concat(decoder.Flush()).First();
+        Assert.Equal(new Rational(expectedNumerator, expectedDenominator), frame.SampleAspectRatio);
     }
 
     [Fact]

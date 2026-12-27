@@ -353,7 +353,7 @@ def compare_packets(path):
         if theirs_stream is None:
             problems.append(f"{kind} stream {codec}, FFmpeg has none")
             continue
-        if codec.lower() != theirs_stream["codec_name"]:
+        if {"rdd36": "prores"}.get(codec.lower(), codec.lower()) != theirs_stream["codec_name"]:
             problems.append(f"{kind} codec {codec}, FFmpeg's {theirs_stream['codec_name']}")
         if kind == "audio" and facts != [theirs_stream["sample_rate"], str(theirs_stream["channels"])]:
             problems.append(f"audio {' '.join(facts)}, FFmpeg's {theirs_stream['sample_rate']} {theirs_stream['channels']}")

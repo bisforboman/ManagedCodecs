@@ -5,14 +5,14 @@ namespace ManagedCodecs.Tests.Rdd36;
 
 /// <summary>
 /// Decodes every SMPTE RDD 36 sample (samples/rdd36-*.mov: FFmpeg's encoders' streams, and those rewritten by
-/// tools/rdd36-rewrite.py for what the encoders never write) and compares each frame's MD5 and pts, its picture type,
+/// tools/rdd36-rewrite.py for what the encoders never write; the MXF ones by SMPTE RDD 44's mapping) and compares each frame's MD5 and pts, its picture type,
 /// interlacing, colour properties and aspect ratio with what FFmpeg's decoder gives (tools/make-samples.sh;
 /// docs/conformance.md).
 /// </summary>
 public class Rdd36ConformanceTests
 {
     public static TheoryData<string> Samples() =>
-        new(TestSamples.WithReference(".framemd5").Where(name => name.EndsWith(".mov", StringComparison.Ordinal) && TestSamples.CodecOf(name) == CodecIds.Rdd36));
+        new(TestSamples.WithReference(".framemd5").Where(name => (name.EndsWith(".mov", StringComparison.Ordinal) || name.EndsWith(".mxf", StringComparison.Ordinal)) && TestSamples.CodecOf(name) == CodecIds.Rdd36));
 
     [Theory]
     [MemberData(nameof(Samples))]
@@ -32,7 +32,7 @@ public class Rdd36ConformanceTests
         // The theories above pass with no rows: with samples generated, the RDD 36 ones must be among them.
         if (TestSamples.Directory is not null && File.Exists(TestSamples.PathOf("testsrc-420.avi")))
         {
-            Assert.True(Samples().Count >= 56, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 57.");
+            Assert.True(Samples().Count >= 61, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 62.");
         }
     }
 

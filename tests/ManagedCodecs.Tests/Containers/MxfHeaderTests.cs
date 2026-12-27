@@ -46,7 +46,7 @@ public class MxfHeaderTests
         {
             var expected = streams[i];
             var track = header.Tracks[i];
-            Assert.Equal(expected.GetProperty("codec_name").GetString(), track.Codec);
+            Assert.Equal(expected.GetProperty("codec_name").GetString(), track.Codec == CodecIds.Rdd36 ? "prores" : track.Codec);
             Assert.Equal(
                 "0x" + Convert.ToHexString(track.FilePackageUmid!),
                 expected.GetProperty("tags").GetProperty("file_package_umid").GetString());
@@ -120,7 +120,7 @@ public class MxfHeaderTests
 
         // Separate fields: the stored height is a field's, the frame twice it; 4:3 over 720x576 is 16:15.
         Assert.Equal(576, picture.Height);
-        Assert.Equal((16, 15), picture.SampleAspectRatio!.Value);
+        Assert.Equal(new Rational(16, 15), picture.SampleAspectRatio);
         Assert.Equal("h264", picture.Codec);
         Assert.Equal(250L, picture.Duration);
 
@@ -265,6 +265,50 @@ public class MxfHeaderTests
         Assert.Equal((ColorPrimaries.Unspecified, ColorTransfer.Unspecified, ColorMatrix.Unspecified), (track.ColorPrimaries, track.ColorTransfer, track.ColorMatrix));
     }
 
+    /// <summary>
+    /// SMPTE RDD 44's descriptors, those FFmpeg's muxer never writes among them: every profile's coding label (Table 5),
+    /// the container label alone (Table 4), an RGBA descriptor (4:4:4), and progressive segmented frames, whose stored
+    /// height is the frame's; separate fields' is a field's.
+    /// </summary>
+    [Theory]
+    [InlineData("060E2B340401010D0401020203060100", 0x0128, 0, 1080, 1080)]
+    [InlineData("060E2B340401010D0401020203060200", 0x0128, 0, 1080, 1080)]
+    [InlineData("060E2B340401010D0401020203060300", 0x0128, 1, 540, 1080)]
+    [InlineData("060E2B340401010D0401020203060400", 0x0128, 4, 1080, 1080)]
+    [InlineData("060E2B340401010D0401020203060500", 0x0129, 0, 1080, 1080)]
+    [InlineData("060E2B340401010D0401020203060600", 0x0129, 4, 1080, 1080)]
+    [InlineData("00000000000000000000000000000000", 0x0129, 0, 1080, 1080)]
+    public void ReadsRdd44sDescriptors(string coding, int descriptorKind, byte layout, uint storedHeight, int height)
+    {
+        var file = new HeaderBuilder();
+        file.Preface();
+        file.Picture(trackId: 1, fileTrackId: 2, trackNumber: 0x15011700, layout, storedHeight, aspect: (16, 9), descriptorKind: descriptorKind, container: "060E2B340401010D0D010301021C0100", coding: coding);
+        var track = Assert.Single(MxfHeader.Build(file.Partition, file.Read()).Tracks);
+
+        Assert.Equal(CodecIds.Rdd36, track.Codec);
+        Assert.Equal((720, height), (track.Width, track.Height));
+        Assert.Equal(new Rational(8, 3), track.SampleAspectRatio); // 16:9 over 720x1080
+    }
+
+    /// <summary>An aspect ratio that says nothing, or whose pixels' ratio doesn't fit, is unknown; the file still opens.</summary>
+    [Theory]
+    [InlineData(16, 9, 64, 45)]
+    [InlineData(0, 0, 0, 1)]
+    [InlineData(16, 0, 0, 1)]
+    [InlineData(-16, 9, 0, 1)]
+    [InlineData(-16, -9, 0, 1)]
+    [InlineData(1777777777, 1000000000, 1777777777, 1250000000)]
+    [InlineData(1777777777, 1000000007, 0, 1)]
+    [InlineData(int.MaxValue, 1, 0, 1)]
+    [InlineData(1, int.MaxValue, 0, 1)]
+    public void TakesAnUnusableAspectRatioAsUnknown(int numerator, int denominator, int expectedNumerator, int expectedDenominator)
+    {
+        var file = new HeaderBuilder();
+        file.Preface();
+        file.Picture(trackId: 1, fileTrackId: 2, trackNumber: 1, layout: 0, storedHeight: 576, aspect: (numerator, denominator));
+        Assert.Equal(new Rational(expectedNumerator, expectedDenominator), MxfHeader.Build(file.Partition, file.Read()).Tracks[0].SampleAspectRatio);
+    }
+
     [Fact]
     public void ReadsPropertiesWithBerLengthsAndSkipsWhatThePrimerDoesNotMap()
     {
@@ -277,7 +321,7 @@ public class MxfHeaderTests
 
         Assert.Equal(2, header.Tracks.Count);
         Assert.Equal(576, header.Tracks[0].Height);
-        Assert.Null(header.Tracks[0].SampleAspectRatio);
+        Assert.Equal(new Rational(0, 1), header.Tracks[0].SampleAspectRatio);
         Assert.Equal("pcm_s16le", header.Tracks[1].Codec);
     }
 
@@ -384,16 +428,16 @@ public class MxfHeaderTests
 
         public void Preface() => _hasPreface = true;
 
-        public void Picture(uint trackId, uint fileTrackId, uint trackNumber, byte layout, uint storedHeight, (int, int)? aspect, List<(ushort, byte[])>? more = null)
+        public void Picture(uint trackId, uint fileTrackId, uint trackNumber, byte layout, uint storedHeight, (int, int)? aspect, List<(ushort, byte[])>? more = null, int descriptorKind = 0x0128, string? container = null, string? coding = null)
         {
             var props = new List<(ushort, byte[])>
             {
                 (0x3006, U32(fileTrackId)),
-                (0x3004, Convert.FromHexString("060E2B340401010A0D01030102106001")),
+                (0x3004, Convert.FromHexString(container ?? "060E2B340401010A0D01030102106001")),
                 (0x3203, U32(720)),
                 (0x3202, U32(storedHeight)),
                 (0x320C, [layout]),
-                (0x3201, Convert.FromHexString("060E2B34040101090401020201314001")),
+                (0x3201, Convert.FromHexString(coding ?? "060E2B34040101090401020201314001")),
             };
             if (aspect is { } a)
             {
@@ -401,7 +445,7 @@ public class MxfHeaderTests
             }
 
             props.AddRange(more ?? []);
-            AddEssence(trackId, fileTrackId, trackNumber, MxfTrackKind.Picture, 0x0128, props);
+            AddEssence(trackId, fileTrackId, trackNumber, MxfTrackKind.Picture, descriptorKind, props);
         }
 
         public void Sound(uint trackId, uint fileTrackId, uint trackNumber, uint bits)

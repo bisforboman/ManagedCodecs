@@ -1086,6 +1086,30 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
          find="int topHeight = (header.Height + 1) / 2;", replace="int topHeight = header.Height / 2;",
          tests="FullyQualifiedName~Rdd36DecoderTests"),
+    # 4:4:4: the 12-bit transform's own arithmetic (W4 one less than 2^15; a row with only its first coefficient, which
+    # that W4 makes a rule and no shortcut; the mid-range level added in 16 bits; the clamp), and a frame's sampling
+    # taken from chroma_format in version 0 too, as FFmpeg's encoders write it.
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Idct12.cs",
+         find="private const int W4 = 32767;", replace="private const int W4 = 32768;",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Idct12.cs",
+         find="if ((x1 | x2 | x3 | x4 | x5 | x6 | x7) == 0)", replace="if (false)",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Idct12.cs",
+         find="private const int RowRounding = 2;", replace="private const int RowRounding = 1;",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Idct12.cs",
+         find="unchecked((short)(y0 + RowBias)) + RowRounding", replace="unchecked((short)(y0 + RowBias + RowRounding))",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Idct12.cs",
+         find="private const int MaxSample = 4091;", replace="private const int MaxSample = 4095;",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="int chromaWidth = is444 ? header.Width : (header.Width + 1) / 2;", replace="int chromaWidth = (header.Width + 1) / 2;",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="if (header.AlphaChannelType != 0)", replace="if (header.AlphaChannelType != 0 || (header.ChromaFormat == 3 && header.BitstreamVersion == 0))",
+         tests="FullyQualifiedName~Rdd36"),
     # Rules of the document only some streams reach: a DC difference negated after a negative one (Table 9's text),
     # the end of a component's data with up to 31 zero bits left (rdd36-rw-zero-bytes), colour codes 0 and 2 both
     # unknown (the container's then; rdd36-aw-colour), and the limited range of 7.5.1.

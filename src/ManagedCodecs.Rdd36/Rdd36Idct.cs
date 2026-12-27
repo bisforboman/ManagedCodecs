@@ -4,7 +4,7 @@ namespace ManagedCodecs.Rdd36;
 
 /// <summary>
 /// The 8x8 inverse DCT and the conversion to 10-bit samples (RDD 36, 7.4 and 7.5.1) in integers, with the arithmetic of
-/// FFmpeg's decoder, so that decoded frames are bit-exact with it.
+/// FFmpeg's decoder, so that decoded frames are bit-exact with it. <see cref="Rdd36Idct12"/> is the 12-bit one, for 4:4:4.
 /// </summary>
 /// <remarks>
 /// RDD 36 fixes no arithmetic: it qualifies an inverse transform's accuracy (Annex A), which this one meets
@@ -140,7 +140,7 @@ internal static class Rdd36Idct
         }
     }
 
-    private static void Check(ReadOnlySpan<short> block, Span<ushort> dest, int stride)
+    internal static void Check(ReadOnlySpan<short> block, Span<ushort> dest, int stride)
     {
         if (block.Length < 64)
         {

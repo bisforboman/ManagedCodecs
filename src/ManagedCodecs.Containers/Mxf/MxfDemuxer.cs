@@ -14,7 +14,8 @@ namespace ManagedCodecs.Containers;
 /// mappings (ST 382) <see cref="CodecIds.PcmS16Le"/>, <see cref="CodecIds.PcmS24Le"/> or <see cref="CodecIds.PcmS32Le"/>,
 /// and D-10's sound (ST 386: 8-channel AES3 elements, ST 331 7.1) the same PCM, the descriptor's channels and 16 or 24
 /// bits taken from each element's words, a packet's duration its element's sample count (1602 or 1601 at 29.97);
-/// other pictures keep ffprobe's name (<c>prores</c>, <c>dnxhd</c>, <c>mpeg2video</c>), which no decoder here reads yet.
+/// SMPTE RDD 36 (RDD 44's mapping) is <see cref="CodecIds.Rdd36"/>; other pictures keep ffprobe's name (<c>dnxhd</c>,
+/// <c>mpeg2video</c>), which no decoder here reads yet.
 /// </para>
 /// <para>
 /// A picture packet is an edit unit: its decode time counts them (<see cref="VideoStreamInfo.TimeBase"/> is one over the
@@ -24,7 +25,7 @@ namespace ManagedCodecs.Containers;
 /// MPEG-2 also where the entry has neither prediction flag (an I picture: one that opens a GOP whose first B pictures
 /// lean on the GOP before has no random access flag, and libavformat's MPEG-2 parser marks every I picture a
 /// keyframe, which a seek to it wants too: the I picture and those after it decode), or
-/// always for an intra-only codec (ProRes, VC-3, JPEG 2000, and D-10's MPEG-2, I pictures only by SMPTE ST 356), whose index entries FFmpeg's muxer leaves without it. A sound packet's times count samples, its duration its bytes over the block
+/// always for an intra-only codec (RDD 36, VC-3, JPEG 2000, and D-10's MPEG-2, I pictures only by SMPTE ST 356), whose index entries FFmpeg's muxer leaves without it. A sound packet's times count samples, its duration its bytes over the block
 /// alignment. The essence elements are found by walking the file's KLV items once, when opening; partition packs,
 /// header metadata, index segments and fill items between them are skipped.
 /// </para>
@@ -724,6 +725,7 @@ public sealed class MxfDemuxer : IDemuxer
                 ColorPrimaries = video.ColorPrimaries,
                 ColorTransfer = video.ColorTransfer,
                 ColorMatrix = video.ColorMatrix,
+                SampleAspectRatio = video.SampleAspectRatio,
                 Duration = video.Duration ?? 0,
             };
         }
@@ -752,7 +754,7 @@ public sealed class MxfDemuxer : IDemuxer
     /// </summary>
     private long Time(MxfTrack track, int stream, MxfIndex? index, int aes3BlockAlign = 0)
     {
-        bool intra = track.Codec is "prores" or "dnxhd" or "jpeg2000" || MxfLabels.IsD10Container(track.EssenceContainer ?? []);
+        bool intra = track.Codec is CodecIds.Rdd36 or "dnxhd" or "jpeg2000" || MxfLabels.IsD10Container(track.EssenceContainer ?? []);
         bool mpeg2 = track.Codec == "mpeg2video";
         int blockAlign = aes3BlockAlign > 0 ? aes3BlockAlign : BlockAlign(track);
         long samples = 0;

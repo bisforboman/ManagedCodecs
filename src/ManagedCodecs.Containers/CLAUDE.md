@@ -72,9 +72,12 @@ The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies t
   reference instead (`--strip-rip`, `--run-in N`).
 - MXF stream facts: `ffprobe -find_stream_info` keeps decoder probing on (it is a boolean, on by default); only
   `-nofind_stream_info` shows what FFmpeg's demuxer reads from the header metadata: the stored height (128 for H.264's
-  120 coded in macroblocks), no sample aspect ratio and no field order for separate fields, which come from the
-  decoder otherwise (make-samples.sh's `.headers.json`). Its codec names follow the descriptor's coding label, else the
+  120 coded in macroblocks), no sample aspect ratio (with probing: the descriptor's, else the bitstream's) and no
+  field order for separate fields, which comes from the decoder (make-samples.sh's `.headers.json`). Its codec names follow the descriptor's coding label, else the
   essence container's; PCM in the AES3 and Broadcast Wave mappings is `pcm_s<bits>le` (ST 382: little-endian).
+- FFmpeg's MXF muxer refuses RDD 36 copied from MOV ("unsupported video frame rate") without `-r 25` before `-i`, and takes
+  the descriptor's aspect ratio from the bitstream where that has one, whatever `-aspect` says with `-c copy`: patch the
+  bytes (local tag 320E) to make the two differ.
 - MXF colour: FFmpeg's muxer writes the descriptor's labels and reference levels from `-color_primaries`,
   `-color_trc`, `-colorspace` and `-color_range`, with `-c copy` too (remux raw H.264 to make the descriptor differ
   from the VUI), but one label for several values (smpte170m's transfer reads back bt709, its matrix bt470bg).

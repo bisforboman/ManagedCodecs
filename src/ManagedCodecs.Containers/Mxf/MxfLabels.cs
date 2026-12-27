@@ -193,8 +193,8 @@ internal static class MxfLabels
     // ---- Codings and essence containers (the registers' Labels; bytes 9 on).
 
     /// <summary>
-    /// ffprobe's name for the picture coding <paramref name="coding"/> names, else for the essence container
-    /// <paramref name="container"/>, or null for neither known.
+    /// ffprobe's name (<see cref="CodecIds.Rdd36"/> for SMPTE RDD 36) for the picture coding <paramref name="coding"/>
+    /// names, else for the essence container <paramref name="container"/>, or null for neither known.
     /// </summary>
     public static string? PictureCodec(ReadOnlySpan<byte> coding, ReadOnlySpan<byte> container)
     {
@@ -209,7 +209,7 @@ internal static class MxfLabels
                 (0x01, >= 0x30 and <= 0x3F) => "h264", // H264MPEG4AVC*
                 (0x01, >= 0x40 and <= 0x4F) => "hevc", // H265HEVC*
                 (0x03, 0x01) => "jpeg2000",
-                (0x03, 0x06) => "prores",
+                (0x03, 0x06) => CodecIds.Rdd36, // its profile in byte 15 (RDD 44 Table 5)
                 (0x71, _) => "dnxhd", // SMPTEVC3*
                 _ => null,
             };
@@ -226,7 +226,7 @@ internal static class MxfLabels
             {
                 0x0F or 0x10 => "h264", // AVC NAL unit stream, AVC byte stream
                 0x11 => "dnxhd", // VC-3 pictures
-                0x1C => "prores",
+                0x1C => CodecIds.Rdd36, // RDD 44 Table 4
                 _ => null,
             };
         }

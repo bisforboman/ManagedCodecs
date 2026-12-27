@@ -95,7 +95,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   output straight into the frame's planes (`ZeroCopy`).
 - **SMPTE RDD 36** (`ManagedCodecs.Rdd36`): decodes SMPTE RDD 36 streams, compatible with Apple ProRes (Apple ProRes is
   a trademark of Apple Inc.; this is an independent implementation, written from the published RDD 36 document, not
-  certified or endorsed by Apple). 4:2:2 to 10 bits and 4:4:4 to 12, an alpha channel as a fourth plane, progressive and interlaced, from MOV (all six sample entries);
+  certified or endorsed by Apple). 4:2:2 to 10 bits and 4:4:4 to 12, an alpha channel as a fourth plane, progressive and interlaced, from MOV (all six sample entries) and MXF (SMPTE RDD 44's mapping);
   bit-exact with FFmpeg on streams from FFmpeg's two encoders and rewritten ones (no Apple-encoded file among them,
   docs/conformance.md). Alpha beside 4:2:2, which no encoder at hand writes, is refused.
 - **H.264**: Constrained Baseline to High 4:4:4 Predictive. CAVLC and CABAC; I, P and B pictures; weighted
@@ -154,7 +154,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   by their Codec IDs; MP3 and Opus as `CodecIds.Mp3` and `CodecIds.Opus` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
   tag, as FFmpeg's), Ogg Opus (`.opus`, `OggDemuxer`: RFC 7845, its pages' CRCs checked and packets across pages, timed
   as FFmpeg's with the pre-skip and the end's trim; a chained file's links one after another, each decoded afresh as opusdec does), `.wav` files (`WavDemuxer`: PCM, IMA ADPCM and MP3, packets as FFmpeg's, seeking by packet), MXF
-  (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, H.264 and PCM decoded, ProRes, DNxHR and MPEG-2 named; issue #469) and raw H.264 (`.h264`,
+  (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, the picture's aspect ratio, H.264, RDD 36 and PCM decoded, DNxHR and MPEG-2 named; issue #469) and raw H.264 (`.h264`,
   `.264`: access units as FFmpeg's parser cuts them, timed by the SPS's VUI, seeking to IDR pictures;
   docs/decisions/2026-11-09-raw-h264.md), with
   packets and timestamps as FFmpeg's demuxers give them.
@@ -165,8 +165,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
-- RDD 36: decoding from MXF; speed (one thread, no vector path yet);
-  frames from Apple's encoders (issue #461).
+- RDD 36: speed (one thread, no vector path yet); frames from Apple's encoders, and MXF files from writers other than
+  FFmpeg (issue #461).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
 - H.264: luma and chroma bit depths that differ are rejected on purpose (no mainstream

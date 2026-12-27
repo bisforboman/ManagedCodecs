@@ -127,6 +127,7 @@ jobs:
             samples/*.mov
             samples/*.mkv
             samples/*.webm
+            samples/*.mxf
             samples/*.aac
             samples/*.mp3
             samples/*.wav

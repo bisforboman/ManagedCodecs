@@ -17,11 +17,24 @@ run time.
 
 - ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, progressive and
   interlaced, 4:2:2 to 10-bit frames and 4:4:4 to 12-bit ones, with their alpha channel if they have one, bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it
-  `CodecIds.Rdd36`. See issue #461 and
+  `CodecIds.Rdd36`, and `MxfDemuxer` SMPTE RDD 44's labels. See issue #461 and
   docs/decisions/2026-11-15-rdd36-decoder.md.
 - `PixelFormat.Yuva444P12`: 12-bit 4:4:4 with a fourth plane, alpha, as `Rdd36Decoder` gives it. `PlaneCount()` is 4 for
   it, so code that takes every format to have one plane or three needs a look. The conversions to RGBA leave alpha out:
   their pixels are opaque.
+
+### Changed
+
+- `MxfDemuxer`: SMPTE RDD 36 video's codec name is `CodecIds.Rdd36`, which `Rdd36Decoder` takes, where it was `"prores"`:
+  code that compares with the old name needs the new one.
+- `MxfDemuxer`: `Video.SampleAspectRatio` has the picture descriptor's aspect ratio, where it was always unknown. Frames
+  decoded from MXF take it, over the bitstream's, as FFmpeg's do, so an anamorphic file's thumbnails get the shape it asks
+  for.
+
+### Fixed
+
+- `MxfDemuxer`: a file whose descriptor gives an aspect ratio in large numbers (1777777777:1000000000 over 1920x1080) was refused as
+  malformed. It opens now, that ratio unknown.
 
 ## 0.20.0 – 2026-12-24
 

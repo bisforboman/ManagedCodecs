@@ -1,7 +1,7 @@
 # RDD 36: notes for working on the SMPTE RDD 36 decoder and its samples
 
 The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies too. Issue #461 has the plan (slice 1
-is 4:2:2, progressive, 10 bits, from MOV; slice 2 interlaced frames, 4:4:4 at 12 bits and alpha, all in; then MXF;
+is 4:2:2, progressive, 10 bits, from MOV; slice 2 interlaced frames, 4:4:4 at 12 bits and alpha; slice 3 MXF, by SMPTE RDD 44:2022, https://pub.smpte.org/doc/rdd44/; all in; then
 speed) and
 docs/decisions/2026-11-15-rdd36-decoder.md the decisions.
 
@@ -29,7 +29,7 @@ docs/decisions/2026-11-15-rdd36-decoder.md the decisions.
   alone and refuses an odd width with it; `-alpha_bits` is prores_ks's.
 - FFmpeg's encoders code alpha for all 16 rows of the last slices and leave out a slice's last run if it is of one value;
   RDD 36 says neither. The cloud sandbox's libavcodec (`dpkg -l libavcodec60` says `anthropic`) writes that run: make
-  alpha samples there with Ubuntu's own library (the .deb from archive.ubuntu.com, unpacked, on `LD_LIBRARY_PATH`).
+  samples there with Ubuntu's own library (the .deb from archive.ubuntu.com, unpacked, on `LD_LIBRARY_PATH`).
 - FFmpeg picks 10 or 12 bits by the sample entry's fourcc, this decoder by chroma_format. Both of FFmpeg's encoders write
   bitstream_version 0 in 4:4:4 frames, against 6.1.1: don't refuse it.
 - FFmpeg's C and x64 SIMD 10-bit transforms agree on every sample, but not on coefficients beyond what pictures give

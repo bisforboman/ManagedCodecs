@@ -17,7 +17,9 @@ trap 'rm -rf "$work"' EXIT
 dotnet build tools/ManagedCodecs.Cli -c Release -v q -nologo
 dotnet build tools/ManagedCodecs.Cli.Unity -c Release -v q -nologo -warnaserror
 
-files=$(ls samples/*.avi samples/*.mp4 samples/*.mov samples/*.mkv samples/*.webm samples/*.aac samples/*.mp3 samples/*.wav samples/*.h264 samples/*.264 samples/heaac/*.mp4 samples/heaac/*.aac samples/jm/*.mp4 samples/openh264/*.mp4)
+# The MXF samples but the one cut inside a picture, which the decoder refuses.
+mxf=$(ls samples/*.mxf | grep -v -- '-cut-video\.mxf$')
+files=$(ls samples/*.avi samples/*.mp4 samples/*.mov samples/*.mkv samples/*.webm samples/*.aac samples/*.mp3 samples/*.wav samples/*.h264 samples/*.264 samples/heaac/*.mp4 samples/heaac/*.aac samples/jm/*.mp4 samples/openh264/*.mp4 $mxf)
 
 # shellcheck disable=SC2086
 dotnet tools/ManagedCodecs.Cli/bin/Release/net10.0/mcdec.dll --hash $files > "$work/net.txt" 2> "$work/net-stderr.txt" ||

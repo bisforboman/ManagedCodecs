@@ -587,9 +587,10 @@ frame or reconnect (but the one at a file's end).
   code), H.265 and its other formats, multicast, a file the SPS of which has no timing, and a camera built on live555.
 ## SMPTE RDD 36
 
-`Rdd36Decoder` (issue #461): 4:2:2 at 10 bits and 4:4:4 at 12, with alpha, progressive and interlaced, from MOV, against FFmpeg 6.1.1's decoder:
+`Rdd36Decoder` (issue #461): 4:2:2 at 10 bits and 4:4:4 at 12, with alpha, progressive and interlaced, from MOV and MXF, against FFmpeg 6.1.1's decoder:
 every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio (`Rdd36ConformanceTests`, every
-`samples/rdd36-*.mov`), and the packets as FFmpeg's MOV demuxer gives them (`Mp4ConformanceTests`). RDD 36 fixes no
+`samples/rdd36-*.mov`, `samples/mxf-rdd36-*.mxf` and mxf-prores-pcm16), and the packets as FFmpeg's demuxers give them (`Mp4ConformanceTests`,
+`MxfConformanceTests`). RDD 36 fixes no
 inverse transform, only its accuracy; the decoder's arithmetic is FFmpeg's C one, found by measuring its output and
 qualified by Annex A of its own (docs/decisions/2026-11-15-rdd36-decoder.md). The references take `-cpuflags 0`:
 FFmpeg's x64 SIMD transform gives the same samples on all of them, and parts from its C one only for coefficients no
@@ -623,6 +624,18 @@ found under a licence that allows it in a public repository), so the decoder has
 | `rdd36-rw-bff` | tools/rdd36-rewrite.py on `rdd36-ks-bff` | an interlaced frame's pictures with longer headers (the second found by the first's picture_size), zero bytes, indices around 128, stuffing after the second |
 | `rdd36-rw-*` (others) | tools/rdd36-rewrite.py on `rdd36-ks-standard` | what neither encoder writes: quantization_index 97 to 224 (`index`) and the reserved 0, 225, 255 (`reserved-index`, which FFmpeg takes as 1 and 224); bitstream version 1 in 4:2:2 (`version1`); 1 and 3 zero bytes after each component's data (`zero-byte`, `zero-bytes`); frame and picture headers longer than their elements (`headers`); colour in the frame header alone and an aspect_ratio_information (`header-colour`); stuffing after the picture (all of them) |
 
+| `mxf-rdd36-tff` | prores_ks | MXF, frame-wrapped: 330x250 interlaced, separate fields in the descriptor |
+| `mxf-rdd36-4444-alpha` | prores_ks | MXF: 4:4:4 with 16-bit alpha, beside 24-bit PCM |
+| `mxf-rdd36-colour` | prores_aw | MXF: colour in the descriptor alone |
+| `mxf-rdd36-opatom` | prores_ks | MXF, clip-wrapped (RDD 44 has frame wrapping only, FFmpeg's muxer writes it): the index table cuts the pictures |
+| `mxf-prores-pcm16` | FFmpeg's | MXF: a 16:9 picture over 160x120, its pixels' 4:3 from the descriptor |
+
+The MXF mapping is SMPTE RDD 44:2022's. What it allows and FFmpeg's muxer never writes is read from hand-made header
+metadata (`MxfHeaderTests`): all six coding labels, the container's label alone, an RGBA descriptor and progressive
+segmented frames. RDD 44 gives an interlaced file's height as the bottom field's, so for an odd height
+`MxfDemuxer.Video.Height`, twice that, is one row short; the decoded frame has them all, its size being the frame
+header's. No encoder at hand writes an odd interlaced height.
+
 What FFmpeg's decoder refuses, and what neither encoder can be made to write, is covered by `Rdd36DecoderTests` on
 frames written by the tests' own writer (`Rdd36FrameWriter`, typed from the syntax tables): a slice header longer
 than its elements and set reserved bits (FFmpeg refuses both; RDD 36 says to use the sizes and ignore the bits),
@@ -653,8 +666,7 @@ FFmpeg's encoders differ from the document's alpha syntax (5.3.3) in two ways, a
 16 rows of the last slices, and no run for a slice's last value if it is the only one of its run. A run beyond the
 sixteenth row, or one missing elsewhere, is refused; FFmpeg's decoder decodes those to something.
 
-Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Not done
-yet: decoding from MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
+Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
 
 ## Real films
 
@@ -1119,10 +1131,14 @@ and start timecode. The samples add ProRes 422 HQ with a 16:9 picture over 160x1
 (AES3 descriptors in a multiple descriptor) and a start timecode, DNxHR SQ, interlaced H.264 (separate fields: the
 stored height is a field's) with a drop-frame timecode, and MPEG-2. FFmpeg's demuxer reports the stored height (128
 for 120 coded in 16-row macroblocks: the decoder crops), so does MxfHeader; it gives no sample aspect ratio and no
-field order for separate fields (its decoder does, from the bitstream), so those are checked by hand-made header
-metadata instead: the aspect ratio over the display rectangle (4:3 over 720x576 is 16:15), BER local lengths, a tag
+field order for separate fields without decoding, so those are checked by hand-made header
+metadata instead: the aspect ratio over the display rectangle (4:3 over 720x576 is 16:15; one that doesn't fit an int is
+unknown, where FFmpeg takes the nearest that does), BER local lengths, a tag
 the primer doesn't map, an unknown duration (-1), header metadata without a preface or a primer pack or with a
 property past its set, which partition's header metadata is read (closed first), and drop-frame timecodes.
+
+Frames take the descriptor's aspect ratio over the bitstream's, and the bitstream's where the descriptor has none, as
+FFmpeg's do, measured with the descriptor's bytes patched (`MxfConformanceTests`).
 
 The picture descriptor's colour (ST 377-1 Annex G) is compared the same way (`color_range`, `color_primaries`,
 `color_transfer` and `color_space` in name.headers.json): the Color Primaries, Transfer Characteristic and Coding

@@ -72,13 +72,20 @@ public enum PixelFormat
 
     /// <summary>8-bit Y, Cb, Cr planes; chroma full width, half high; a byte a sample (MJPEG's 4:4:0).</summary>
     Yuv440P,
+
+    /// <summary>
+    /// 12-bit Y, Cb, Cr and alpha planes, all full size; a little-endian 16-bit word a sample. Alpha runs from 0,
+    /// transparent, to 4095, opaque, whatever the range of the colour samples.
+    /// </summary>
+    Yuva444P12,
 }
 
 /// <summary>Facts about a <see cref="PixelFormat"/>: planes, plane sizes and sample depth.</summary>
 public static class PixelFormatExtensions
 {
-    /// <summary>Planes a frame of the format has: 1 for gray, 3 (Y, Cb, Cr) for the others.</summary>
-    public static int PlaneCount(this PixelFormat format) => format.ChromaShift().X < 0 ? 1 : 3;
+    /// <summary>Planes a frame of the format has: 1 for gray, 4 (Y, Cb, Cr, alpha) with alpha, 3 (Y, Cb, Cr) for the others.</summary>
+    public static int PlaneCount(this PixelFormat format) =>
+        format == PixelFormat.Yuva444P12 ? 4 : format.ChromaShift().X < 0 ? 1 : 3;
 
     /// <summary>Bits a sample holds: 8, 9, 10, 12 or 14.</summary>
     public static int BitDepth(this PixelFormat format) => format switch
@@ -86,7 +93,7 @@ public static class PixelFormatExtensions
         PixelFormat.Gray8 or PixelFormat.Yuv420P or PixelFormat.Yuv422P or PixelFormat.Yuv444P or PixelFormat.Yuv411P or PixelFormat.Yuv440P => 8,
         PixelFormat.Gray9 or PixelFormat.Yuv420P9 or PixelFormat.Yuv422P9 or PixelFormat.Yuv444P9 => 9,
         PixelFormat.Gray10 or PixelFormat.Yuv420P10 or PixelFormat.Yuv422P10 or PixelFormat.Yuv444P10 => 10,
-        PixelFormat.Gray12 or PixelFormat.Yuv420P12 or PixelFormat.Yuv422P12 or PixelFormat.Yuv444P12 => 12,
+        PixelFormat.Gray12 or PixelFormat.Yuv420P12 or PixelFormat.Yuv422P12 or PixelFormat.Yuv444P12 or PixelFormat.Yuva444P12 => 12,
         PixelFormat.Gray14 or PixelFormat.Yuv420P14 or PixelFormat.Yuv422P14 or PixelFormat.Yuv444P14 => 14,
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),
     };
@@ -147,7 +154,7 @@ public static class PixelFormatExtensions
         PixelFormat.Gray8 or PixelFormat.Gray9 or PixelFormat.Gray10 or PixelFormat.Gray12 or PixelFormat.Gray14 => (-1, -1),
         PixelFormat.Yuv420P or PixelFormat.Yuv420P9 or PixelFormat.Yuv420P10 or PixelFormat.Yuv420P12 or PixelFormat.Yuv420P14 => (1, 1),
         PixelFormat.Yuv422P or PixelFormat.Yuv422P9 or PixelFormat.Yuv422P10 or PixelFormat.Yuv422P12 or PixelFormat.Yuv422P14 => (1, 0),
-        PixelFormat.Yuv444P or PixelFormat.Yuv444P9 or PixelFormat.Yuv444P10 or PixelFormat.Yuv444P12 or PixelFormat.Yuv444P14 => (0, 0),
+        PixelFormat.Yuv444P or PixelFormat.Yuv444P9 or PixelFormat.Yuv444P10 or PixelFormat.Yuv444P12 or PixelFormat.Yuv444P14 or PixelFormat.Yuva444P12 => (0, 0),
         PixelFormat.Yuv411P => (2, 0),
         PixelFormat.Yuv440P => (0, 1),
         _ => throw new ArgumentOutOfRangeException(nameof(format), format, null),

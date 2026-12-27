@@ -69,7 +69,11 @@ internal sealed class Rdd36FrameWriter
 
     public int InterlaceMode { get; init; }
 
+    /// <summary>0 for none, 1 for 8-bit and 2 for 16-bit alpha.</summary>
     public int AlphaChannelType { get; init; }
+
+    /// <summary>The coded alpha value of the frame's pixel (x, y), those past its right edge too; 0 everywhere where null.</summary>
+    public Func<int, int, int>? Alpha { get; init; }
 
     public int AspectRatioInformation { get; init; }
 
@@ -229,6 +233,11 @@ internal sealed class Rdd36FrameWriter
     {
         int chromaWidth = ChromaFormat == 3 ? Width : (Width + 1) / 2;
         ushort[][] planes = [new ushort[Width * Height], new ushort[chromaWidth * Height], new ushort[chromaWidth * Height]];
+        if (AlphaChannelType != 0)
+        {
+            planes = [.. planes, ExpectedAlpha()];
+        }
+
         var sizes = SliceSizes();
         var block = new short[64];
         var samples = new ushort[64];
@@ -275,6 +284,55 @@ internal sealed class Rdd36FrameWriter
         }
 
         return planes;
+    }
+
+    /// <summary>The alpha values at 12 bits: 8-bit ones with their top bits repeated below, 16-bit ones cut (as FFmpeg).</summary>
+    private ushort[] ExpectedAlpha()
+    {
+        var plane = new ushort[Width * Height];
+        for (int i = 0; i < plane.Length; i++)
+        {
+            int alpha = Alpha?.Invoke(i % Width, i / Width) ?? 0;
+            plane[i] = (ushort)(AlphaChannelType == 1 ? (alpha * 16) + (alpha / 16) : alpha / 16);
+        }
+
+        return plane;
+    }
+
+    /// <summary>scanned_alpha() (5.3.3) for a slice's values, by Tables 12 to 14.</summary>
+    public static byte[] ScannedAlpha(int[] values, int alphaChannelType)
+    {
+        int alphaBits = alphaChannelType == 1 ? 8 : 16;
+        int magnitudeBits = alphaChannelType == 1 ? 3 : 6;
+        var bits = new BitWriter();
+        int previous = -1;
+        for (int n = 0; n < values.Length;)
+        {
+            int run = 1;
+            while (run < 2048 && n + run < values.Length && values[n + run] == values[n])
+            {
+                run++;
+            }
+
+            int difference = values[n] - previous;
+            if (difference != 0 && Math.Abs(difference) <= 1 << magnitudeBits)
+            {
+                bits.Bits(0, 1);
+                bits.Bits((uint)(Math.Abs(difference) - 1), magnitudeBits);
+                bits.Bits(difference < 0 ? 1u : 0u, 1);
+            }
+            else
+            {
+                bits.Bits(1, 1);
+                bits.Bits((uint)(difference & ((1 << alphaBits) - 1)), alphaBits);
+            }
+
+            bits.Bits(run == 1 ? 1u : (uint)(run - 1), run == 1 ? 1 : run <= 16 ? 5 : 16);
+            previous = values[n];
+            n += run;
+        }
+
+        return bits.ToArray();
     }
 
     /// <summary>scanned_coefficients() (5.3.2) for a scanned array of <paramref name="blocks"/> * 64 coefficients, no zero bytes after.</summary>
@@ -359,7 +417,7 @@ internal sealed class Rdd36FrameWriter
             parts[component] = [.. ScannedCoefficients(scanned, blocks), .. new byte[ZeroBytes]];
         }
 
-        int headerSize = 6 + ExtraHeaderBytes.Slice;
+        int headerSize = (AlphaChannelType == 0 ? 6 : 8) + ExtraHeaderBytes.Slice;
         var slice = new List<byte>
         {
             (byte)((headerSize << 3) | (ReservedOnes ? 7 : 0)),
@@ -369,11 +427,38 @@ internal sealed class Rdd36FrameWriter
             (byte)(parts[1].Length >> 8),
             (byte)parts[1].Length,
         };
+        if (AlphaChannelType != 0)
+        {
+            slice.AddRange([(byte)(parts[2].Length >> 8), (byte)parts[2].Length]);
+        }
+
         slice.AddRange(Enumerable.Repeat((byte)0xA5, ExtraHeaderBytes.Slice));
         slice.AddRange(parts[0]);
         slice.AddRange(parts[1]);
         slice.AddRange(parts[2]);
+        if (AlphaChannelType != 0)
+        {
+            slice.AddRange(ScannedAlpha(AlphaValues(row, firstMacroblock, macroblocks), AlphaChannelType));
+        }
+
         return [.. slice];
+    }
+
+    /// <summary>A slice's alpha values: its rows inside the picture (a field's are every other row of the frame), 16 a macroblock.</summary>
+    private int[] AlphaValues(int macroblockRow, int firstMacroblock, int macroblocks)
+    {
+        var (firstRow, rowStep, height, firstMacroblockRow, _) = Pictures.Last(p => p.FirstMacroblockRow <= macroblockRow && p.MacroblockRows > 0);
+        int top = (macroblockRow - firstMacroblockRow) * 16;
+        var values = new List<int>();
+        for (int y = top; y < Math.Min(top + 16, height); y++)
+        {
+            for (int x = firstMacroblock * 16; x < (firstMacroblock + macroblocks) * 16; x++)
+            {
+                values.Add(Alpha?.Invoke(x, (y * rowStep) + firstRow) ?? 0);
+            }
+        }
+
+        return [.. values];
     }
 
     /// <summary>Bits most significant first, and the codes of 7.1.1.1 as the document describes encoding them.</summary>

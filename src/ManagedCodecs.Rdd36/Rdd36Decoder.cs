@@ -5,19 +5,20 @@ namespace ManagedCodecs.Rdd36;
 
 /// <summary>
 /// Decoder for SMPTE RDD 36 video, progressive and interlaced: 4:2:2 to 10-bit frames
-/// (<see cref="PixelFormat.Yuv422P10"/>), 4:4:4 to 12-bit ones (<see cref="PixelFormat.Yuv444P12"/>). Every frame stands alone (intra-only), so each packet gives one frame; an
+/// (<see cref="PixelFormat.Yuv422P10"/>), 4:4:4 to 12-bit ones (<see cref="PixelFormat.Yuv444P12"/>, or with an alpha channel
+/// <see cref="PixelFormat.Yuva444P12"/>). Every frame stands alone (intra-only), so each packet gives one frame; an
 /// interlaced one's two fields come woven together, row by row.
 /// </summary>
 /// <remarks>
 /// Implemented from SMPTE RDD 36:2022 (https://pub.smpte.org/doc/rdd36/). RDD 36 qualifies an inverse transform's
 /// accuracy rather than fixing its arithmetic; this decoder's follows FFmpeg's, found by measuring its output, so
-/// that decoded frames are bit-exact with it. Alpha is refused with <see cref="NotSupportedException"/>. The
+/// that decoded frames are bit-exact with it. Alpha beside 4:2:2 is refused with <see cref="NotSupportedException"/>. The
 /// document leaves the samples' bit depth to the decoder; here the frame's sampling decides it, where FFmpeg goes by the
 /// container's sample entry (which says 4:4:4 for 4:4:4 frames, so the two agree).
 /// </remarks>
 public sealed class Rdd36Decoder : IVideoDecoder
 {
-    // slice_header() without coded_size_of_cr_data, which only a frame with alpha has.
+    // slice_header() without coded_size_of_cr_data, which only a frame with alpha has (2 bytes more).
     private const int MinimumSliceHeaderSize = 6;
 
     private const int MinimumPictureHeaderSize = 8;
@@ -53,7 +54,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// packet (which, every frame standing alone, is not decoded at all).
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">An alpha channel, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">An alpha channel beside 4:2:2 sampling, or a bitstream version after 1.</exception>
     public IReadOnlyList<VideoFrame> Decode(Packet packet)
     {
         if (packet.Discard)
@@ -84,13 +85,13 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// interlaced frame. Bytes after frame_size are ignored. Disposing the frame when done with it gives its planes back for a later frame.
     /// </summary>
     /// <exception cref="InvalidDataException">The data is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">An alpha channel, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">An alpha channel beside 4:2:2 sampling, or a bitstream version after 1.</exception>
     public VideoFrame Decode(ReadOnlySpan<byte> packet)
     {
         var header = Rdd36FrameHeader.Parse(packet);
-        if (header.AlphaChannelType != 0)
+        if (header.AlphaChannelType != 0 && header.ChromaFormat != 3)
         {
-            throw new NotSupportedException("RDD 36 frames with an alpha channel are not supported.");
+            throw new NotSupportedException("RDD 36 frames with an alpha channel are supported with 4:4:4 sampling alone.");
         }
 
         // The frame's one picture, or its fields in the order they were taken (6.2): the top field has the odd row of an
@@ -110,7 +111,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
             secondLayout = PictureLayout.Read(second, header.Width, topFirst ? bottomHeight : topHeight);
         }
 
-        var frame = _framePool.Rent(header.Width, header.Height, header.ChromaFormat == 3 ? PixelFormat.Yuv444P12 : PixelFormat.Yuv422P10);
+        var frame = _framePool.Rent(header.Width, header.Height, FormatOf(header));
         try
         {
             if (interlaced)
@@ -135,6 +136,9 @@ public sealed class Rdd36Decoder : IVideoDecoder
         SetColor(frame, header);
         return frame;
     }
+
+    private static PixelFormat FormatOf(Rdd36FrameHeader header) =>
+        header.ChromaFormat != 3 ? PixelFormat.Yuv422P10 : header.AlphaChannelType == 0 ? PixelFormat.Yuv444P12 : PixelFormat.Yuva444P12;
 
     /// <summary>
     /// qScale by quantization_index (Table 15): the index up to 128, then 128 + 4 * (index - 128). The index's
@@ -223,6 +227,10 @@ public sealed class Rdd36Decoder : IVideoDecoder
         int chromaWidth = is444 ? header.Width : (header.Width + 1) / 2;
         int chromaBlocks = is444 ? 4 : 2;
         int chromaX = is444 ? 16 : 8;
+        bool hasAlpha = header.AlphaChannelType != 0;
+        var alpha = hasAlpha ? MemoryMarshal.Cast<byte, ushort>(frame.Planes[3].AsSpan(firstRow * frame.Strides[3])) : default;
+        int alphaStride = hasAlpha ? frame.Strides[3] / 2 * rowStep : 0;
+        int minimumSliceHeaderSize = MinimumSliceHeaderSize + (hasAlpha ? 2 : 0);
         var scan = header.InterlaceMode == 0 ? Rdd36Tables.ProgressiveScan : Rdd36Tables.InterlacedScan;
 
         int table = layout.SliceTableOffset;
@@ -239,9 +247,9 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 at += codedSize;
 
                 // slice_header(): its size (5 bits), reserved bits, quantization_index, and the sizes of the luma and
-                // Cb data; the Cr data is the rest of the slice (5.3).
+                // Cb data; the Cr data is the rest of the slice (5.3), or has its size too and the alpha data is the rest.
                 int headerSize = slice.Length == 0 ? 0 : slice[0] >> 3;
-                if (headerSize < MinimumSliceHeaderSize || headerSize > slice.Length)
+                if (headerSize < minimumSliceHeaderSize || headerSize > slice.Length)
                 {
                     throw new InvalidDataException($"The slice at macroblock row {row} has a header of {headerSize} bytes in {slice.Length}.");
                 }
@@ -249,7 +257,8 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 int scale = QuantizationScale(slice[1]);
                 int lumaSize = BinaryPrimitives.ReadUInt16BigEndian(slice[2..]);
                 int cbSize = BinaryPrimitives.ReadUInt16BigEndian(slice[4..]);
-                if (headerSize + lumaSize + cbSize > slice.Length)
+                int crSize = hasAlpha ? BinaryPrimitives.ReadUInt16BigEndian(slice[6..]) : slice.Length - headerSize - lumaSize - cbSize;
+                if (crSize < 0 || headerSize + lumaSize + cbSize + crSize > slice.Length)
                 {
                     throw new InvalidDataException($"The slice at macroblock row {row} is too short for its components' data.");
                 }
@@ -271,8 +280,13 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 PutLuma(luma, lumaStride, header.Width, layout.Height, macroblock * 16, row * 16, macroblocks, is444);
                 DecodeComponent(data.Slice(lumaSize, cbSize), macroblocks * chromaBlocks, _chromaScale, scan);
                 PutChroma(cb, cbStride, chromaWidth, layout.Height, macroblock * chromaX, row * 16, macroblocks, is444);
-                DecodeComponent(data[(lumaSize + cbSize)..], macroblocks * chromaBlocks, _chromaScale, scan);
+                DecodeComponent(data.Slice(lumaSize + cbSize, crSize), macroblocks * chromaBlocks, _chromaScale, scan);
                 PutChroma(cr, crStride, chromaWidth, layout.Height, macroblock * chromaX, row * 16, macroblocks, is444);
+                if (hasAlpha)
+                {
+                    DecodeAlpha(data[(lumaSize + cbSize + crSize)..], header.AlphaChannelType == 1, alpha, alphaStride, header.Width, layout.Height, macroblock * 16, row * 16, macroblocks * 16);
+                }
+
                 macroblock += macroblocks;
             }
         }
@@ -336,6 +350,55 @@ public sealed class Rdd36Decoder : IVideoDecoder
             position++;
             previousRun = run;
             previousLevel = levelSymbol;
+        }
+    }
+
+    /// <summary>
+    /// scanned_alpha() (5.3.3, 7.1.2) of one slice into the alpha plane: runs of equal values, each coded as its
+    /// difference from the run before, along the slice's rows (<paramref name="sliceWidth"/> values each, those past the
+    /// picture's right edge discarded, but none for rows below its bottom edge; 7.5.3).
+    /// </summary>
+    private static void DecodeAlpha(ReadOnlySpan<byte> data, bool eightBits, Span<ushort> plane, int stride, int width, int height, int x, int y, int sliceWidth)
+    {
+        var reader = new Rdd36BitReader(data);
+        int alphaBits = eightBits ? 8 : 16;
+        int magnitudeBits = eightBits ? 3 : 6;
+        int mask = (1 << alphaBits) - 1;
+        int visible = Math.Min(sliceWidth, width - x);
+        int rows = Math.Min(16, height - y);
+        int alpha = -1;
+        int run = 0;
+        ushort sample = 0;
+        for (int row = 0; row < rows; row++)
+        {
+            var line = plane.Slice(((y + row) * stride) + x, visible);
+            int column = 0;
+            while (column < sliceWidth)
+            {
+                if (run == 0)
+                {
+                    alpha = (alpha + reader.ReadAlphaDifference(alphaBits, magnitudeBits)) & mask;
+                    run = reader.ReadAlphaRun();
+
+                    // To 12 bits as FFmpeg does (measured), which is within one of 7.5.2's rounding and has its ends: 8 bits
+                    // repeated, 16 cut.
+                    sample = (ushort)(eightBits ? (alpha << 4) | (alpha >> 4) : alpha >> 4);
+                }
+
+                int count = Math.Min(run, sliceWidth - column);
+                if (column < visible)
+                {
+                    line.Slice(column, Math.Min(count, visible - column)).Fill(sample);
+                }
+
+                column += count;
+                run -= count;
+            }
+        }
+
+        if (run != 0)
+        {
+            throw new InvalidDataException("A run of alpha values goes past the slice's last value.");
         }
     }
 

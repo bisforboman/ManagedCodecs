@@ -587,7 +587,7 @@ frame or reconnect (but the one at a file's end).
   code), H.265 and its other formats, multicast, a file the SPS of which has no timing, and a camera built on live555.
 ## SMPTE RDD 36
 
-`Rdd36Decoder` (issue #461): 4:2:2 at 10 bits and 4:4:4 at 12, progressive and interlaced, from MOV, against FFmpeg 6.1.1's decoder:
+`Rdd36Decoder` (issue #461): 4:2:2 at 10 bits and 4:4:4 at 12, with alpha, progressive and interlaced, from MOV, against FFmpeg 6.1.1's decoder:
 every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio (`Rdd36ConformanceTests`, every
 `samples/rdd36-*.mov`), and the packets as FFmpeg's MOV demuxer gives them (`Mp4ConformanceTests`). RDD 36 fixes no
 inverse transform, only its accuracy; the decoder's arithmetic is FFmpeg's C one, found by measuring its output and
@@ -615,6 +615,9 @@ found under a licence that allows it in a public repository), so the decoder has
 | `rdd36-{ks,aw}-4444-odd` | both | 331x251: an odd width and height, which 4:4:4 can have |
 | `rdd36-ks-4444-bff`, `rdd36-aw-4444-tff` | both | 4:4:4 interlaced |
 | `rdd36-ks-4444-noise` | prores_ks | 4:4:4 noise at index 1 |
+| `rdd36-ks-4444-alpha8`, `rdd36-ks-4444-alpha16`, `rdd36-aw-4444-alpha` | both | an alpha channel of 8 and of 16 bits (prores_aw writes 16 alone), as a fourth plane: long runs, a ramp and noise |
+| `rdd36-ks-4444-alpha-odd`, `rdd36-aw-4444-alpha-edges` | both | alpha at 331x251 and 330x251: values for the columns past the right edge, none for the rows below the bottom one |
+| `rdd36-ks-4444-alpha-tff`, `rdd36-aw-4444-alpha-bff` | both | alpha of interlaced frames |
 | `rdd36-rw-4444-index` | tools/rdd36-rewrite.py on `rdd36-ks-4444` | bitstream version 1, which RDD 36 asks of 4:4:4 (6.1.1); indices 20 to 224, a zero byte after each component |
 | `rdd36-rw-bff` | tools/rdd36-rewrite.py on `rdd36-ks-bff` | an interlaced frame's pictures with longer headers (the second found by the first's picture_size), zero bytes, indices around 128, stuffing after the second |
 | `rdd36-rw-*` (others) | tools/rdd36-rewrite.py on `rdd36-ks-standard` | what neither encoder writes: quantization_index 97 to 224 (`index`) and the reserved 0, 225, 255 (`reserved-index`, which FFmpeg takes as 1 and 224); bitstream version 1 in 4:2:2 (`version1`); 1 and 3 zero bytes after each component's data (`zero-byte`, `zero-bytes`); frame and picture headers longer than their elements (`headers`); colour in the frame header alone and an aspect_ratio_information (`header-colour`); stuffing after the picture (all of them) |
@@ -641,8 +644,12 @@ no bottom field), are in `Rdd36DecoderTests` alone: no encoder at hand takes one
 The bit depth follows the frame's sampling: 12 bits for 4:4:4, 10 for 4:2:2. FFmpeg goes by the sample entry ('ap4h' and
 'ap4x' at 12 bits, the others at 10), which says the same unless a file's entry belies its frames.
 
-Not decoded yet (refused with `NotSupportedException`): alpha (the rest of slice 2); decoding from
-MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
+Alpha comes out at 12 bits as FFmpeg gives it, measured for every value there is (`Rdd36DecoderTests` has them all): 8 bits
+with their top four repeated below, 16 bits without their last four. RDD 36's rounding (7.5.2, a "should") differs by
+one at most, and 0 and the top are transparent and opaque either way.
+
+Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Not done
+yet: decoding from MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
 
 ## Real films
 

@@ -1,7 +1,2 @@
 #nullable enable
 const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
-const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
-ManagedCodecs.Packet.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
-ManagedCodecs.Packet.NewCodecPrivate.init -> void
-ManagedCodecs.PacketInfo.NewCodecPrivate.get -> System.ReadOnlyMemory<byte>
-ManagedCodecs.PacketInfo.NewCodecPrivate.init -> void

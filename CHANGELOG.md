@@ -1,7 +1,7 @@
 # Changelog
 
 Versions are git tags (`vX.Y.Z`); each one publishes every package (ManagedCodecs.Core, .Containers, .Mjpeg, .Rdd36, .H264,
-.Aac, .Mp3, .Thumbnails, .Playback, .MonoGame, .Avalonia, .Wpf, .Unity and the ManagedCodecs meta-package) to nuget.org at that version, and a GitHub release with this file's section
+.Aac, .Mp3, .Opus, .Thumbnails, .Playback, .MonoGame, .Avalonia, .Wpf, .Unity and the ManagedCodecs meta-package) to nuget.org at that version, and a GitHub release with this file's section
 as its notes. `release.yml` releases on the push to main that brings a version heading not yet tagged, so a release
 is a pull request that turns "Unreleased" into "## X.Y.Z – date" and runs `tools/ship-public-api.py`. From 0.1.0 on, the
 public API changes only in a new minor version (0.2.0, 0.3.0, ...), with a "Breaking changes" entry; a patch version
@@ -18,6 +18,16 @@ run time.
 - ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, 4:2:2, progressive, to 10-bit frames,
   bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it `CodecIds.Rdd36`. Interlaced frames,
   4:4:4, alpha and 12 bits are refused for now (issue #461; docs/decisions/2026-11-15-rdd36-decoder.md).
+
+## 0.20.0 – 2026-12-24
+
+Opus: a decoder of its own (ManagedCodecs.Opus, a new package), from WebM, Matroska, MP4 and Ogg files (`OggDemuxer`)
+and over RTP, played by the three players; and ONVIF cameras found on the network, with their streams' addresses. New
+public API, hence a minor version; code built against 0.19 keeps working, except that Matroska's Opus tracks now have
+the codec ID `CodecIds.Opus`, no longer A_OPUS.
+
+### Added
+
 - ManagedCodecs.Opus, a new package: `OpusDecoder` decodes Opus (RFC 6716) in all three modes, CELT (music and
   fullband, every frame size and bandwidth), SILK (speech, narrowband to wideband, 10 to 60 ms) and hybrid, mono,
   stereo and up to eight channels (RFC 7845's channel mapping family 1) and ambisonics (RFC 8486's families 2 and 3:

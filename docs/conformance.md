@@ -616,7 +616,8 @@ found under a licence that allows it in a public repository), so the decoder has
 | `rdd36-ks-4444-bff`, `rdd36-aw-4444-tff` | both | 4:4:4 interlaced |
 | `rdd36-ks-4444-noise` | prores_ks | 4:4:4 noise at index 1 |
 | `rdd36-ks-4444-alpha8`, `rdd36-ks-4444-alpha16`, `rdd36-aw-4444-alpha` | both | an alpha channel of 8 and of 16 bits (prores_aw writes 16 alone), as a fourth plane: long runs, a ramp and noise |
-| `rdd36-ks-4444-alpha-odd`, `rdd36-aw-4444-alpha-edges` | both | alpha at 331x251 and 330x251: values for the columns past the right edge, none for the rows below the bottom one |
+| `rdd36-ks-4444-alpha-odd`, `rdd36-aw-4444-alpha-edges` | both | alpha at 331x251 and 330x251: values for the columns past the right edge and, as FFmpeg's encoders write and the document doesn't have it, the rows below the bottom one |
+| `rdd36-ks-4444-alpha-opaque` | prores_ks | opaque alpha at 320x250: one run a slice, going on below the bottom edge |
 | `rdd36-ks-4444-alpha-tff`, `rdd36-aw-4444-alpha-bff` | both | alpha of interlaced frames |
 | `rdd36-rw-4444-index` | tools/rdd36-rewrite.py on `rdd36-ks-4444` | bitstream version 1, which RDD 36 asks of 4:4:4 (6.1.1); indices 20 to 224, a zero byte after each component |
 | `rdd36-rw-bff` | tools/rdd36-rewrite.py on `rdd36-ks-bff` | an interlaced frame's pictures with longer headers (the second found by the first's picture_size), zero bytes, indices around 128, stuffing after the second |
@@ -647,6 +648,10 @@ The bit depth follows the frame's sampling: 12 bits for 4:4:4, 10 for 4:2:2. FFm
 Alpha comes out at 12 bits as FFmpeg gives it, measured for every value there is (`Rdd36DecoderTests` has them all): 8 bits
 with their top four repeated below, 16 bits without their last four. RDD 36's rounding (7.5.2, a "should") differs by
 one at most, and 0 and the top are transparent and opaque either way.
+
+FFmpeg's encoders differ from the document's alpha syntax (5.3.3) in two ways, and the decoder takes both: values for all
+16 rows of the last slices, and no run for a slice's last value if it is the only one of its run. A run beyond the
+sixteenth row, or one missing elsewhere, is refused; FFmpeg's decoder decodes those to something.
 
 Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Not done
 yet: decoding from MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.

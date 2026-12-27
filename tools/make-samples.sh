@@ -1292,7 +1292,9 @@ python3 -I tools/rdd36-rewrite.py samples/rdd36-ks-4444.mov samples/rdd36-rw-444
 # colour, as runs of equal values. The alpha has a third each of moving bars (long runs, 0 and opaque), a ramp (small
 # differences) and noise (runs of one, any difference). prores_ks codes 8 bits an alpha value or 16 (-alpha_bits),
 # prores_aw 16 (and it takes no odd width with alpha: 330x251, not 331). There the slices have values for the columns past
-# the right edge but none for the rows below the bottom one; interlaced, each field has its own rows.
+# the right edge and for all 16 rows of the last slices, below the bottom edge too (RDD 36 has none there); interlaced,
+# each field has its own rows. The encoders leave out a slice's last run if it is of one value (some patched
+# builds do not). The opaque one is what most files with alpha are: a single run a slice, on past the bottom edge.
 alpha() { # size, rate, frames in seconds, filters after the alpha, then the encoder's options and the file
   ff -f lavfi -i "testsrc2=size=$1:rate=$2,format=yuva444p10le,geq=lum='lum(X,Y)':cb='cb(X,Y)':cr='cr(X,Y)':a='if(lt(X,W/3),1023*lt(mod(X+8*N,64),40),if(lt(X,2*W/3),mod(X*2+Y*3+5*N,1024),mod(X*7919+Y*104729+N*31337+X*Y*613,1024)))'" \
     -t "$3" -vf "$4" "${@:5}"
@@ -1304,6 +1306,7 @@ alpha 331x251 25 0.12 null -c:v prores_ks -profile:v 4 -alpha_bits 16 samples/rd
 alpha 330x251 25 0.12 null -c:v prores_aw -profile:v 4 samples/rdd36-aw-4444-alpha-edges.mov
 alpha 320x240 50 0.2 tinterlace=interleave_top,setfield=tff -flags +ildct -c:v prores_ks -profile:v 4 -alpha_bits 8 samples/rdd36-ks-4444-alpha-tff.mov
 alpha 320x240 50 0.2 tinterlace=interleave_bottom,setfield=bff -flags +ildct -c:v prores_aw -profile:v 4 samples/rdd36-aw-4444-alpha-bff.mov
+ff -f lavfi -i testsrc2=size=320x250:rate=25 -t 0.12 -pix_fmt yuva444p10le -c:v prores_ks -profile:v 4 samples/rdd36-ks-4444-alpha-opaque.mov
 
 # What FFmpeg's encoders never write, by rewriting rdd36-ks-standard's frames (tools/rdd36-rewrite.py: each slice's
 # coefficients scaled to another quantization_index, towards zero, the bytes saved becoming stuffing after the picture,

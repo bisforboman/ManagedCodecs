@@ -72,6 +72,12 @@ internal sealed class Rdd36FrameWriter
     /// <summary>0 for none, 1 for 8-bit and 2 for 16-bit alpha.</summary>
     public int AlphaChannelType { get; init; }
 
+    /// <summary>
+    /// Alpha coded as FFmpeg's encoders do and the document doesn't: values for all 16 rows of the last slices, and no run
+    /// for a slice's last value where it differs from the one before.
+    /// </summary>
+    public bool AlphaAsFfmpeg { get; init; }
+
     /// <summary>The coded alpha value of the frame's pixel (x, y), those past its right edge too; 0 everywhere where null.</summary>
     public Func<int, int, int>? Alpha { get; init; }
 
@@ -299,8 +305,8 @@ internal sealed class Rdd36FrameWriter
         return plane;
     }
 
-    /// <summary>scanned_alpha() (5.3.3) for a slice's values, by Tables 12 to 14.</summary>
-    public static byte[] ScannedAlpha(int[] values, int alphaChannelType)
+    /// <summary>scanned_alpha() (5.3.3) for a slice's values, by Tables 12 to 14; a last run of one can be left out.</summary>
+    public static byte[] ScannedAlpha(int[] values, int alphaChannelType, bool omitLastRunOfOne = false)
     {
         int alphaBits = alphaChannelType == 1 ? 8 : 16;
         int magnitudeBits = alphaChannelType == 1 ? 3 : 6;
@@ -327,7 +333,11 @@ internal sealed class Rdd36FrameWriter
                 bits.Bits((uint)(difference & ((1 << alphaBits) - 1)), alphaBits);
             }
 
-            bits.Bits(run == 1 ? 1u : (uint)(run - 1), run == 1 ? 1 : run <= 16 ? 5 : 16);
+            if (!(omitLastRunOfOne && run == 1 && n == values.Length - 1))
+            {
+                bits.Bits(run == 1 ? 1u : (uint)(run - 1), run == 1 ? 1 : run <= 16 ? 5 : 16);
+            }
+
             previous = values[n];
             n += run;
         }
@@ -438,7 +448,7 @@ internal sealed class Rdd36FrameWriter
         slice.AddRange(parts[2]);
         if (AlphaChannelType != 0)
         {
-            slice.AddRange(ScannedAlpha(AlphaValues(row, firstMacroblock, macroblocks), AlphaChannelType));
+            slice.AddRange(ScannedAlpha(AlphaValues(row, firstMacroblock, macroblocks), AlphaChannelType, AlphaAsFfmpeg));
         }
 
         return [.. slice];
@@ -450,7 +460,7 @@ internal sealed class Rdd36FrameWriter
         var (firstRow, rowStep, height, firstMacroblockRow, _) = Pictures.Last(p => p.FirstMacroblockRow <= macroblockRow && p.MacroblockRows > 0);
         int top = (macroblockRow - firstMacroblockRow) * 16;
         var values = new List<int>();
-        for (int y = top; y < Math.Min(top + 16, height); y++)
+        for (int y = top; y < (AlphaAsFfmpeg ? top + 16 : Math.Min(top + 16, height)); y++)
         {
             for (int x = firstMacroblock * 16; x < (firstMacroblock + macroblocks) * 16; x++)
             {

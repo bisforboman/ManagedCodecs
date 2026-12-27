@@ -160,6 +160,40 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
+    [InlineData(1, false)]
+    [InlineData(2, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void DecodesAlphaAsFfmpegCodesIt(int alphaChannelType, bool flat)
+    {
+        // All 16 rows of the last slices, where the picture has 10 of them, and no run for a last value that is one of its
+        // kind: opaque throughout, whose runs go on past the bottom edge, and a value a pixel, whose last runs are left out.
+        int max = alphaChannelType == 1 ? 255 : 65535;
+        var writer = new Rdd36FrameWriter(40, 26)
+        {
+            Version = 1,
+            ChromaFormat = 3,
+            AlphaChannelType = alphaChannelType,
+            AlphaAsFfmpeg = true,
+            Alpha = (x, y) => flat ? max : ((x * 31) + (y * 7)) & max,
+        };
+        using var frame = new Rdd36Decoder().Decode(writer.Write((_, _, _) => new int[64]));
+
+        AssertSamples(writer.Expected((_, _, _) => new int[64]), frame);
+    }
+
+    [Fact]
+    public void RejectsAnAlphaRunPastTheSixteenthRow()
+    {
+        // 16x10: a run may go on into the six rows below the picture, 256 values in all, but not past them.
+        var writer = new Rdd36FrameWriter(16, 10) { Version = 1, ChromaFormat = 3, AlphaChannelType = 1, AlphaAsFfmpeg = true };
+        byte[] whole = writer.Write((_, _, _) => new int[64]);
+        Assert.Equal([0x00, 0x07, 0xF8], whole[^3..]); // +1 and a run of 256
+        new Rdd36Decoder().Decode(whole).Dispose();
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(Changed(whole, whole.Length - 2, 0x08), whole.Length - 1, 0x00))); // of 257: 0000000100000000
+    }
+
+    [Theory]
     [InlineData(1, 256)]
     [InlineData(2, 65536)]
     public void DecodesEveryAlphaValue(int alphaChannelType, int values)

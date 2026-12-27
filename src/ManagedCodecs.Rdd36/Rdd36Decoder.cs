@@ -356,7 +356,8 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// <summary>
     /// scanned_alpha() (5.3.3, 7.1.2) of one slice into the alpha plane: runs of equal values, each coded as its
     /// difference from the run before, along the slice's rows (<paramref name="sliceWidth"/> values each, those past the
-    /// picture's right edge discarded, but none for rows below its bottom edge; 7.5.3).
+    /// picture's right edge discarded; 7.5.3). The document has no values for the rows below the picture's bottom edge
+    /// (5.3), but FFmpeg's encoders code all 16 rows, so the last run may go on into those.
     /// </summary>
     private static void DecodeAlpha(ReadOnlySpan<byte> data, bool eightBits, Span<ushort> plane, int stride, int width, int height, int x, int y, int sliceWidth)
     {
@@ -378,7 +379,10 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 if (run == 0)
                 {
                     alpha = (alpha + reader.ReadAlphaDifference(alphaBits, magnitudeBits)) & mask;
-                    run = reader.ReadAlphaRun();
+
+                    // FFmpeg's encoders leave out the run of a slice's last value if it is one, whose code no other can be.
+                    bool isLast = row == rows - 1 && column == sliceWidth - 1;
+                    run = isLast && reader.OnlyPaddingLeft ? 1 : reader.ReadAlphaRun();
 
                     // To 12 bits as FFmpeg does (measured), which is within one of 7.5.2's rounding and has its ends: 8 bits
                     // repeated, 16 cut.
@@ -396,7 +400,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
             }
         }
 
-        if (run != 0)
+        if (run > (16 - rows) * sliceWidth)
         {
             throw new InvalidDataException("A run of alpha values goes past the slice's last value.");
         }

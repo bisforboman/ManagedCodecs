@@ -1125,7 +1125,17 @@ MUTATIONS = [
          find="magnitudeBits)) & mask;", replace="magnitudeBits));",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
-         find="        if (run != 0)\n", replace="        if (false)\n",
+         find="        if (run > (16 - rows) * sliceWidth)\n", replace="        if (false)\n",
+         tests="FullyQualifiedName~Rdd36"),
+    # FFmpeg's encoders code alpha for all 16 rows of the last slices and leave out a last run of one.
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="run > (16 - rows) * sliceWidth", replace="run != 0",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="isLast && reader.OnlyPaddingLeft ? 1 : reader", replace="reader",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="isLast && reader.OnlyPaddingLeft ?", replace="reader.OnlyPaddingLeft ?",
          tests="FullyQualifiedName~Rdd36"),
     # Rules of the document only some streams reach: a DC difference negated after a negative one (Table 9's text),
     # the end of a component's data with up to 31 zero bits left (rdd36-rw-zero-bytes), colour codes 0 and 2 both

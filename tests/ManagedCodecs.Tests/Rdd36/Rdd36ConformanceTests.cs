@@ -32,7 +32,7 @@ public class Rdd36ConformanceTests
         // The theories above pass with no rows: with samples generated, the RDD 36 ones must be among them.
         if (TestSamples.Directory is not null && File.Exists(TestSamples.PathOf("testsrc-420.avi")))
         {
-            Assert.True(Samples().Count >= 55, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 56.");
+            Assert.True(Samples().Count >= 56, $"{Samples().Count} RDD 36 samples with references; tools/make-samples.sh makes 57.");
         }
     }
 

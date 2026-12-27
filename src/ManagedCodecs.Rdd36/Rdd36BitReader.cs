@@ -107,6 +107,9 @@ internal ref struct Rdd36BitReader
         return (int)(window >> 48) + 1;
     }
 
+    /// <summary>Whether nothing but the padding to a whole byte is left: fewer than eight bits, all 0.</summary>
+    public readonly bool OnlyPaddingLeft => _lengthInBits - _position < 8 && Peek64() == 0;
+
     /// <summary>Reads one bit.</summary>
     /// <exception cref="InvalidDataException">No bit is left.</exception>
     public int ReadBit()

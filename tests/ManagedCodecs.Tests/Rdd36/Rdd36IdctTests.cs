@@ -3,7 +3,7 @@ using ManagedCodecs.Rdd36;
 namespace ManagedCodecs.Tests.Rdd36;
 
 /// <summary>
-/// The inverse transform (<see cref="Rdd36Idct"/>): against samples measured from FFmpeg's decoder, whose arithmetic it
+/// The inverse transforms (<see cref="Rdd36Idct"/>, <see cref="Rdd36Idct12"/>): against samples measured from FFmpeg's decoder, whose arithmetic it
 /// follows; its shortcuts against its plain reference on random blocks; and RDD 36's own demand on an inverse
 /// transform, the accuracy qualification of Annex A.
 /// </summary>
@@ -58,6 +58,95 @@ public class Rdd36IdctTests
         Assert.Equal(samples, fast.Select(s => (int)s));
     }
 
+    /// <summary>The same for the 12-bit transform (<see cref="Rdd36Idct12"/>), from 4:4:4 streams written for the measurement.</summary>
+    public static TheoryData<int[], int[]> MeasuredBlocksOf12Bits() => new()
+    {
+        // W3 is 38531: with 38532 a sample differs.
+        {
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1404, -1650, 0, 0, 0, 0, -651, 0, 0, 0, 0, 0, 0, 0, 1602, 0, 0, -1215, 0, 0, 0, 0, 0, 0, 0, 0, 2268, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -2319, 0, 0, 0, 0, 0, 0, 0, 0],
+            [1537, 2046, 2454, 3223, 2126, 1654, 1566, 2614, 1505, 1903, 2704, 1044, 2158, 1926, 2521, 1201, 2368, 2158, 1020, 2233, 1596, 2641, 1709, 1957, 3127, 1947, 1876, 2036, 2656, 1833, 2259, 2763, 2332, 2486, 2415, 1241, 1861, 2372, 2798, 1969, 1986, 2089, 951, 1851, 1214, 2573, 1640, 1576, 2246, 1072, 1873, 1786, 2899, 1094, 1689, 1943, 1283, 2682, 3091, 2969, 1872, 2291, 2203, 2360]
+        },
+        // W4 is 32767: with 32768 a sample differs.
+        {
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -513, 0, 0, 0, -510, 0, 591, 0, 0, -1143, 0, 0, 0, 0, 0, 0, 0, -2460, 0, 0, 0, -1068, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -174, 0, 0, 0, 0, 2460, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 2622, 0],
+            [1606, 2529, 2423, 1415, 1238, 2694, 2205, 1206, 1540, 2708, 2482, 2802, 1822, 1272, 2233, 2592, 3235, 1077, 1596, 2262, 2697, 2751, 1286, 2547, 1728, 2065, 1017, 2745, 2460, 700, 2163, 2438, 1816, 1256, 2748, 1665, 1534, 2446, 1428, 2423, 2117, 2815, 1435, 1602, 2473, 2635, 3237, 1137, 1835, 2125, 3213, 2060, 1733, 2068, 1969, 2450, 2508, 1809, 1469, 1833, 2426, 1818, 1862, 1591]
+        },
+        // A row with only its first coefficient, odd, is (x0 + 1) >> 1: the full sums differ here.
+        {
+            [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -3, 0, 0, 0, 0, 2043, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1404, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1341, 0, 0, 0, 0, 0, 0, 0],
+            [2234, 1694, 2693, 1389, 2801, 1496, 2494, 1953, 1906, 1945, 1873, 1968, 1865, 1960, 1887, 1926, 2159, 2492, 1876, 2680, 1810, 2614, 1999, 2332, 1772, 1940, 1629, 2034, 1595, 2001, 1691, 1860, 2238, 2405, 2094, 2499, 2061, 2466, 2157, 2325, 1764, 2097, 1482, 2286, 1415, 2219, 1604, 1938, 2169, 2209, 2136, 2232, 2128, 2224, 2150, 2190, 2142, 1601, 2601, 1296, 2709, 1403, 2402, 1860]
+        },
+        // A dense block, with samples at both clamps, 4 and 4091.
+        {
+            [537, -834, 237, -570, -948, -1083, 765, 603, 1014, -72, -1335, -639, 1197, -570, -933, 1113, 1203, -813, 1260, 1119, -675, 1101, -1332, 720, 1095, -1116, -1314, -258, -621, -1239, 450, -936, -375, -873, -957, 528, 258, 243, -990, -201, 333, -606, 414, 828, -1287, -999, -831, 231, 999, 591, -1329, 546, -141, -558, -675, -180, -1350, -477, 798, 756, -1173, -156, -918, -378],
+            [913, 2990, 1922, 2097, 4091, 2952, 3783, 2479, 2730, 1234, 3375, 2282, 2235, 1109, 1898, 3268, 2107, 2724, 2297, 1280, 2362, 1443, 1880, 1638, 1550, 1771, 2666, 1943, 2698, 1792, 1230, 2468, 560, 1546, 1881, 1875, 1402, 2418, 862, 2206, 1575, 2653, 3591, 2575, 2614, 3527, 857, 2774, 1860, 2594, 1877, 4, 480, 2927, 3014, 2648, 2891, 1690, 1676, 1554, 1245, 2024, 3269, 1726]
+        },
+        // Beyond what pictures give: the mid-range level is added to a column's first value in 16 bits (24574 + 8192 does
+        // not wrap, with the rounding's 2 it would), and the sums wrap at 32.
+        {
+            [0, 0, 0, 0, 0, 0, -22623, 26607, 0, 0, 25923, 0, 0, 0, 0, -31422, 6465, 0, -5715, 16596, 0, 0, -4566, 0, 0, -7275, 0, 0, 6486, 0, 0, 0, 27663, -11292, -29946, 0, 0, -18114, 0, 0, 0, -31095, 0, 30072, 0, 0, 0, 31416, -26889, 0, 0, 16161, 7428, -24891, 0, 0, 0, 0, 0, 0, 16923, 0, 0, 0],
+            [2043, 4, 4, 4091, 4091, 4091, 4091, 4091, 4091, 4, 4091, 4, 4, 4, 4091, 3003, 4091, 4091, 4091, 4, 4, 4, 4091, 4, 4, 4, 4091, 4091, 4, 4091, 4, 3711, 4, 4, 4091, 2780, 4091, 4, 686, 4091, 4, 4, 4, 4091, 4091, 4, 4, 4, 4091, 4029, 4091, 4091, 4, 4, 4, 4, 4, 4, 4091, 4, 3841, 4, 4, 4]
+        },
+    };
+
+    [Theory]
+    [MemberData(nameof(MeasuredBlocksOf12Bits))]
+    public void GivesThe12BitSamplesFfmpegGave(int[] coefficients, int[] samples)
+    {
+        var block = coefficients.Select(c => (short)c).ToArray();
+        var fast = new ushort[64];
+        var reference = new ushort[64];
+
+        Rdd36Idct12.Put(block, fast, 8);
+        Rdd36Idct12.PutReference(block, reference, 8);
+
+        Assert.Equal(samples, reference.Select(s => (int)s));
+        Assert.Equal(samples, fast.Select(s => (int)s));
+    }
+
+    [Theory]
+    // A block with only its first coefficient, as FFmpeg decoded it.
+    [InlineData(-16200, 23)]
+    [InlineData(-13497, 361)]
+    [InlineData(-8097, 1036)]
+    [InlineData(-264, 2015)]
+    [InlineData(-237, 2018)]
+    [InlineData(-210, 2022)]
+    [InlineData(-183, 2025)]
+    [InlineData(-156, 2028)]
+    [InlineData(-129, 2032)]
+    [InlineData(-102, 2035)]
+    [InlineData(-75, 2039)]
+    [InlineData(-48, 2042)]
+    [InlineData(-21, 2045)]
+    [InlineData(3, 2048)]
+    [InlineData(30, 2052)]
+    [InlineData(57, 2055)]
+    [InlineData(84, 2058)]
+    [InlineData(111, 2062)]
+    [InlineData(138, 2065)]
+    [InlineData(165, 2069)]
+    [InlineData(192, 2072)]
+    [InlineData(219, 2075)]
+    [InlineData(246, 2079)]
+    [InlineData(6306, 2836)]
+    [InlineData(16200, 4073)]
+    [InlineData(short.MinValue, 4)] // the clamps (7.5.1 allows them or 0 to 4095)
+    [InlineData(short.MaxValue, 4091)]
+    public void GivesTheFlat12BitBlocksFfmpegGave(int coefficient, int sample)
+    {
+        var block = new short[64];
+        block[0] = (short)coefficient;
+        var fast = new ushort[64];
+        var reference = new ushort[64];
+
+        Rdd36Idct12.Put(block, fast, 8);
+        Rdd36Idct12.PutReference(block, reference, 8);
+
+        Assert.All(reference, s => Assert.Equal(sample, s));
+        Assert.All(fast, s => Assert.Equal(sample, s));
+    }
+
     [Theory]
     // A block with only its first coefficient, as FFmpeg decoded it: sample - 512 is (((x + 1) >> 1) + 8) >> 4, so
     // the steps come at 15, 48, 80 going up and at -17, -49 going down, not at the 16s of an exact rounding.
@@ -110,13 +199,19 @@ public class Rdd36IdctTests
     }
 
     [Theory]
-    [InlineData(0)] // as pictures give them: sparse, small
-    [InlineData(1)] // dense, within the 12 bits RDD 36 expects of coefficients (times 8: 15 bits)
-    [InlineData(2)] // any 16 bits: sums wrap, the same way in both
-    [InlineData(3)] // the first row alone
-    [InlineData(4)] // the first column alone: every row has only its first coefficient
-    [InlineData(5)] // one row, not the first
-    public void TheShortcutsGiveWhatTheReferenceGives(int kind)
+    [InlineData(0, false)] // as pictures give them: sparse, small
+    [InlineData(0, true)]
+    [InlineData(1, false)] // dense, within the 12 bits RDD 36 expects of coefficients (times 8: 15 bits)
+    [InlineData(1, true)]
+    [InlineData(2, false)] // any 16 bits: sums wrap, the same way in both
+    [InlineData(2, true)]
+    [InlineData(3, false)] // the first row alone
+    [InlineData(3, true)]
+    [InlineData(4, false)] // the first column alone: every row has only its first coefficient
+    [InlineData(4, true)]
+    [InlineData(5, false)] // one row, not the first
+    [InlineData(5, true)]
+    public void TheShortcutsGiveWhatTheReferenceGives(int kind, bool twelveBits)
     {
         var random = new Random(kind);
         var block = new short[64];
@@ -174,8 +269,16 @@ public class Rdd36IdctTests
 
             Array.Fill(fast, (ushort)0xFFFF);
             Array.Fill(reference, (ushort)0xFFFF);
-            Rdd36Idct.Put(block, fast, 11);
-            Rdd36Idct.PutReference(block, reference, 11);
+            if (twelveBits)
+            {
+                Rdd36Idct12.Put(block, fast, 11);
+                Rdd36Idct12.PutReference(block, reference, 11);
+            }
+            else
+            {
+                Rdd36Idct.Put(block, fast, 11);
+                Rdd36Idct.PutReference(block, reference, 11);
+            }
 
             Assert.True(reference.AsSpan().SequenceEqual(fast), $"Round {round}: the shortcuts differ from the reference.");
         }
@@ -212,14 +315,46 @@ public class Rdd36IdctTests
         }
     }
 
+    [Fact]
+    public void The12BitSamplesAreTheUnroundedValuesRounded()
+    {
+        // The mid-range level and the rounding come in with a column's first value: W4 * (8192 + 2) more, which is
+        // 2048 levels of 2^17 and 57342 (not 2^16, a half).
+        var random = new Random(13);
+        var block = new short[64];
+        var samples = new ushort[64];
+        var values = new int[64];
+        for (int round = 0; round < 2000; round++)
+        {
+            for (int i = 0; i < 64; i++)
+            {
+                block[i] = (short)(random.Next(8) == 0 ? random.Next(-3000, 3001) : 0);
+            }
+
+            Rdd36Idct12.PutReference(block, samples, 8);
+            Rdd36Idct12.Unrounded(block, values);
+
+            for (int i = 0; i < 64; i++)
+            {
+                Assert.Equal(Math.Clamp(((values[i] + 57342) >> 17) + 2048, 4, 4091), samples[i]);
+            }
+        }
+    }
+
     [Theory]
-    [InlineData(2048, 2047, 1)]
-    [InlineData(2048, 2047, -1)]
-    [InlineData(40, 40, 1)]
-    [InlineData(40, 40, -1)]
-    [InlineData(2400, 2400, 1)]
-    [InlineData(2400, 2400, -1)]
-    public void MeetsAnnexAsAccuracyQualification(int low, int high, int sign)
+    [InlineData(2048, 2047, 1, false)]
+    [InlineData(2048, 2047, -1, false)]
+    [InlineData(40, 40, 1, false)]
+    [InlineData(40, 40, -1, false)]
+    [InlineData(2400, 2400, 1, false)]
+    [InlineData(2400, 2400, -1, false)]
+    [InlineData(2048, 2047, 1, true)]
+    [InlineData(2048, 2047, -1, true)]
+    [InlineData(40, 40, 1, true)]
+    [InlineData(40, 40, -1, true)]
+    [InlineData(2400, 2400, 1, true)]
+    [InlineData(2400, 2400, -1, true)]
+    public void MeetsAnnexAsAccuracyQualification(int low, int high, int sign, bool twelveBits)
     {
         // RDD 36, Annex A, steps 1 to 7 (after IEEE Std 1180-1990, 3.2): 10,000 blocks of random integers in
         // [-low, high], divided by 8, through a reference forward DCT, rounded to quarter-integers and clipped to
@@ -255,10 +390,18 @@ public class Rdd36IdctTests
             }
 
             ReferenceDct(coefficients, reference, forward: false);
-            Rdd36Idct.Unrounded(block, values);
+            if (twelveBits)
+            {
+                Rdd36Idct12.Unrounded(block, values);
+            }
+            else
+            {
+                Rdd36Idct.Unrounded(block, values);
+            }
+
             for (int i = 0; i < 64; i++)
             {
-                double error = Math.Clamp(values[i] / (double)(1 << 19), -256, 256) - Math.Clamp(reference[i], -256, 256);
+                double error = Math.Clamp(values[i] / (double)(1 << (twelveBits ? 20 : 19)), -256, 256) - Math.Clamp(reference[i], -256, 256);
                 peak[i] = Math.Max(peak[i], Math.Abs(error));
                 sum[i] += error;
                 squares[i] += error * error;
@@ -276,6 +419,8 @@ public class Rdd36IdctTests
     [Fact]
     public void RefusesBuffersThatAreTooSmall()
     {
+        Assert.Throws<ArgumentException>(() => Rdd36Idct12.Put(new short[63], new ushort[64], 8));
+        Assert.Throws<ArgumentException>(() => Rdd36Idct12.PutReference(new short[64], new ushort[63], 8));
         Assert.Throws<ArgumentException>(() => Rdd36Idct.Put(new short[63], new ushort[64], 8));
         Assert.Throws<ArgumentException>(() => Rdd36Idct.Put(new short[64], new ushort[63], 8));
         Assert.Throws<ArgumentException>(() => Rdd36Idct.Put(new short[64], new ushort[64], 7));

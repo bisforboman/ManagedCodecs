@@ -4,15 +4,16 @@ using System.Runtime.InteropServices;
 namespace ManagedCodecs.Rdd36;
 
 /// <summary>
-/// Decoder for SMPTE RDD 36 video: 4:2:2, progressive and interlaced, to 10-bit frames
-/// (<see cref="PixelFormat.Yuv422P10"/>). Every frame stands alone (intra-only), so each packet gives one frame; an
+/// Decoder for SMPTE RDD 36 video, progressive and interlaced: 4:2:2 to 10-bit frames
+/// (<see cref="PixelFormat.Yuv422P10"/>), 4:4:4 to 12-bit ones (<see cref="PixelFormat.Yuv444P12"/>). Every frame stands alone (intra-only), so each packet gives one frame; an
 /// interlaced one's two fields come woven together, row by row.
 /// </summary>
 /// <remarks>
 /// Implemented from SMPTE RDD 36:2022 (https://pub.smpte.org/doc/rdd36/). RDD 36 qualifies an inverse transform's
 /// accuracy rather than fixing its arithmetic; this decoder's follows FFmpeg's, found by measuring its output, so
-/// that decoded frames are bit-exact with it. 4:4:4 sampling and alpha are refused with
-/// <see cref="NotSupportedException"/>.
+/// that decoded frames are bit-exact with it. Alpha is refused with <see cref="NotSupportedException"/>. The
+/// document leaves the samples' bit depth to the decoder; here the frame's sampling decides it, where FFmpeg goes by the
+/// container's sample entry (which says 4:4:4 for 4:4:4 frames, so the two agree).
 /// </remarks>
 public sealed class Rdd36Decoder : IVideoDecoder
 {
@@ -52,7 +53,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// packet (which, every frame standing alone, is not decoded at all).
     /// </summary>
     /// <exception cref="InvalidDataException">The packet is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">An alpha channel, or a bitstream version after 1.</exception>
     public IReadOnlyList<VideoFrame> Decode(Packet packet)
     {
         if (packet.Discard)
@@ -83,15 +84,10 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// interlaced frame. Bytes after frame_size are ignored. Disposing the frame when done with it gives its planes back for a later frame.
     /// </summary>
     /// <exception cref="InvalidDataException">The data is not an RDD 36 frame, or is damaged.</exception>
-    /// <exception cref="NotSupportedException">4:4:4 sampling, alpha, or a bitstream version after 1.</exception>
+    /// <exception cref="NotSupportedException">An alpha channel, or a bitstream version after 1.</exception>
     public VideoFrame Decode(ReadOnlySpan<byte> packet)
     {
         var header = Rdd36FrameHeader.Parse(packet);
-        if (header.ChromaFormat != 2)
-        {
-            throw new NotSupportedException("RDD 36 frames with 4:4:4 sampling are not supported.");
-        }
-
         if (header.AlphaChannelType != 0)
         {
             throw new NotSupportedException("RDD 36 frames with an alpha channel are not supported.");
@@ -114,7 +110,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
             secondLayout = PictureLayout.Read(second, header.Width, topFirst ? bottomHeight : topHeight);
         }
 
-        var frame = _framePool.Rent(header.Width, header.Height, PixelFormat.Yuv422P10);
+        var frame = _framePool.Rent(header.Width, header.Height, header.ChromaFormat == 3 ? PixelFormat.Yuv444P12 : PixelFormat.Yuv422P10);
         try
         {
             if (interlaced)
@@ -221,7 +217,12 @@ public sealed class Rdd36Decoder : IVideoDecoder
         int lumaStride = frame.Strides[0] / 2 * rowStep;
         int cbStride = frame.Strides[1] / 2 * rowStep;
         int crStride = frame.Strides[2] / 2 * rowStep;
-        int chromaWidth = (header.Width + 1) / 2;
+
+        // chroma_format (Table 1): 2 is 4:2:2, two chroma blocks of each component a macroblock; 3 is 4:4:4, four.
+        bool is444 = header.ChromaFormat == 3;
+        int chromaWidth = is444 ? header.Width : (header.Width + 1) / 2;
+        int chromaBlocks = is444 ? 4 : 2;
+        int chromaX = is444 ? 16 : 8;
         var scan = header.InterlaceMode == 0 ? Rdd36Tables.ProgressiveScan : Rdd36Tables.InterlacedScan;
 
         int table = layout.SliceTableOffset;
@@ -267,11 +268,11 @@ public sealed class Rdd36Decoder : IVideoDecoder
                 int macroblocks = sliceSizes[j];
                 var data = slice[headerSize..];
                 DecodeComponent(data[..lumaSize], macroblocks * 4, _lumaScale, scan);
-                PutLuma(luma, lumaStride, header.Width, layout.Height, macroblock * 16, row * 16, macroblocks);
-                DecodeComponent(data.Slice(lumaSize, cbSize), macroblocks * 2, _chromaScale, scan);
-                PutChroma(cb, cbStride, chromaWidth, layout.Height, macroblock * 8, row * 16, macroblocks);
-                DecodeComponent(data[(lumaSize + cbSize)..], macroblocks * 2, _chromaScale, scan);
-                PutChroma(cr, crStride, chromaWidth, layout.Height, macroblock * 8, row * 16, macroblocks);
+                PutLuma(luma, lumaStride, header.Width, layout.Height, macroblock * 16, row * 16, macroblocks, is444);
+                DecodeComponent(data.Slice(lumaSize, cbSize), macroblocks * chromaBlocks, _chromaScale, scan);
+                PutChroma(cb, cbStride, chromaWidth, layout.Height, macroblock * chromaX, row * 16, macroblocks, is444);
+                DecodeComponent(data[(lumaSize + cbSize)..], macroblocks * chromaBlocks, _chromaScale, scan);
+                PutChroma(cr, crStride, chromaWidth, layout.Height, macroblock * chromaX, row * 16, macroblocks, is444);
                 macroblock += macroblocks;
             }
         }
@@ -342,20 +343,24 @@ public sealed class Rdd36Decoder : IVideoDecoder
     private static short Dequantize(int level, int scale) => unchecked((short)(level * scale));
 
     /// <summary>The luma blocks of a slice's macroblocks, four each (Figure 6: 0 1 over 2 3), into the plane.</summary>
-    private void PutLuma(Span<ushort> plane, int stride, int width, int height, int x, int y, int macroblocks)
+    private void PutLuma(Span<ushort> plane, int stride, int width, int height, int x, int y, int macroblocks, bool is444)
     {
         for (int block = 0; block < macroblocks * 4; block++)
         {
-            PutBlock(plane, stride, width, height, x + ((block >> 2) * 16) + ((block & 1) * 8), y + ((block & 2) * 4), block);
+            PutBlock(plane, stride, width, height, x + ((block >> 2) * 16) + ((block & 1) * 8), y + ((block & 2) * 4), block, is444);
         }
     }
 
-    /// <summary>The blocks of one chroma component of a slice's macroblocks, two each (Figure 7: 0 over 1), into the plane.</summary>
-    private void PutChroma(Span<ushort> plane, int stride, int width, int height, int x, int y, int macroblocks)
+    /// <summary>
+    /// The blocks of one chroma component of a slice's macroblocks into the plane: two each in 4:2:2 (Figure 7: 0 over
+    /// 1), four in 4:4:4, which go down before they go right, unlike luma's (Figure 8: 0 2 over 1 3).
+    /// </summary>
+    private void PutChroma(Span<ushort> plane, int stride, int width, int height, int x, int y, int macroblocks, bool is444)
     {
-        for (int block = 0; block < macroblocks * 2; block++)
+        // Either way a pair of blocks, one over the other, is the next 8 columns.
+        for (int block = 0; block < macroblocks * (is444 ? 4 : 2); block++)
         {
-            PutBlock(plane, stride, width, height, x + ((block >> 1) * 8), y + ((block & 1) * 8), block);
+            PutBlock(plane, stride, width, height, x + ((block >> 1) * 8), y + ((block & 1) * 8), block, is444);
         }
     }
 
@@ -364,7 +369,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     /// <paramref name="height"/>: the samples past the picture's right and bottom edges, which the encoder appended to
     /// fill the macroblocks, are discarded (7.5.3).
     /// </summary>
-    private void PutBlock(Span<ushort> plane, int stride, int width, int height, int x, int y, int block)
+    private void PutBlock(Span<ushort> plane, int stride, int width, int height, int x, int y, int block, bool twelveBits)
     {
         if (x >= width || y >= height)
         {
@@ -374,16 +379,28 @@ public sealed class Rdd36Decoder : IVideoDecoder
         var coefficients = _blocks.AsSpan(block * 64, 64);
         if (x + 8 <= width && y + 8 <= height)
         {
-            Rdd36Idct.Put(coefficients, plane[((y * stride) + x)..], stride);
+            Transform(coefficients, plane[((y * stride) + x)..], stride, twelveBits);
             return;
         }
 
-        Rdd36Idct.Put(coefficients, _edgeBlock, 8);
+        Transform(coefficients, _edgeBlock, 8, twelveBits);
         int columns = Math.Min(8, width - x);
         int rows = Math.Min(8, height - y);
         for (int row = 0; row < rows; row++)
         {
             _edgeBlock.AsSpan(row * 8, columns).CopyTo(plane[(((y + row) * stride) + x)..]);
+        }
+    }
+
+    private static void Transform(ReadOnlySpan<short> coefficients, Span<ushort> dest, int stride, bool twelveBits)
+    {
+        if (twelveBits)
+        {
+            Rdd36Idct12.Put(coefficients, dest, stride);
+        }
+        else
+        {
+            Rdd36Idct.Put(coefficients, dest, stride);
         }
     }
 

@@ -87,6 +87,69 @@ public class Rdd36DecoderTests
         Assert.Equal((true, interlaceMode == 1), (frame.IsInterlaced, frame.IsTopFieldFirst));
     }
 
+    [Theory]
+    [InlineData(16, 16, 0, 3)]
+    [InlineData(17, 33, 0, 1)] // chroma as wide as luma, odd: 17 columns, not 9
+    [InlineData(9, 7, 0, 2)]
+    [InlineData(1, 1, 0, 0)]
+    [InlineData(25, 9, 0, 3)] // the right column of blocks partly inside, the lower row by one row
+    [InlineData(240, 16, 0, 3)] // slices of 8, 4, 2 and 1
+    [InlineData(330, 250, 0, 3)]
+    [InlineData(32, 64, 1, 1)] // interlaced
+    [InlineData(17, 33, 2, 2)]
+    [InlineData(330, 250, 2, 3)]
+    public void Decodes444To12Bits(int width, int height, int interlaceMode, int log2SliceSize)
+    {
+        // Four blocks of each chroma component a macroblock, down before right (Figure 8), unlike luma's (Figure 6).
+        var random = new Random((width * 1000) + height + interlaceMode);
+        var writer = new Rdd36FrameWriter(width, height)
+        {
+            Version = 1,
+            ChromaFormat = 3,
+            InterlaceMode = interlaceMode,
+            Log2SliceSize = log2SliceSize,
+            LumaMatrix = RandomMatrix(random),
+            ChromaMatrix = RandomMatrix(random),
+            QuantizationIndex = slice => (slice * 37) % 256,
+        };
+        var picture = RandomPicture(writer, random);
+
+        using var frame = new Rdd36Decoder().Decode(writer.Write(picture));
+
+        AssertSamples(writer.Expected(picture), frame);
+        Assert.Equal((width, height, PixelFormat.Yuv444P12, PictureType.I), (frame.Width, frame.Height, frame.Format, frame.PictureType));
+        Assert.Equal((interlaceMode != 0, interlaceMode == 1), (frame.IsInterlaced, frame.IsTopFieldFirst));
+    }
+
+    [Fact]
+    public void Takes444InAVersion0Bitstream()
+    {
+        // Version 0 "will have" 4:2:2 (6.1.1), yet FFmpeg's encoders write it in every 4:4:4 frame.
+        var picture = RandomPicture(new Rdd36FrameWriter(16, 16) { ChromaFormat = 3 }, new Random(14));
+        var writer = new Rdd36FrameWriter(16, 16) { Version = 0, ChromaFormat = 3 };
+
+        using var frame = new Rdd36Decoder().Decode(writer.Write(picture));
+
+        AssertSamples(writer.Expected(picture), frame);
+        Assert.Equal(PixelFormat.Yuv444P12, frame.Format);
+    }
+
+    [Fact]
+    public void OneDecoderTakesFramesOfBothSamplings()
+    {
+        // Each frame's header says its sampling: the planes of a disposed frame of the other one are not reused as they are.
+        var random = new Random(12);
+        var decoder = new Rdd36Decoder();
+        for (int i = 0; i < 4; i++)
+        {
+            var writer = new Rdd36FrameWriter(50, 26) { Version = 1, ChromaFormat = 2 + (i % 2) };
+            var picture = RandomPicture(writer, random);
+            using var frame = decoder.Decode(writer.Write(picture));
+            AssertSamples(writer.Expected(picture), frame);
+            Assert.Equal(i % 2 == 0 ? PixelFormat.Yuv422P10 : PixelFormat.Yuv444P12, frame.Format);
+        }
+    }
+
     [Fact]
     public void RejectsAnInterlacedFrameWithoutItsSecondPicture()
     {
@@ -214,8 +277,8 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
-    [InlineData(1, 3, 0, 0)] // 4:4:4
     [InlineData(1, 2, 0, 1)] // 8-bit alpha
+    [InlineData(0, 2, 0, 1)] // in version 0, which should have none (6.1.1)
     [InlineData(1, 3, 0, 2)] // 4:4:4 with 16-bit alpha
     public void RefusesWhatItDoesNotDecodeYet(int version, int chromaFormat, int interlaceMode, int alphaChannelType)
     {
@@ -232,9 +295,7 @@ public class Rdd36DecoderTests
     [InlineData(1, 2, 3, 0)] // interlace_mode 3 is reserved
     [InlineData(1, 2, 0, 3)] // alpha_channel_type 3 to 15 are reserved
     [InlineData(1, 2, 0, 15)]
-    [InlineData(0, 3, 0, 0)] // version 0 is 4:2:2 without alpha (6.4)
-    [InlineData(0, 2, 0, 1)]
-    public void RejectsReservedAndContradictoryHeaders(int version, int chromaFormat, int interlaceMode, int alphaChannelType)
+    public void RejectsReservedHeaderValues(int version, int chromaFormat, int interlaceMode, int alphaChannelType)
     {
         var writer = new Rdd36FrameWriter(16, 16) { Version = version, ChromaFormat = chromaFormat, InterlaceMode = interlaceMode, AlphaChannelType = alphaChannelType };
         var frame = writer.Write((_, _, _) => new int[64]);
@@ -243,15 +304,16 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(1)]
-    public void RejectsEveryTruncation(int interlaceMode)
+    [InlineData(0, 2)]
+    [InlineData(1, 2)]
+    [InlineData(0, 3)]
+    public void RejectsEveryTruncation(int interlaceMode, int chromaFormat)
     {
         // Cut anywhere, the frame's frame_size is beyond its data. With frame_size set to what is left, as a damaged
         // file might have it, each structure's own size catches it, or the coefficients end early (which is still a
         // frame, the missing ones zero) or decode to other values; never an exception outside the contract.
         var random = new Random(8);
-        var writer = new Rdd36FrameWriter(40, 24) { InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
+        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), ExtraHeaderBytes = (1, 1, 1) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int length = 0; length < whole.Length; length++)
         {
@@ -266,12 +328,13 @@ public class Rdd36DecoderTests
     }
 
     [Theory]
-    [InlineData(0)]
-    [InlineData(2)]
-    public void KeepsTheContractForEveryByteChanged(int interlaceMode)
+    [InlineData(0, 2)]
+    [InlineData(2, 2)]
+    [InlineData(0, 3)]
+    public void KeepsTheContractForEveryByteChanged(int interlaceMode, int chromaFormat)
     {
         var random = new Random(9);
-        var writer = new Rdd36FrameWriter(40, 24) { InterlaceMode = interlaceMode, ChromaMatrix = RandomMatrix(random) };
+        var writer = new Rdd36FrameWriter(40, 24) { Version = 1, ChromaFormat = chromaFormat, InterlaceMode = interlaceMode, ChromaMatrix = RandomMatrix(random) };
         byte[] whole = writer.Write(RandomPicture(writer, random));
         for (int at = 0; at < whole.Length; at++)
         {
@@ -539,7 +602,7 @@ public class Rdd36DecoderTests
         {
             for (int y = 0; y < writer.HeightInMacroblocks * 2; y++)
             {
-                for (int x = 0; x < writer.WidthInMacroblocks * (component == 0 ? 2 : 1); x++)
+                for (int x = 0; x < writer.WidthInMacroblocks * writer.BlockColumns(component); x++)
                 {
                     var levels = new int[64];
                     int kind = random.Next(10);

@@ -157,11 +157,8 @@ internal sealed class Rdd36FrameHeader
             throw new InvalidDataException($"alpha_channel_type {parsed.AlphaChannelType} is reserved.");
         }
 
-        if (version == 0 && (parsed.ChromaFormat != 2 || parsed.AlphaChannelType != 0))
-        {
-            throw new InvalidDataException("A version 0 bitstream is 4:2:2 without alpha (6.4); this one says otherwise.");
-        }
-
+        // A version 0 bitstream "will have" 4:2:2 and no alpha (6.1.1), but both of FFmpeg's encoders write version 0 in
+        // every 4:4:4 frame: chroma_format and alpha_channel_type are taken at their word whatever the version.
         return parsed;
     }
 }

@@ -22,8 +22,8 @@ header's reserved bits as part of the slice size).
 
 Each frame keeps its size in the file: what the rewriting saves becomes stuffing (5.1.2), which FFmpeg's encoders
 never write either, and a rewrite that makes a frame larger is refused (scale the coefficients down with
---quantization-index). Only 4:2:2 frames without alpha, progressive or
-interlaced (whose two pictures are rewritten alike). Needs ffprobe, for the packets' places.
+--quantization-index). Only frames without alpha, 4:2:2 or 4:4:4,
+progressive or interlaced (whose two pictures are rewritten alike). Needs ffprobe, for the packets' places.
 
     python3 -I tools/rdd36-rewrite.py in.mov out.mov --quantization-index 129,160,224 --zero-bytes 2
 """
@@ -181,8 +181,9 @@ def rewrite(frame, options, counter):
     header = bytearray(frame[8:8 + struct.unpack(">H", frame[8:10])[0]])
     width, height = struct.unpack(">HH", header[8:12])
     interlace_mode = (header[12] >> 2) & 3
-    if header[12] >> 6 != 2 or header[17] & 15 != 0:
-        sys.exit("only 4:2:2 frames without alpha")
+    chroma_blocks = {2: 2, 3: 4}[header[12] >> 6]  # of each chroma component in a macroblock
+    if header[17] & 15 != 0:
+        sys.exit("only frames without alpha")
     matrices = bytes(header[20:20 + 64 * ((header[19] >> 1 & 1) + (header[19] & 1))])
 
     # picture_vertical_size (6.2): the frame's height, or the fields' in the order of time.
@@ -193,7 +194,7 @@ def rewrite(frame, options, counter):
     at = 8 + len(header)
     for picture_height in heights:
         picture_size = struct.unpack(">I", frame[at + 1:at + 5])[0]
-        new_pictures += rewrite_picture(frame[at:at + picture_size], width, picture_height, options, counter)
+        new_pictures += rewrite_picture(frame[at:at + picture_size], width, picture_height, chroma_blocks, options, counter)
         at += picture_size
 
     if options.version is not None:
@@ -210,7 +211,7 @@ def rewrite(frame, options, counter):
     return struct.pack(">I4s", len(frame), b"icpf") + new_header + new_pictures + bytes(stuffing)
 
 
-def rewrite_picture(picture, width, height, options, counter):
+def rewrite_picture(picture, width, height, chroma_blocks, options, counter):
     picture_header_size = picture[0] >> 3
     log2_size = (picture[7] >> 4) & 3
     width_in_mb, height_in_mb = (width + 15) // 16, (height + 15) // 16
@@ -233,7 +234,7 @@ def rewrite_picture(picture, width, height, options, counter):
             counter[0] += 1
         written = []
         for component, part in enumerate(parts):
-            blocks = sizes[index % len(sizes)] * (4 if component == 0 else 2)
+            blocks = sizes[index % len(sizes)] * (4 if component == 0 else chroma_blocks)
             coefficients = read_coefficients(part, blocks)
             if new_index != old_index:
                 for n, value in enumerate(coefficients):

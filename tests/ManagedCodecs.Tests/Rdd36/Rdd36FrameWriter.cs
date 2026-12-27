@@ -61,7 +61,11 @@ internal sealed class Rdd36FrameWriter
 
     public int Version { get; init; }
 
+    /// <summary>2 for 4:2:2, 3 for 4:4:4 (which should have version 1).</summary>
     public int ChromaFormat { get; init; } = 2;
+
+    /// <summary>The columns of blocks a macroblock has in a component: a 4:2:2 chroma component's one.</summary>
+    public int BlockColumns(int component) => component == 0 || ChromaFormat == 3 ? 2 : 1;
 
     public int InterlaceMode { get; init; }
 
@@ -219,11 +223,11 @@ internal sealed class Rdd36FrameWriter
     /// <summary>
     /// The samples a decoder gives for <paramref name="picture"/> written by this writer: each block's coefficients
     /// times its weight and the slice's qScale (7.3; 16 bits, as the decoder takes them), through
-    /// <see cref="Rdd36Idct.PutReference"/>, at its place (7.5.3), the samples past the picture's edges left out.
+    /// <see cref="Rdd36Idct.PutReference"/> or, for 4:4:4, <see cref="Rdd36Idct12.PutReference"/>, at its place (7.5.3), the samples past the picture's edges left out.
     /// </summary>
     public ushort[][] Expected(Func<int, int, int, int[]> picture)
     {
-        int chromaWidth = (Width + 1) / 2;
+        int chromaWidth = ChromaFormat == 3 ? Width : (Width + 1) / 2;
         ushort[][] planes = [new ushort[Width * Height], new ushort[chromaWidth * Height], new ushort[chromaWidth * Height]];
         var sizes = SliceSizes();
         var block = new short[64];
@@ -231,7 +235,7 @@ internal sealed class Rdd36FrameWriter
         for (int component = 0; component < 3; component++)
         {
             int planeWidth = component == 0 ? Width : chromaWidth;
-            int blocksInMacroblock = component == 0 ? 2 : 1;
+            int blocksInMacroblock = BlockColumns(component);
             var matrix = component == 0 ? EffectiveLumaMatrix : EffectiveChromaMatrix;
             foreach (var (firstRow, rowStep, height, firstMacroblockRow, macroblockRows) in Pictures)
             {
@@ -249,7 +253,15 @@ internal sealed class Rdd36FrameWriter
                             block[i] = unchecked((short)(levels[i] * matrix[i] * scale));
                         }
 
-                        Rdd36Idct.PutReference(block, samples, 8);
+                        if (ChromaFormat == 3)
+                        {
+                            Rdd36Idct12.PutReference(block, samples, 8);
+                        }
+                        else
+                        {
+                            Rdd36Idct.PutReference(block, samples, 8);
+                        }
+
                         for (int y = 0; y < 8 && top + y < height; y++)
                         {
                             for (int x = 0; x < 8 && (blockX * 8) + x < planeWidth; x++)
@@ -322,16 +334,17 @@ internal sealed class Rdd36FrameWriter
         for (int component = 0; component < 3; component++)
         {
             // Slice scanning (7.2.1): scanned[nB * sliceSizeInMb * n + nB * m + b], the luma blocks of a macroblock
-            // 0 1 over 2 3, the chroma blocks 0 over 1 (Figures 6 and 7).
-            int blocksInMacroblock = component == 0 ? 4 : 2;
+            // 0 1 over 2 3, the chroma blocks 0 over 1 in 4:2:2 and 0 2 over 1 3 in 4:4:4 (Figures 6 to 8).
+            int columns = BlockColumns(component);
+            int blocksInMacroblock = columns * 2;
             int blocks = blocksInMacroblock * macroblocks;
             var scanned = new int[blocks * 64];
             for (int m = 0; m < macroblocks; m++)
             {
                 for (int b = 0; b < blocksInMacroblock; b++)
                 {
-                    int blockX = component == 0 ? ((firstMacroblock + m) * 2) + (b & 1) : firstMacroblock + m;
-                    int blockY = (row * 2) + (component == 0 ? b >> 1 : b);
+                    int blockX = ((firstMacroblock + m) * columns) + (component == 0 ? b & 1 : b >> 1);
+                    int blockY = (row * 2) + (component == 0 ? b >> 1 : b & 1);
                     var levels = picture(component, blockX, blockY);
                     for (int v = 0; v < 8; v++)
                     {

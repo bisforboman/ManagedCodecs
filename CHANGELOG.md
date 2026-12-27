@@ -15,9 +15,9 @@ run time.
 
 ### Added
 
-- ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, 4:2:2, progressive and
-  interlaced, to 10-bit frames, bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it
-  `CodecIds.Rdd36`. 4:4:4, alpha and 12 bits are refused for now (issue #461;
+- ManagedCodecs.Rdd36, a new package: `Rdd36Decoder` decodes SMPTE RDD 36 video, progressive and
+  interlaced, 4:2:2 to 10-bit frames and 4:4:4 to 12-bit ones, bit-exact with FFmpeg; `Mp4Demuxer` names QuickTime's sample entries for it
+  `CodecIds.Rdd36`. Frames with an alpha channel are refused for now (issue #461;
   docs/decisions/2026-11-15-rdd36-decoder.md).
 
 ## 0.20.0 – 2026-12-24

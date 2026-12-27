@@ -587,7 +587,7 @@ frame or reconnect (but the one at a file's end).
   code), H.265 and its other formats, multicast, a file the SPS of which has no timing, and a camera built on live555.
 ## SMPTE RDD 36
 
-`Rdd36Decoder` (issue #461): 4:2:2, progressive and interlaced, 10 bits, from MOV, against FFmpeg 6.1.1's decoder:
+`Rdd36Decoder` (issue #461): 4:2:2 at 10 bits and 4:4:4 at 12, progressive and interlaced, from MOV, against FFmpeg 6.1.1's decoder:
 every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio (`Rdd36ConformanceTests`, every
 `samples/rdd36-*.mov`), and the packets as FFmpeg's MOV demuxer gives them (`Mp4ConformanceTests`). RDD 36 fixes no
 inverse transform, only its accuracy; the decoder's arithmetic is FFmpeg's C one, found by measuring its output and
@@ -611,13 +611,18 @@ found under a licence that allows it in a public repository), so the decoder has
 | `rdd36-ks-sar`, `rdd36-ks-pcm`, `rdd36-ks-720p` | prores_ks | a 'pasp' of 16:11; beside a PCM track; 1280x720 HQ (450 slices) |
 | `rdd36-{ks,aw}-{tff,bff}` | both | interlaced frames, rows from two moments: two pictures a frame, top field first and bottom field first, the interlaced scan |
 | `rdd36-{ks,aw}-tff-edges`, `rdd36-ks-bff-noise` | both | 330x250 interlaced: fields of 125 rows, 13 of the last macroblocks' 16; interlaced noise at index 1 (coefficients at every place of the scan) |
+| `rdd36-{ks,aw}-4444`, `rdd36-{ks,aw}-4444-xq` | both | 4:4:4 without alpha at both profiles ('ap4h', 'ap4x'), to 12 bits: four blocks a chroma component in an order of their own (Figure 8), the 12-bit transform; bitstream version 0, as both encoders write it |
+| `rdd36-{ks,aw}-4444-odd` | both | 331x251: an odd width and height, which 4:4:4 can have |
+| `rdd36-ks-4444-bff`, `rdd36-aw-4444-tff` | both | 4:4:4 interlaced |
+| `rdd36-ks-4444-noise` | prores_ks | 4:4:4 noise at index 1 |
+| `rdd36-rw-4444-index` | tools/rdd36-rewrite.py on `rdd36-ks-4444` | bitstream version 1, which RDD 36 asks of 4:4:4 (6.1.1); indices 20 to 224, a zero byte after each component |
 | `rdd36-rw-bff` | tools/rdd36-rewrite.py on `rdd36-ks-bff` | an interlaced frame's pictures with longer headers (the second found by the first's picture_size), zero bytes, indices around 128, stuffing after the second |
 | `rdd36-rw-*` (others) | tools/rdd36-rewrite.py on `rdd36-ks-standard` | what neither encoder writes: quantization_index 97 to 224 (`index`) and the reserved 0, 225, 255 (`reserved-index`, which FFmpeg takes as 1 and 224); bitstream version 1 in 4:2:2 (`version1`); 1 and 3 zero bytes after each component's data (`zero-byte`, `zero-bytes`); frame and picture headers longer than their elements (`headers`); colour in the frame header alone and an aspect_ratio_information (`header-colour`); stuffing after the picture (all of them) |
 
 What FFmpeg's decoder refuses, and what neither encoder can be made to write, is covered by `Rdd36DecoderTests` on
 frames written by the tests' own writer (`Rdd36FrameWriter`, typed from the syntax tables): a slice header longer
 than its elements and set reserved bits (FFmpeg refuses both; RDD 36 says to use the sizes and ignore the bits),
-odd widths and heights and pictures inside one block (FFmpeg's 4:2:2 formats round sizes down), a picture's random
+odd widths and heights in 4:2:2 (FFmpeg's formats round them down) and pictures inside one block, a picture's random
 quantization matrices and every quantization_index, coefficients that wrap past 16 bits, version 2 and later
 (refused, 6.4), and every truncation and every byte changed of a frame (`InvalidDataException` or
 `NotSupportedException`, nothing else). `Rdd36BitReaderTests` reads back every symbol of every codebook of Tables 9
@@ -633,7 +638,10 @@ shows the difference). The range is limited, as 7.5.1 says and FFmpeg reports.
 Interlaced frames of an odd height, whose fields differ by a row (and by a macroblock row, or where a one-row frame has
 no bottom field), are in `Rdd36DecoderTests` alone: no encoder at hand takes one.
 
-Not decoded yet (refused with `NotSupportedException`): 4:4:4, alpha (the rest of slice 2); decoding from
+The bit depth follows the frame's sampling: 12 bits for 4:4:4, 10 for 4:2:2. FFmpeg goes by the sample entry ('ap4h' and
+'ap4x' at 12 bits, the others at 10), which says the same unless a file's entry belies its frames.
+
+Not decoded yet (refused with `NotSupportedException`): alpha (the rest of slice 2); decoding from
 MXF (slice 3). Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
 
 ## Real films

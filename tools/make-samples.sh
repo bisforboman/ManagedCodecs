@@ -1198,7 +1198,7 @@ ff -i samples/mxf-h264-mono4.mxf -filter_complex '[0:a:2][0:a:3]join=inputs=2:ch
 rm -f samples/mxf-h264-pcm-cut-video.h264.framemd5 samples/mxf-h264-pcm-cut-video.color
 
 # ---- SMPTE RDD 36 in MOV ----
-# For Rdd36Decoder (issue #461): 4:2:2, progressive and interlaced, 10 bits, from FFmpeg's two encoders. No Apple-encoded file is here
+# For Rdd36Decoder (issue #461): 4:2:2 and 4:4:4, progressive and interlaced, from FFmpeg's two encoders. No Apple-encoded file is here
 # (none found under a licence that allows it in a public repository; docs/conformance.md says so). What neither
 # encoder writes (a quantization_index above 128, stuffing, zero bytes after a component's data, bitstream version 1
 # in 4:2:2, a frame header's aspect ratio) is covered by hand-made frames in Rdd36DecoderTests.
@@ -1269,6 +1269,25 @@ for e in ks aw; do
 done
 ff -f lavfi -i "testsrc2=size=320x240:rate=50,noise=alls=60:allf=t" -t 0.2 -vf "tinterlace=interleave_bottom,setfield=bff,format=yuv422p10le" \
   -flags +ildct -c:v prores_ks -profile:v 3 -qscale:v 1 samples/rdd36-ks-bff-noise.mov
+
+# 4:4:4 without alpha, which FFmpeg decodes to 12 bits (by the sample entry, 'ap4h' or 'ap4x'; the encoders take 10-bit
+# frames): four blocks of each chroma component a macroblock, in an order that is not luma's (RDD 36, Figure 8), and an
+# inverse transform of its own. Both encoders at both profiles; a picture of odd width and height, 331x251, which 4:4:4
+# can have; interlaced, both field orders; noise at quantization_index 1; and one rewritten to indices around 128 and to
+# bitstream_version 1, which RDD 36 asks of 4:4:4 (6.1.1) and neither encoder writes (they say 0).
+F=(-f lavfi -i testsrc2=size=320x240:rate=25 -t 0.2 -pix_fmt yuv444p10le)
+for e in ks aw; do
+  ff "${F[@]}" -c:v prores_$e -profile:v 4 "samples/rdd36-$e-4444.mov"
+  ff "${F[@]}" -c:v prores_$e -profile:v 5 "samples/rdd36-$e-4444-xq.mov"
+  ff -f lavfi -i testsrc2=size=331x251:rate=25 -t 0.12 -pix_fmt yuv444p10le -c:v prores_$e -profile:v 4 "samples/rdd36-$e-4444-odd.mov"
+done
+ff -f lavfi -i testsrc2=size=320x240:rate=50 -t 0.2 -vf "tinterlace=interleave_bottom,setfield=bff,format=yuv444p10le" \
+  -flags +ildct -c:v prores_ks -profile:v 4 samples/rdd36-ks-4444-bff.mov
+ff -f lavfi -i testsrc2=size=320x240:rate=50 -t 0.2 -vf "tinterlace=interleave_top,setfield=tff,format=yuv444p10le" \
+  -flags +ildct -c:v prores_aw -profile:v 4 samples/rdd36-aw-4444-tff.mov
+ff -f lavfi -i "testsrc2=size=320x240:rate=25,noise=alls=60:allf=t" -t 0.12 -pix_fmt yuv444p10le -c:v prores_ks -profile:v 5 \
+  -qscale:v 1 samples/rdd36-ks-4444-noise.mov
+python3 -I tools/rdd36-rewrite.py samples/rdd36-ks-4444.mov samples/rdd36-rw-4444-index.mov --quantization-index 129,160,224,128,20 --zero-bytes 1 --version 1
 
 # What FFmpeg's encoders never write, by rewriting rdd36-ks-standard's frames (tools/rdd36-rewrite.py: each slice's
 # coefficients scaled to another quantization_index, towards zero, the bytes saved becoming stuffing after the picture,

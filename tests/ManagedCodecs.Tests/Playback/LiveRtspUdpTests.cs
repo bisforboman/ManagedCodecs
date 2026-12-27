@@ -43,7 +43,8 @@ public class LiveRtspUdpTests
             Ssrc = SsrcOf(units[0][0]),
         };
 
-        using var player = new LivePlayer(server.Unstalled());
+        // A clock that stands still: after 5 seconds of a real one, a slow run's, a receiver report joins the punch packets.
+        using var player = new LivePlayer(server.Unstalled(), new FakeLiveClock());
         player.Start();
         for (int i = 0; i < units.Count; i++)
         {

@@ -193,6 +193,18 @@ public class Rdd36DecoderTests
         Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(Changed(whole, whole.Length - 2, 0x08), whole.Length - 1, 0x00))); // of 257: 0000000100000000
     }
 
+    [Fact]
+    public void RejectsAnAlphaRunMissingBeforeTheLastValue()
+    {
+        // 254 values of 0, a 1 and a 2, each difference +1 (00000): only the 2 may go without its run. Without the 1's
+        // run six 0 bits are left, which could pass for padding, then for another +1.
+        var writer = new Rdd36FrameWriter(16, 16) { Version = 1, ChromaFormat = 3, AlphaChannelType = 1, AlphaAsFfmpeg = true, Alpha = (x, y) => Math.Max(0, (y * 16) + x - 253) };
+        byte[] whole = writer.Write((_, _, _) => new int[64]);
+        Assert.Equal([0x00, 0x07, 0xE8, 0x20], whole[^4..]); // 00000, 0000000011111101, 00000, the run 1, 00000
+        new Rdd36Decoder().Decode(whole).Dispose();
+        Assert.Throws<InvalidDataException>(() => new Rdd36Decoder().Decode(Changed(whole, whole.Length - 1, 0x00)));
+    }
+
     [Theory]
     [InlineData(1, 256)]
     [InlineData(2, 65536)]

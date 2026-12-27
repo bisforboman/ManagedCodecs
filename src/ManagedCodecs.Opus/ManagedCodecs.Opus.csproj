@@ -4,7 +4,7 @@
   <PropertyGroup>
     <RootNamespace>ManagedCodecs.Opus</RootNamespace>
     <PackageId>ManagedCodecs.Opus</PackageId>
-    <Description>Opus decoder (RFC 6716; CELT, the music and fullband mode, so far), checked against libopus and the RFC's test vectors, in pure managed C#.</Description>
+    <Description>Opus decoder (RFC 6716: CELT, SILK and hybrid; mono, stereo, up to eight channels and ambisonics; lost packets concealed or recovered from in-band FEC), checked against libopus and the RFC's test vectors, in pure managed C#.</Description>
     <IsAotCompatible>true</IsAotCompatible>
     <DefineConstants>$(DefineConstants);MANAGEDCODECS_OPUS</DefineConstants>
   </PropertyGroup>

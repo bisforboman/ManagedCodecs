@@ -1195,6 +1195,12 @@ MUTATIONS = [
          find="_allDone.Wait();", replace="",
          tests="FullyQualifiedName~Rdd36RowThreadsTests.ReturnsWhenNoCallIsLeft", repeat=5),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36RowThreads.cs",
+         find="_stop = false;", replace="",
+         tests="FullyQualifiedName~Rdd36RowThreadsTests"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="_rowThreads?.Stop();", replace="",
+         tests="FullyQualifiedName~Rdd36DecoderTests"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36RowThreads.cs",
          find="            _toStart = 0;\n            _work = null;\n", replace="",
          tests="FullyQualifiedName~Rdd36RowThreadsTests.ReturnsWhenNoCallIsLeft", repeat=5),
     # ---- MJPEG

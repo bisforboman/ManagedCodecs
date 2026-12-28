@@ -5,7 +5,10 @@ namespace ManagedCodecs.Rdd36;
 /// stay for the next picture, asleep in between: the thread pool's took 0.5 to 1 ms to join in, of the 1.5 ms a 1080p
 /// frame of the lowest bit rate takes on 4 (docs/decisions/2026-11-15-rdd36-decoder.md, Speed).
 /// </summary>
-/// <remarks>The decoder has no Dispose: a thread ends after a while without a picture, and the next picture starts a new one.</remarks>
+/// <remarks>
+/// The decoder has no Dispose: its threads end when it is flushed (<see cref="Stop"/>), so that a program that goes
+/// through many files doesn't gather them, or after a while without a picture. The next picture starts new ones.
+/// </remarks>
 internal sealed class Rdd36RowThreads
 {
     private readonly TimeSpan _idleTimeout;
@@ -18,6 +21,7 @@ internal sealed class Rdd36RowThreads
     private int _toStart;
     private int _working;
     private bool _isAwaited;
+    private bool _stop;
 
     public Rdd36RowThreads()
         : this(TimeSpan.FromSeconds(2))
@@ -50,6 +54,7 @@ internal sealed class Rdd36RowThreads
         {
             _work = work;
             _toStart = others;
+            _stop = false;
             missing = others - _alive;
             _alive = Math.Max(_alive, others);
             Monitor.PulseAll(_lock);
@@ -76,6 +81,16 @@ internal sealed class Rdd36RowThreads
         _allDone.Wait();
     }
 
+    /// <summary>Ends the threads, none of which has work between two calls of <see cref="Run"/>.</summary>
+    public void Stop()
+    {
+        lock (_lock)
+        {
+            _stop = true;
+            Monitor.PulseAll(_lock);
+        }
+    }
+
     private void Loop()
     {
         while (true)
@@ -85,7 +100,7 @@ internal sealed class Rdd36RowThreads
             {
                 while (_toStart == 0)
                 {
-                    if (!Monitor.Wait(_lock, _idleTimeout) && _toStart == 0)
+                    if (_stop || (!Monitor.Wait(_lock, _idleTimeout) && _toStart == 0))
                     {
                         _alive--;
                         return;

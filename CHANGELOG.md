@@ -25,7 +25,7 @@ run time.
 - `MediaPlayer` and `LivePlayer` convert video of 9 to 12 bits (H.264's and RDD 36's) to RGBA by vectors: 5 (4:4:4) to 8
   times (4:2:0) faster on x64, 2 to 3 ms a 1080p frame on one thread. The pixels are the same.
 - `Rdd36Decoder.Threads`: 4 threads decode 3.6 to 4.1 times as fast as one, from 2.2 to 2.8 times. The threads are the
-  decoder's own instead of the thread pool's, and end after two seconds without a frame. A damaged frame throws the same
+  decoder's own instead of the thread pool's, and end at `Flush` or after two seconds without a frame. A damaged frame throws the same
   exception, message included, as on one thread.
 
 ## 0.21.0 – 2026-12-28

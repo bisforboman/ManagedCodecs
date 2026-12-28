@@ -387,7 +387,7 @@ AAC LC and parametric stereo decode on the calling thread either way.
 
 `new Rdd36Decoder(video) { Threads = 4 }` decodes a frame's macroblock rows on up to four threads, the calling one among
 them: the samples are the same, and each packet still gives its frame before `Decode` returns. The other threads are the
-decoder's own, and end after two seconds without a frame. On a 4-core cloud VM (Xeon
+decoder's own, and end at `Flush` or after two seconds without a frame. On a 4-core cloud VM (Xeon
 at 2.3 GHz, AVX2), ms a 1080p frame, medians of 5 interleaved runs (`mcdec`'s last loop, which leaves .NET's startup out,
 against FFmpeg 6.1's whole run with slice threads):
 

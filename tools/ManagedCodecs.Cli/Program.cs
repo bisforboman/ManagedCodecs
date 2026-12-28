@@ -8,6 +8,9 @@ using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
 using ManagedCodecs.Opus;
 using ManagedCodecs.Rdd36;
+#if LIVE
+using ManagedCodecs.Playback;
+#endif
 
 // mcdec: decodes every stream of a file that ManagedCodecs has a decoder for and reports the time it took, in the
 // shape of `ffmpeg -benchmark`, so both can be run on the same file:
@@ -15,9 +18,10 @@ using ManagedCodecs.Rdd36;
 //   ffmpeg -benchmark -threads 1 -stream_loop 9 -i samples/h264-bench-720p.mp4 -f null -
 if (args.Length == 0 || args.Contains("-h") || args.Contains("--help"))
 {
-    Console.WriteLine("usage: mcdec <file> [--loops N] [--threads N] [--borrow-frames] [--zero-copy] [--conceal] | mcdec --hash [--loops N] <file>... | mcdec --dump <file> <prefix> | mcdec --packets <file> | mcdec --thumbnail-hash <file>... | mcdec --thumbnail <file> <out.rgba> | mcdec --live <url> <file> [--frames N] [--audio] [--certificate-hash SHA256] [--lossy] [--http-tunnel] [--reconnects N] | mcdec --onvif [seconds] [--user NAME]");
+    Console.WriteLine("usage: mcdec <file> [--loops N] [--threads N] [--borrow-frames] [--zero-copy] [--conceal] [--rgba] | mcdec --hash [--loops N] <file>... | mcdec --dump <file> <prefix> | mcdec --packets <file> | mcdec --thumbnail-hash <file>... | mcdec --thumbnail <file> <out.rgba> | mcdec --live <url> <file> [--frames N] [--audio] [--certificate-hash SHA256] [--lossy] [--http-tunnel] [--reconnects N] | mcdec --onvif [seconds] [--user NAME]");
     Console.WriteLine("  Demuxes and decodes the file's video and audio N times (default 1), like ffmpeg -stream_loop N-1.");
     Console.WriteLine("  --threads N: decode up to N H.264 pictures, rows of an RDD 36 picture or HE-AAC channels at once, each on a thread of its own (default 1).");
+    Console.WriteLine("  --rgba: also convert each video frame to RGBA as MediaPlayer does (on this thread, or on the pool's with --threads), and give the last loop's time of that alone.");
     Console.WriteLine("  --borrow-frames: H.264 frames point into the decoder's pictures instead of being copied out.");
     Console.WriteLine("  --zero-copy: MJPEG images are decoded straight into their frames' (MCU-padded) planes.");
     Console.WriteLine("  --conceal: H.264 conceals damaged and lost pictures (H264Decoder.ConcealErrors) instead of failing on them.");
@@ -171,6 +175,9 @@ if (threadsAt >= 0 && (threadsAt + 1 >= args.Length || !int.TryParse(args[thread
 bool borrowFrames = args.Contains("--borrow-frames");
 bool conceal = args.Contains("--conceal");
 bool zeroCopy = args.Contains("--zero-copy");
+bool toRgba = args.Contains("--rgba");
+byte[] rgba = [];
+var rgbaTime = new Stopwatch();
 var process = Process.GetCurrentProcess();
 var wall = Stopwatch.StartNew();
 var lastLoop = TimeSpan.Zero;
@@ -181,6 +188,7 @@ string description = "";
 for (int loop = 0; loop < loops; loop++)
 {
     var loopStart = wall.Elapsed;
+    rgbaTime.Reset();
     using var demuxer = Demuxer.Open(path);
     var video = demuxer.Video;
     var audio = demuxer.Audio;
@@ -252,15 +260,41 @@ if (loops > 1)
     // The last loop runs on code the JIT has already optimized, so it shows the steady speed.
     long perLoop = (videoFrames + audioFrames) / loops;
     Console.WriteLine($"last loop: {lastLoop.TotalMilliseconds:F1} ms, {lastLoop.TotalMicroseconds / Math.Max(1, perLoop):F1} us per frame");
+    if (toRgba)
+    {
+        Console.WriteLine($"last loop, RGBA: {rgbaTime.Elapsed.TotalMilliseconds:F1} ms, {rgbaTime.Elapsed.TotalMicroseconds / Math.Max(1, videoFrames / loops):F1} us per frame");
+    }
 }
 
 return 0;
 
 // Disposes the frames, as a consumer done with them would (pooled planes go back to the decoder), and counts them.
-static int Release(IReadOnlyList<VideoFrame> frames)
+int Release(IReadOnlyList<VideoFrame> frames)
 {
     foreach (var frame in frames)
     {
+#if LIVE
+        if (toRgba)
+        {
+            if (rgba.Length != frame.Width * frame.Height * 4)
+            {
+                rgba = new byte[frame.Width * frame.Height * 4];
+            }
+
+            rgbaTime.Start();
+            if (threads == 1)
+            {
+                YuvToRgba.For(frame).Convert(frame, rgba.AsSpan());
+            }
+            else
+            {
+                YuvToRgba.For(frame).Convert(frame, rgba);
+            }
+
+            rgbaTime.Stop();
+        }
+
+#endif
         frame.Dispose();
     }
 

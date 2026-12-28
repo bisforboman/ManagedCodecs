@@ -69,14 +69,21 @@ public class Rdd36RowThreadsTests
         }
     }
 
-    [Fact]
-    public void ItsThreadsEndWithoutWorkAndStartAgain()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ItsThreadsEndWithoutWorkOrWhenStoppedAndStartAgain(bool stopped)
     {
-        var threads = new Rdd36RowThreads(TimeSpan.FromMilliseconds(20));
+        var threads = new Rdd36RowThreads(stopped ? TimeSpan.FromHours(1) : TimeSpan.FromMilliseconds(20));
         for (int round = 0; round < 3; round++)
         {
             using var together = new Barrier(3);
             threads.Run(() => Assert.True(together.SignalAndWait(TimeSpan.FromSeconds(30))), 2);
+            if (stopped)
+            {
+                threads.Stop();
+            }
+
             var watch = Stopwatch.StartNew();
             while (threads.Alive > 0)
             {
@@ -84,5 +91,34 @@ public class Rdd36RowThreadsTests
                 Thread.Sleep(5);
             }
         }
+    }
+
+    [Fact]
+    public void WorksRightAfterItIsStopped()
+    {
+        // The threads told to end may not have by then: they are at hand, or new ones take their place.
+        var threads = new Rdd36RowThreads();
+        for (int round = 0; round < 500; round++)
+        {
+            using var together = new Barrier(3);
+            int met = 0;
+            threads.Run(
+                () =>
+                {
+                    if (together.SignalAndWait(TimeSpan.FromSeconds(30)))
+                    {
+                        Interlocked.Increment(ref met);
+                    }
+                },
+                2);
+            Assert.Equal(3, met);
+            threads.Stop();
+        }
+
+        // Once there is work again, they stay for the next.
+        using var both = new Barrier(3);
+        threads.Run(() => both.SignalAndWait(TimeSpan.FromSeconds(30)), 2);
+        Thread.Sleep(100);
+        Assert.Equal(2, threads.Alive);
     }
 }

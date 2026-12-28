@@ -42,7 +42,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
 
     /// <summary>
     /// How many threads decode a frame's macroblock rows at once, the calling one among them; the others are the decoder's
-    /// own, and end when it has had no frame for two seconds. A frame's slices
+    /// own, and end at <see cref="Flush"/> or after two seconds without a frame. A frame's slices
     /// share nothing, so more threads decode a frame faster on more cores and give the same samples; the frame is
     /// whole when <see cref="Decode(Packet)"/> returns, so there is no more delay than with one. 1, the default, decodes on the calling
     /// thread, as WebAssembly in a browser needs.
@@ -71,8 +71,12 @@ public sealed class Rdd36Decoder : IVideoDecoder
         return [frame];
     }
 
-    /// <summary>The decoder holds no frames back.</summary>
-    public IReadOnlyList<VideoFrame> Flush() => [];
+    /// <summary>The decoder holds no frames back: none. Its threads end (<see cref="Threads"/>); a later packet starts new ones.</summary>
+    public IReadOnlyList<VideoFrame> Flush()
+    {
+        _rowThreads?.Stop();
+        return [];
+    }
 
     /// <summary><see cref="Decode(Packet)"/>, as a completed task: the calling thread works until the frame is done.</summary>
     public ValueTask<IReadOnlyList<VideoFrame>> DecodeAsync(Packet packet, CancellationToken cancellationToken = default)
@@ -173,6 +177,9 @@ public sealed class Rdd36Decoder : IVideoDecoder
         var header = Rdd36FrameHeader.Parse(packet);
         return (header.Width, header.Height);
     }
+
+    /// <summary>The threads the decoder has beside its caller's, at work or waiting for a frame.</summary>
+    internal int LiveThreads => _rowThreads?.Alive ?? 0;
 
     private static PixelFormat FormatOf(Rdd36FrameHeader header) =>
         header.ChromaFormat != 3 ? PixelFormat.Yuv422P10 : header.AlphaChannelType == 0 ? PixelFormat.Yuv444P12 : PixelFormat.Yuva444P12;

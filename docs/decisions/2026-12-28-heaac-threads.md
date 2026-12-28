@@ -13,6 +13,18 @@ as times one thread's speed (192 µs a frame of 5.1, 75 of stereo).
 | Own threads that spin 200 µs first | 1.9 to 2.0 | 1.45 |
 | The same, only after a short wait | 2.0 to 2.1 | 1.45 |
 
+On GitHub's runners (`compare.yml`, medians of 7), the new build's time over the old one's, `mcdec`'s last loop:
+
+| | 5.1 | Stereo |
+|---|---|---|
+| ARM64, 4 threads (3 runs) | 0.71 | 0.85 to 0.86 |
+| x64, 4 threads (3 runs, 3 processors) | 0.77 to 0.92 | 0.58 to 0.70 |
+| ARM64, 2 threads | 1.03 | 0.89 |
+| x64, 2 threads | 0.67 | 0.55 |
+
+5.1 with 2 threads on ARM64 is the one that gained nothing: the pool did well there. The first of these runs timed files of 1000 frames
+and showed a gain of only 1 to 14% for 5.1 on ARM64: too few for the new threads to settle, so `tools/bench.py --threads` joins longer ones since.
+
 A channel is some 35 µs of work, and waking a thread takes longer than that. So `WorkerThreads` (Core), which both decoders
 use, can look out for work for a while before a thread sleeps.
 

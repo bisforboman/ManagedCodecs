@@ -383,7 +383,8 @@ padding of its last frame), so the output matches FFmpeg's default (`Decode(pack
 once, the calling thread among those that do it and no more of them than processors; the samples are the same as with one thread
 (`ThreadsGiveTheSameSamples`). On a 4-core cloud VM, `heaac-5.1.mp4`, 50 times over in one file, took 91 µs a frame against 192 with one
 thread, and `heaac-stereo-44k.mp4` 52 with 2 threads against 75 (medians of 12 interleaved `mcdec --threads N` runs, last
-loop). Waking a thread takes about as long as a channel's work, so while frames come one right after the other the decoder's threads look
+loop); on GitHub's runners 4 threads were 2.3 times as fast as one for 5.1 and 1.7 for stereo on ARM64, 1.5 and 1.5 on x64, whose 4
+processors are 2 cores. Waking a thread takes about as long as a channel's work, so while frames come one right after the other the decoder's threads look
 out for the next for up to 0.2 ms before they sleep: decoding a file as fast as it goes, 5.1 takes 1.9 times the processor
 time of one thread. At the pace of playback they sleep at once. They end after 0.2 seconds without a frame.
 AAC LC and parametric stereo decode on the calling thread either way.

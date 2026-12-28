@@ -124,7 +124,7 @@ public sealed class AacDecoder : IAudioDecoder
     /// How many channels of a frame with spectral band replication to put through the filterbank and SBR at once, the
     /// calling thread among those that do; the others, no more than the processors, are the decoder's own, and end after 0.2
     /// seconds without a frame. Channels share nothing, so more threads decode HE-AAC faster on more
-    /// cores and give the same samples (on a 4-core VM, 4 decoded 5.1 about 2 times as fast, and 2 stereo 1.4 times). While frames
+    /// cores and give the same samples (on machines with 4 processors, 4 decoded 5.1 1.5 to 2.3 times as fast, stereo 1.5 to 1.7). While frames
     /// come one right after the other, the threads look out for the next up to 0.2 ms before they sleep, which takes processor
     /// time; at the pace of playback they sleep. 1, the default, decodes on the calling thread, as WebAssembly in a browser needs. AAC LC, whose channels take a fraction of the time, and
     /// parametric stereo (one channel) decode on the calling thread either way.

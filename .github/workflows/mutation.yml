@@ -18,12 +18,16 @@ permissions:
   contents: read
 
 jobs:
-  # A build and a test run a mutation, the threading ones up to three runs. With the samples made first, 47 to 51
-  # minutes for 254 entries (2026-11-17), when 60 cut a run off three entries short: 90 leaves room for the list to grow.
-  mutation:
+  # The list in four parts, every fourth entry each. A build and a test run a mutation, the threading ones up to three
+  # runs: in one job the 388 entries took 57 to 84 minutes with the samples made first (2026-12-28), near its limit of 90.
+  part:
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false   # each part's survivors, not only the first part's
+      matrix:
+        shard: [0, 1, 2, 3]
     steps:
       # The pull request's merge commit and its first parent, the base it merges into: their difference is the change.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -54,4 +58,19 @@ jobs:
 
       - name: Mutate and test
         if: steps.changes.outputs.docs_only != 'true'
-        run: tools/mutation/mutate.py
+        run: tools/mutation/mutate.py --shard ${{ matrix.shard }} --shards ${{ strategy.job-total }}
+
+  # The required check: green only if every part is. Without always() it would be skipped after a failed part, and a
+  # skipped check counts as passed.
+  mutation:
+    needs: part
+    if: always() && (github.event_name != 'pull_request' || !github.event.pull_request.draft)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every part passed?
+        env:
+          RESULT: ${{ needs.part.result }}
+        run: |
+          echo "The parts: $RESULT"
+          [ "$RESULT" = success ]

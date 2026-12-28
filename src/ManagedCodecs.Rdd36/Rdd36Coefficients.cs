@@ -20,6 +20,7 @@ internal static class Rdd36Coefficients
 {
     // The tables take a codeword's first bits. An entry is the codeword's length, the codebook its symbol makes the next
     // one of its kind (as an offset into the table) and the symbol; 0 if the codeword is longer than the index.
+    // The symbol has 5 bits: 8-bit codewords of these codebooks (order 2 at most) give 27 at most.
     private const int IndexBits = 8;
     private const int LengthMask = 0xF;
     private const int NextMask = 0x700;

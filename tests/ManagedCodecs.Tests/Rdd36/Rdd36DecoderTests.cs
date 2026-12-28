@@ -491,6 +491,23 @@ public class Rdd36DecoderTests
         }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(3)]
+    public void TakesEachFramesOwnMatrices(int threads)
+    {
+        // Every slice of the same scale, so nothing but the frame says that the weights are others.
+        var random = new Random(13);
+        var decoder = new Rdd36Decoder { Threads = threads };
+        for (int round = 0; round < 4; round++)
+        {
+            var writer = new Rdd36FrameWriter(64, 48) { LumaMatrix = RandomMatrix(random), ChromaMatrix = RandomMatrix(random) };
+            var picture = RandomPicture(writer, random);
+            using var frame = decoder.Decode(writer.Write(picture));
+            AssertSamples(writer.Expected(picture), frame);
+        }
+    }
+
     [Fact]
     public void NeedsAThread()
     {

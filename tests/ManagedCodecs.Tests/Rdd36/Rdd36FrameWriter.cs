@@ -261,7 +261,7 @@ internal sealed class Rdd36FrameWriter
                     {
                         int macroblock = blockX / blocksInMacroblock;
                         int slice = ((blockY / 2) * sizes.Count) + SliceOf(sizes, macroblock);
-                        int scale = Rdd36Decoder.QuantizationScale(QuantizationIndex?.Invoke(slice) ?? 4);
+                        int scale = Rdd36SliceDecoder.QuantizationScale(QuantizationIndex?.Invoke(slice) ?? 4);
                         var levels = picture(component, blockX, blockY);
                         for (int i = 0; i < 64; i++)
                         {

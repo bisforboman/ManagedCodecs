@@ -49,9 +49,22 @@ internal static class Rdd36Idct12
     /// <paramref name="dest"/>, a row every <paramref name="stride"/> samples. A block with only its first row takes a
     /// shortcut that gives what <see cref="PutReference"/> gives.
     /// </summary>
+    public static void Put(ReadOnlySpan<short> block, Span<ushort> dest, int stride)
+    {
+#if NET
+        if (Rdd36IdctVector.TryPut<Vectors>(block, dest, stride))
+        {
+            return;
+        }
+#endif
+
+        PutScalar(block, dest, stride);
+    }
+
+    /// <summary><see cref="Put"/> where there are no vectors.</summary>
     // The rows' stack memory is not cleared on entry: every row is written.
     [SkipLocalsInit]
-    public static void Put(ReadOnlySpan<short> block, Span<ushort> dest, int stride)
+    public static void PutScalar(ReadOnlySpan<short> block, Span<ushort> dest, int stride)
     {
         Rdd36Idct.Check(block, dest, stride);
         Span<int> rows = stackalloc int[64];
@@ -212,4 +225,58 @@ internal static class Rdd36Idct12
     }
 
     private static ushort Clamp(int sample) => (ushort)Math.Clamp(sample, MinSample, MaxSample);
+
+#if NET
+    /// <summary>This transform for <see cref="Rdd36IdctVector"/>.</summary>
+    internal readonly struct Vectors : IRdd36Transform
+    {
+        /// <inheritdoc/>
+        public static int W1 => Rdd36Idct12.W1;
+
+        /// <inheritdoc/>
+        public static int W2 => Rdd36Idct12.W2;
+
+        /// <inheritdoc/>
+        public static int W3 => Rdd36Idct12.W3;
+
+        /// <inheritdoc/>
+        public static int W4 => Rdd36Idct12.W4;
+
+        /// <inheritdoc/>
+        public static int W5 => Rdd36Idct12.W5;
+
+        /// <inheritdoc/>
+        public static int W6 => Rdd36Idct12.W6;
+
+        /// <inheritdoc/>
+        public static int W7 => Rdd36Idct12.W7;
+
+        /// <inheritdoc/>
+        public static int RowShift => Rdd36Idct12.RowShift;
+
+        /// <inheritdoc/>
+        public static int ColumnShift => Rdd36Idct12.ColumnShift;
+
+        /// <inheritdoc/>
+        public static bool HasFlatRows => true;
+
+        /// <inheritdoc/>
+        public static int RowBias => Rdd36Idct12.RowBias;
+
+        /// <inheritdoc/>
+        public static int RowRounding => Rdd36Idct12.RowRounding;
+
+        /// <inheritdoc/>
+        public static int ColumnRounding => 0;
+
+        /// <inheritdoc/>
+        public static int Bias => 0;
+
+        /// <inheritdoc/>
+        public static int MinSample => Rdd36Idct12.MinSample;
+
+        /// <inheritdoc/>
+        public static int MaxSample => Rdd36Idct12.MaxSample;
+    }
+#endif
 }

@@ -467,6 +467,37 @@ public class Rdd36DecoderTests
         }
     }
 
+    [Theory]
+    [InlineData(0)]
+    [InlineData(2)]
+    public void DecodesOnWithThreadsAfterADamagedFrame(int interlaceMode)
+    {
+        // Both ways in, and one decoder: what a thread had left of the damaged frame doesn't show in the next.
+        var random = new Random(12);
+        var writer = new Rdd36FrameWriter(330, 250) { InterlaceMode = interlaceMode, LumaMatrix = RandomMatrix(random), QuantizationIndex = slice => (slice % 5) + 1 };
+        var picture = RandomPicture(writer, random);
+        byte[] whole = writer.Write(picture);
+        byte[] damaged = (byte[])whole.Clone();
+        damaged.AsSpan(whole.Length / 2, whole.Length / 4).Clear();
+        var decoder = new Rdd36Decoder { Threads = 4 };
+        for (int round = 0; round < 5; round++)
+        {
+            Assert.Throws<InvalidDataException>(() => decoder.Decode(damaged));
+            using var frame = decoder.Decode(whole);
+            AssertSamples(writer.Expected(picture), frame);
+            using var fromPacket = Assert.Single(decoder.Decode(new Packet(0, 7, whole, true, 7, 7, 1)));
+            AssertSamples(writer.Expected(picture), fromPacket);
+            Assert.Equal(7, fromPacket.Pts);
+        }
+    }
+
+    [Fact]
+    public void NeedsAThread()
+    {
+        Assert.Equal(1, new Rdd36Decoder().Threads);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Rdd36Decoder { Threads = 0 });
+    }
+
     [Fact]
     public void RejectsWhatIsNotAFrame()
     {
@@ -646,7 +677,7 @@ public class Rdd36DecoderTests
     [InlineData(225, 512)]
     [InlineData(255, 512)]
     public void ScalesByTheQuantizationIndex(int index, int scale) =>
-        Assert.Equal(scale, Rdd36Decoder.QuantizationScale(index)); // Table 15; 0 and above 224 as FFmpeg (measured)
+        Assert.Equal(scale, Rdd36SliceDecoder.QuantizationScale(index)); // Table 15; 0 and above 224 as FFmpeg (measured)
 
     [Theory]
     [InlineData(45, 3, new[] { 8, 8, 8, 8, 8, 4, 1 })] // RDD 36's example (4, Figure 1)
@@ -660,10 +691,10 @@ public class Rdd36DecoderTests
     {
         var sizes = new int[16];
 
-        int count = Rdd36Decoder.SliceSizes(widthInMacroblocks, log2SliceSize, sizes);
+        int count = Rdd36PictureLayout.SliceSizes(widthInMacroblocks, log2SliceSize, sizes);
 
         Assert.Equal(expected, sizes[..count]);
-        Assert.Equal(count, Rdd36Decoder.SliceSizes(widthInMacroblocks, log2SliceSize, [])); // counting alone
+        Assert.Equal(count, Rdd36PictureLayout.SliceSizes(widthInMacroblocks, log2SliceSize, [])); // counting alone
     }
 
     /// <summary>A frame of one macroblock whose luma data is <paramref name="luma"/>, its chroma blocks flat.</summary>
@@ -689,12 +720,22 @@ public class Rdd36DecoderTests
 
     private static void AssertKeepsTheContract(byte[] data)
     {
-        try
+        var alone = Outcome(new Rdd36Decoder());
+        var threaded = Outcome(new Rdd36Decoder { Threads = 3 });
+        Assert.Equal(alone, threaded);
+
+        // The frame's hash, or the type of the exception the contract allows (its message can be another row's with threads).
+        string Outcome(Rdd36Decoder decoder)
         {
-            new Rdd36Decoder().Decode(data).Dispose();
-        }
-        catch (Exception e) when (e is InvalidDataException or NotSupportedException)
-        {
+            try
+            {
+                using var frame = decoder.Decode(data);
+                return FrameMd5.Hash(frame);
+            }
+            catch (Exception e) when (e is InvalidDataException or NotSupportedException)
+            {
+                return e.GetType().Name;
+            }
         }
     }
 

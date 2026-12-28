@@ -267,20 +267,22 @@ public class Rdd36IdctTests
                     break;
             }
 
-            Array.Fill(fast, (ushort)0xFFFF);
             Array.Fill(reference, (ushort)0xFFFF);
             if (twelveBits)
             {
-                Rdd36Idct12.Put(block, fast, 11);
                 Rdd36Idct12.PutReference(block, reference, 11);
             }
             else
             {
-                Rdd36Idct.Put(block, fast, 11);
                 Rdd36Idct.PutReference(block, reference, 11);
             }
 
-            Assert.True(reference.AsSpan().SequenceEqual(fast), $"Round {round}: the shortcuts differ from the reference.");
+            foreach (var (name, put) in Transforms(twelveBits))
+            {
+                Array.Fill(fast, (ushort)0xFFFF);
+                put(block, fast, 11);
+                Assert.True(reference.AsSpan().SequenceEqual(fast), $"Round {round}: {name} differs from the reference.");
+            }
         }
 
         // A stride of 11: the three samples between rows were left alone.
@@ -288,6 +290,57 @@ public class Rdd36IdctTests
         {
             Assert.Equal([0xFFFF, 0xFFFF, 0xFFFF], fast[((y * 11) + 8)..((y + 1) * 11)]);
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void EveryFlatBlockIsTheReferences(bool twelveBits)
+    {
+        // A block with only its first coefficient has a path of its own in each transform.
+        var block = new short[64];
+        var fast = new ushort[64];
+        var reference = new ushort[64];
+        var transforms = Transforms(twelveBits);
+        for (int first = short.MinValue; first <= short.MaxValue; first++)
+        {
+            block[0] = (short)first;
+            if (twelveBits)
+            {
+                Rdd36Idct12.PutReference(block, reference, 8);
+            }
+            else
+            {
+                Rdd36Idct.PutReference(block, reference, 8);
+            }
+
+            foreach (var (name, put) in transforms)
+            {
+                put(block, fast, 8);
+                Assert.True(reference.AsSpan().SequenceEqual(fast), $"{name} of {first} differs from the reference.");
+            }
+        }
+    }
+
+    private delegate void Transform(ReadOnlySpan<short> block, Span<ushort> dest, int stride);
+
+    /// <summary>The scalar transform and the vector ones this machine can run.</summary>
+    private static List<(string Name, Transform Put)> Transforms(bool twelveBits)
+    {
+        List<(string, Transform)> transforms = [("PutScalar", twelveBits ? Rdd36Idct12.PutScalar : Rdd36Idct.PutScalar)];
+#if !UNITY_BUILD
+        if (System.Runtime.Intrinsics.Vector128.IsHardwareAccelerated)
+        {
+            transforms.Add(("Put128", twelveBits ? Rdd36IdctVector.Put128<Rdd36Idct12.Vectors> : Rdd36IdctVector.Put128<Rdd36Idct.Vectors>));
+        }
+
+        if (System.Runtime.Intrinsics.X86.Avx2.IsSupported)
+        {
+            transforms.Add(("Put256", twelveBits ? Rdd36IdctVector.Put256<Rdd36Idct12.Vectors> : Rdd36IdctVector.Put256<Rdd36Idct.Vectors>));
+        }
+
+#endif
+        return transforms;
     }
 
     [Fact]

@@ -16,7 +16,7 @@ planes; HE-AAC with parametric stereo.
 
 What it is not: FFmpeg's speed on one thread. In the steady state (Benchmarking, GitHub's runners) MJPEG is about
 FFmpeg's time (0.9 to 1.25), AAC LC under it in stereo (0.5 to 0.6), HE-AAC 1.2 to 1.9 times and H.264 1.4 to 3 times
-it; FFmpeg's inner loops are hand-written assembly. H.264 decodes on several threads if asked (`Threads`).
+it; FFmpeg's inner loops are hand-written assembly. H.264 and RDD 36 decode on several threads if asked (`Threads`).
 
 In a browser (WebAssembly, below): the same output, on one thread, about 1.3 to 2.5 times the native time compiled
 ahead of time. For mainstream 8-bit 4:2:0 H.264 and AAC LC a browser's own decoder (WebCodecs, often hardware) will be
@@ -41,7 +41,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Mp3` | `Mp3Decoder`: MPEG audio Layer III at every MPEG-1, MPEG-2 and MPEG-2.5 rate (mono to joint stereo, the bit reservoir), within 2e-6 of FFmpeg's float output |
 | `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus in all three modes, CELT, SILK and hybrid (RFC 6716, from its prose and its normative reference code), the RFC's twelve test vectors' final ranges and output (SILK's bit-exact), and within one 16-bit step of libopus |
 | `src/Shared` | Source files linked into several codec projects (the VLC decoder, powers and cosines with the same bits on every runtime) |
-| `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading and HE-AAC's channels) |
+| `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading, RDD 36's rows and HE-AAC's channels) |
 | `tools/ManagedCodecs.Godot` | A Godot 4 (.NET) node that plays a video into an `ImageTexture` and an `AudioStreamGenerator` with `ManagedCodecs.Playback`, as an addon (`addons/managedcodecs/`, a global class) to copy into a game; CI builds it with the Godot .NET SDK, Godot has not run it |
 | `src/ManagedCodecs.Avalonia` | `LiveView`: a `LivePlayer`'s newest frame in an Avalonia control, laid out as an `Image`; the `ManagedCodecs.Avalonia` package (see Live cameras) |
 | `src/ManagedCodecs.Wpf` | `LiveView`: the same in WPF (net10.0-windows); the `ManagedCodecs.Wpf` package, built and packed on Linux, drawn on Windows by `windows.yml` |
@@ -97,7 +97,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   a trademark of Apple Inc.; this is an independent implementation, written from the published RDD 36 document, not
   certified or endorsed by Apple). 4:2:2 to 10 bits and 4:4:4 to 12, an alpha channel as a fourth plane, progressive and interlaced, from MOV (all six sample entries) and MXF (SMPTE RDD 44's mapping);
   bit-exact with FFmpeg on streams from FFmpeg's two encoders and rewritten ones (no Apple-encoded file among them,
-  docs/conformance.md). Alpha beside 4:2:2, which no encoder at hand writes, is refused.
+  docs/conformance.md). Alpha beside 4:2:2, which no encoder at hand writes, is refused. Vector transforms (AVX2 and
+  `Vector128`), and a frame's rows on several threads (`Threads`).
 - **H.264**: Constrained Baseline to High 4:4:4 Predictive. CAVLC and CABAC; I, P and B pictures; weighted
   prediction, the 8x8 transform, scaling matrices; MBAFF frames and field pictures; monochrome, 4:2:0, 4:2:2 and
   4:4:4, also as separate colour planes (progressive and interlaced); 8, 9, 10, 12 and 14 bits; lossless. Bit-exact on
@@ -165,7 +166,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
 
 - AAC: SBR's speed (5.1 HE-AAC at about 0.38 ms a frame on GitHub's ARM64 runner once the JIT has warmed up, about
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
-- RDD 36: speed (one thread, no vector path yet); frames from Apple's encoders, and MXF files from writers other than
+- RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
@@ -383,6 +384,17 @@ once, on the thread pool; the samples are the same as with one thread (`ThreadsG
 VM, `heaac-5.1.mp4` took 305 µs a frame against 403 with one thread (about 1.3 times as fast; medians of 12 interleaved
 `mcdec --threads N` runs, last loop); stereo no faster: a channel's 70 µs of work is little more than handing it over.
 AAC LC and parametric stereo decode on the calling thread either way.
+
+`new Rdd36Decoder(video) { Threads = 4 }` decodes a frame's macroblock rows on up to four threads, the calling one among
+them: the samples are the same, and each packet still gives its frame before `Decode` returns. On a 4-core cloud VM (Xeon
+at 2.3 GHz, AVX2), ms a 1080p frame, medians of 5 interleaved runs (`mcdec`'s last loop, which leaves .NET's startup out,
+against FFmpeg 6.1's whole run with slice threads):
+
+| | 1 thread | FFmpeg | 4 threads | FFmpeg |
+|---|---|---|---|---|
+| 4:2:2, the HQ profile | 14.1 | 18.2 | 5.4 | 4.8 |
+| 4:2:2, the proxy profile | 5.9 | 5.5 | 2.5 | 1.6 |
+| 4:4:4 with 16-bit alpha | 30.2 | 53.2 | 11.5 | 13.7 |
 
 An edit list can also leave packets out, repeat them, or need some decoded only to be able to decode others: the MP4
 demuxer gives every packet FFmpeg's does, those to be decoded and not shown marked `Packet.Discard` (the frames from
@@ -723,7 +735,8 @@ The samples: MJPEG `testsrc-420.avi`, `testsrc-444.avi` and `noise-q1.avi`; H.26
 AAC `aac-stereo-48k.mp4` and `aac-5.1.mp4`, HE-AAC `heaac/heaac-5.1.mp4` and `heaac/heaacv2-stereo.mp4`, MP3
 `mp3-joint.mp4` (added after that run: on a 4-core cloud VM, 1.20 whole process and 0.82 steady), Opus
 `opus-celt-stereo.webm`, `opus-hybrid-fb.webm`, `opus-silk-wb-stereo.webm` and `opus-silk-nb.webm` (added later still,
-against FFmpeg's own Opus decoder, its default; libopus itself is timed in docs/conformance.md, Opus). On GitHub's
+against FFmpeg's own Opus decoder, its default; libopus itself is timed in docs/conformance.md, Opus), RDD 36
+`rdd36-ks-720p.mov` and `rdd36-ks-4444-alpha16.mov` (the latest; no runner has timed them yet). On GitHub's
 4-core runners (the benchmark run of 2026-10-30 at 0.4.0, x64 on a Xeon Platinum 8370C; FFmpeg 6.1.1), each sample
 comes out two ways: mcdec's whole process over FFmpeg's, .NET's startup and JIT included, and its last loop alone
 (steady state, what a long file costs a frame) over FFmpeg's, whose startup is a few percent. The short samples'

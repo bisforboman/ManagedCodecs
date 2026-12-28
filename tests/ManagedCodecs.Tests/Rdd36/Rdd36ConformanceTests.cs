@@ -26,6 +26,11 @@ public class Rdd36ConformanceTests
     [MemberData(nameof(Samples))]
     public void MatchesFfmpegWithDisposedFrames(string sampleName) => CompareWithFfmpeg(sampleName, dispose: true);
 
+    /// <summary>The same with several threads, each frame's rows decoded in no order.</summary>
+    [Theory]
+    [MemberData(nameof(Samples))]
+    public void MatchesFfmpegWithThreads(string sampleName) => CompareWithFfmpeg(sampleName, dispose: true, threads: 4);
+
     [Fact]
     public void TheSamplesAreThere()
     {
@@ -60,7 +65,7 @@ public class Rdd36ConformanceTests
         Assert.Equal((ColorPrimaries.Smpte170M, ColorTransfer.Unspecified, ColorMatrix.Smpte170M), (alone.ColorPrimaries, alone.ColorTransfer, alone.ColorMatrix));
     }
 
-    private static void CompareWithFfmpeg(string sampleName, bool dispose)
+    private static void CompareWithFfmpeg(string sampleName, bool dispose, int threads = 1)
     {
         var lines = File.ReadAllLines(TestSamples.ReferenceOf(sampleName, ".framemd5"));
         var expected = FrameMd5.Parse(lines).Where(e => e.StreamIndex == 0).ToList(); // the reference maps the video alone
@@ -68,7 +73,7 @@ public class Rdd36ConformanceTests
 
         using var demuxer = Demuxer.Open(TestSamples.PathOf(sampleName));
         var video = demuxer.Video!;
-        var decoder = new Rdd36Decoder(video);
+        var decoder = new Rdd36Decoder(video) { Threads = threads };
         var types = PictureTypes.Read(sampleName);
         var interlacing = Interlacings.Read(sampleName);
 

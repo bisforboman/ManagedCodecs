@@ -119,12 +119,13 @@ def ffmpeg(path, loops, count, threads=1):
     return rtime(output) * 1e6 / (count * loops)
 
 
-def joined(path, loops, work, times=20):
-    """The sample 20 times over in one file, for threads: mcdec opens the file and a decoder anew each loop, and a few
-    frames would time how threads start, where FFmpeg's -stream_loop keeps its decoder."""
+def joined(path, loops, work):
+    """The sample as many times over in one file as it has loops, 20 at least, for threads: mcdec opens the file and a
+    decoder anew each loop, and a few frames would time how threads start, where FFmpeg's -stream_loop keeps its decoder.
+    1000 frames of HE-AAC in 5 loops were too few: a last loop took 92 to 124 us a frame, one of 2500 always 91 or 92."""
     output = os.path.join(work, os.path.basename(path))
-    run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-stream_loop", str(times - 1), "-i", path, "-map", "0", "-c", "copy", output])
-    return output, max(4, loops // times)
+    run(["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-stream_loop", str(max(20, loops) - 1), "-i", path, "-map", "0", "-c", "copy", output])
+    return output, 4
 
 
 def interleaved(runs, first, second):

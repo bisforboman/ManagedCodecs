@@ -382,6 +382,7 @@ ManagedCodecs.PixelFormat.Yuv444P10 = 6 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P12 = 15 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P14 = 19 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P9 = 11 -> ManagedCodecs.PixelFormat
+ManagedCodecs.PixelFormat.Yuva444P12 = 22 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormatExtensions
 ManagedCodecs.Playback.AudioChunk
 ManagedCodecs.Playback.AudioChunk.CaptureTime.get -> System.DateTime?
@@ -552,6 +553,16 @@ ManagedCodecs.Rational.Numerator.init -> void
 ManagedCodecs.Rational.Rational() -> void
 ManagedCodecs.Rational.Rational(int Numerator, int Denominator) -> void
 ManagedCodecs.Rational.ToDouble() -> double
+ManagedCodecs.Rdd36.Rdd36Decoder
+ManagedCodecs.Rdd36.Rdd36Decoder.Decode(ManagedCodecs.Packet packet) -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Rdd36.Rdd36Decoder.Decode(System.ReadOnlySpan<byte> packet) -> ManagedCodecs.VideoFrame!
+ManagedCodecs.Rdd36.Rdd36Decoder.DecodeAsync(ManagedCodecs.Packet packet, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Rdd36.Rdd36Decoder.Flush() -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Rdd36.Rdd36Decoder.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Rdd36.Rdd36Decoder.Rdd36Decoder() -> void
+ManagedCodecs.Rdd36.Rdd36Decoder.Rdd36Decoder(ManagedCodecs.VideoStreamInfo! stream) -> void
+ManagedCodecs.Rdd36.Rdd36Decoder.Threads.get -> int
+ManagedCodecs.Rdd36.Rdd36Decoder.Threads.init -> void
 ManagedCodecs.Thumbnails.AudioInfo
 ManagedCodecs.Thumbnails.AudioInfo.<Clone>$() -> ManagedCodecs.Thumbnails.AudioInfo!
 ManagedCodecs.Thumbnails.AudioInfo.AudioInfo(string! Codec, int SampleRate, int Channels) -> void
@@ -712,6 +723,7 @@ const ManagedCodecs.CodecIds.PcmS24Le = "PCM_S24LE" -> string!
 const ManagedCodecs.CodecIds.PcmS32Be = "PCM_S32BE" -> string!
 const ManagedCodecs.CodecIds.PcmS32Le = "PCM_S32LE" -> string!
 const ManagedCodecs.CodecIds.PcmU8 = "PCM_U8" -> string!
+const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
 override ManagedCodecs.AudioStreamInfo.Equals(object? obj) -> bool
 override ManagedCodecs.AudioStreamInfo.GetHashCode() -> int
 override ManagedCodecs.AudioStreamInfo.ToString() -> string!

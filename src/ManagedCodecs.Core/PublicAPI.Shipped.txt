@@ -236,6 +236,7 @@ ManagedCodecs.PixelFormat.Yuv444P10 = 6 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P12 = 15 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P14 = 19 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormat.Yuv444P9 = 11 -> ManagedCodecs.PixelFormat
+ManagedCodecs.PixelFormat.Yuva444P12 = 22 -> ManagedCodecs.PixelFormat
 ManagedCodecs.PixelFormatExtensions
 ManagedCodecs.Rational
 ManagedCodecs.Rational.Deconstruct(out int Numerator, out int Denominator) -> void
@@ -342,6 +343,7 @@ const ManagedCodecs.CodecIds.PcmS24Le = "PCM_S24LE" -> string!
 const ManagedCodecs.CodecIds.PcmS32Be = "PCM_S32BE" -> string!
 const ManagedCodecs.CodecIds.PcmS32Le = "PCM_S32LE" -> string!
 const ManagedCodecs.CodecIds.PcmU8 = "PCM_U8" -> string!
+const ManagedCodecs.CodecIds.Rdd36 = "RDD36" -> string!
 override ManagedCodecs.AudioStreamInfo.Equals(object? obj) -> bool
 override ManagedCodecs.AudioStreamInfo.GetHashCode() -> int
 override ManagedCodecs.AudioStreamInfo.ToString() -> string!

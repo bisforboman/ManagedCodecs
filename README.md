@@ -380,9 +380,13 @@ edit list, so encoder priming is dropped, and the Matroska demuxer both from a b
 padding of its last frame), so the output matches FFmpeg's default (`Decode(packet.Data.Span)` gives all 1024).
 
 `new AacDecoder(audio) { Threads = 4 }` puts up to four channels of an HE-AAC frame through the filterbank and SBR at
-once, on the thread pool; the samples are the same as with one thread (`ThreadsGiveTheSameSamples`). On a 4-core cloud
-VM, `heaac-5.1.mp4` took 305 µs a frame against 403 with one thread (about 1.3 times as fast; medians of 12 interleaved
-`mcdec --threads N` runs, last loop); stereo no faster: a channel's 70 µs of work is little more than handing it over.
+once, the calling thread among those that do it and no more of them than processors; the samples are the same as with one thread
+(`ThreadsGiveTheSameSamples`). On a 4-core cloud VM, `heaac-5.1.mp4`, 50 times over in one file, took 91 µs a frame against 192 with one
+thread, and `heaac-stereo-44k.mp4` 52 with 2 threads against 75 (medians of 12 interleaved `mcdec --threads N` runs, last
+loop); on GitHub's runners 4 threads were 2.3 times as fast as one for 5.1 and 1.7 for stereo on ARM64, 1.5 and 1.5 on x64, whose 4
+processors are 2 cores. Waking a thread takes about as long as a channel's work, so while frames come one right after the other the decoder's threads look
+out for the next for up to 0.2 ms before they sleep: decoding a file as fast as it goes, 5.1 takes 1.9 times the processor
+time of one thread. At the pace of playback they sleep at once. They end after 0.2 seconds without a frame.
 AAC LC and parametric stereo decode on the calling thread either way.
 
 `new Rdd36Decoder(video) { Threads = 4 }` decodes a frame's macroblock rows on up to four threads, the calling one among
@@ -738,7 +742,7 @@ The samples: MJPEG `testsrc-420.avi`, `testsrc-444.avi` and `noise-q1.avi`; H.26
 `h264-bench-720p.mp4`, `h264-main-p-refs.mp4` (CABAC), `h264-b-pyramid.mp4`, `h264-wp-default.mp4` and
 `h264-high-default.mp4` (libx264's Main and High defaults), `h264-high-b.mp4`, `h264-10bit-b.mp4`,
 `h264-high-motion.mp4`, `h264-10bit-motion.mp4`, `h264-mbaff-default.mp4` and `jm/jm-paff-b.mp4` (field pictures);
-AAC `aac-stereo-48k.mp4` and `aac-5.1.mp4`, HE-AAC `heaac/heaac-5.1.mp4` and `heaac/heaacv2-stereo.mp4`, MP3
+AAC `aac-stereo-48k.mp4` and `aac-5.1.mp4`, HE-AAC `heaac/heaac-5.1.mp4`, `heaac/heaac-stereo-44k.mp4` and `heaac/heaacv2-stereo.mp4`, MP3
 `mp3-joint.mp4` (added after that run: on a 4-core cloud VM, 1.20 whole process and 0.82 steady), Opus
 `opus-celt-stereo.webm`, `opus-hybrid-fb.webm`, `opus-silk-wb-stereo.webm` and `opus-silk-nb.webm` (added later still,
 against FFmpeg's own Opus decoder, its default; libopus itself is timed in docs/conformance.md, Opus), RDD 36

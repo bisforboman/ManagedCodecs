@@ -651,8 +651,8 @@ levels of any size), cut short and damaged ones and random bytes with the table-
 syntax, which must give the same blocks or the same refusal; `Rdd36IdctTests` has the scalar, 128-bit and AVX2
 transforms give the reference's samples on random blocks and every flat one. Every sample is decoded with 4 threads too,
 and every truncated and changed frame above with 3, to the same frame or the same exception, the uppermost damaged row's.
-`Rdd36RowThreadsTests` has the threads themselves run thousands of short pieces of work, none of it left or begun when
-`Run` returns, end without work and start again.
+`WorkerThreadsTests` has the threads themselves (`AacDecoder`'s too) run thousands of short pieces of work, none of it left or
+begun when `Run` returns, end without work and start again.
 
 Where the frames' properties are not FFmpeg's: a frame header's colour code 0, which RDD 36 calls unknown (Tables 5
 and 6) and FFmpeg shows as H.273's "reserved": the decoder takes the container's then, as for 2 (prores_aw writes 0

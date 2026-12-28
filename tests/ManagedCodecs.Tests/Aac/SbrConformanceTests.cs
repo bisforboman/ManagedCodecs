@@ -192,4 +192,22 @@ public class SbrConformanceTests
             (s1.SbrChirpBands, s1.SbrTransientEnvelopes, s1.SbrSmoothedEnvelopes, s1.SbrSinusoids, s1.SbrLimitedGains, s1.SbrFrames),
             (s4.SbrChirpBands, s4.SbrTransientEnvelopes, s4.SbrSmoothedEnvelopes, s4.SbrSinusoids, s4.SbrLimitedGains, s4.SbrFrames));
     }
+
+    /// <summary>
+    /// The decoder has no Flush to end its threads with: they end by themselves soon after its last frame, and are no more
+    /// than the channels, or the processors, have work for.
+    /// </summary>
+    [Fact]
+    public void ThreadsEndSoonAfterTheLastFrame()
+    {
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("heaac-stereo-44k.mp4"));
+        var decoder = new AacDecoder(demuxer.Audio!) { Threads = 8 };
+        foreach (var packet in demuxer.ReadPackets())
+        {
+            decoder.Decode(packet);
+            Assert.InRange(decoder.LiveThreads, 0, Math.Min(2, Environment.ProcessorCount) - 1);
+        }
+
+        Assert.True(SpinWait.SpinUntil(() => decoder.LiveThreads == 0, TimeSpan.FromSeconds(1.5)), "The threads did not end.");
+    }
 }

@@ -27,7 +27,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     // One for the calling thread, and with Threads above 1 as many more as have been needed at once.
     private readonly ConcurrentBag<Rdd36SliceDecoder> _sliceDecoders = [];
     private readonly int _threads = 1;
-    private Rdd36RowThreads? _rowThreads;
+    private WorkerThreads? _rowThreads;
 
     /// <summary>A decoder that knows nothing of the container: colour properties a frame's header leaves unspecified stay so.</summary>
     public Rdd36Decoder()
@@ -230,7 +230,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
         }
 
         var offsets = picture.RowOffsets(data);
-        _rowThreads ??= new Rdd36RowThreads();
+        _rowThreads ??= new WorkerThreads("RDD 36 rows", TimeSpan.FromSeconds(2));
         int next = -1;
         object failure = new();
         int failedRow = int.MaxValue;

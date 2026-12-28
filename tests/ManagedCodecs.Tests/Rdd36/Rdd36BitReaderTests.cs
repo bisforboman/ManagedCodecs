@@ -180,6 +180,81 @@ public class Rdd36BitReaderTests
         Assert.Equal((1 << 30) - 1 + 12345, new Rdd36BitReader(bits.ToArray()).ReadCode(Rdd36Codebook.ExpGolomb(0)));
     }
 
+    [Fact]
+    public void WindowIsTheNextBitsAndZerosAfterTheEnd()
+    {
+        var random = new Random(36);
+        for (int length = 0; length <= 24; length++)
+        {
+            byte[] data = new byte[length];
+            random.NextBytes(data);
+            for (int position = 0; position <= length * 8; position++)
+            {
+                ulong expected = 0;
+                for (int bit = position; bit < position + 64; bit++)
+                {
+                    expected = (expected << 1) | (bit < length * 8 ? (uint)(data[bit / 8] >> (7 - (bit % 8))) & 1 : 0);
+                }
+
+                Assert.Equal(expected, new Rdd36BitReader(data) { Position = position }.Peek64());
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(8, 3)]
+    [InlineData(16, 6)]
+    public void ReadsADifferenceAndItsRunAsOneAfterTheOther(int alphaBits, int magnitudeBits)
+    {
+        var random = new Random(alphaBits);
+        int damaged = 0;
+        for (int round = 0; round < 20_000; round++)
+        {
+            byte[] data = new byte[random.Next(1, 14)];
+            random.NextBytes(data);
+            if (round % 2 == 0)
+            {
+                // Sparse bits, for the longest runs' five zeros.
+                for (int i = 0; i < data.Length; i++)
+                {
+                    data[i] &= (byte)(random.Next(256) & random.Next(256));
+                }
+            }
+
+            int position = random.Next(data.Length * 8);
+            var expected = Read(data, position, alphaBits, magnitudeBits, together: false);
+            Assert.Equal(expected, Read(data, position, alphaBits, magnitudeBits, together: true));
+            damaged += expected is null ? 1 : 0;
+        }
+
+        Assert.InRange(damaged, 1000, 19_000);
+
+        static (int Difference, int Run, long Position)? Read(byte[] data, int position, int alphaBits, int magnitudeBits, bool together)
+        {
+            var reader = new Rdd36BitReader(data) { Position = position };
+            try
+            {
+                int run;
+                int difference;
+                if (together)
+                {
+                    difference = reader.ReadAlpha(alphaBits, magnitudeBits, out run);
+                }
+                else
+                {
+                    difference = reader.ReadAlphaDifference(alphaBits, magnitudeBits);
+                    run = reader.ReadAlphaRun();
+                }
+
+                return (difference, run, reader.Position);
+            }
+            catch (InvalidDataException)
+            {
+                return null;
+            }
+        }
+    }
+
     private static int ReadAfter(int bitsRead, byte[] data, Rdd36Codebook book)
     {
         var reader = new Rdd36BitReader(data);

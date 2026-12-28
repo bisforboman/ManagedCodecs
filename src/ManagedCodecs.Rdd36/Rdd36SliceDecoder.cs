@@ -151,15 +151,29 @@ internal sealed class Rdd36SliceDecoder
             {
                 if (run == 0)
                 {
-                    alpha = (alpha + reader.ReadAlphaDifference(alphaBits, magnitudeBits)) & mask;
+                    if (row == rows - 1 && column == sliceWidth - 1)
+                    {
+                        // FFmpeg's encoders leave out the run of a slice's last value if it is one, whose code no other can be.
+                        alpha += reader.ReadAlphaDifference(alphaBits, magnitudeBits);
+                        run = reader.OnlyPaddingLeft ? 1 : reader.ReadAlphaRun();
+                    }
+                    else
+                    {
+                        alpha += reader.ReadAlpha(alphaBits, magnitudeBits, out run);
+                    }
 
-                    // FFmpeg's encoders leave out the run of a slice's last value if it is one, whose code no other can be.
-                    bool isLast = row == rows - 1 && column == sliceWidth - 1;
-                    run = isLast && reader.OnlyPaddingLeft ? 1 : reader.ReadAlphaRun();
+                    alpha &= mask;
 
                     // To 12 bits as FFmpeg does (measured), which is within one of 7.5.2's rounding and has its ends: 8 bits
                     // repeated, 16 cut.
                     sample = (ushort)(eightBits ? (alpha << 4) | (alpha >> 4) : alpha >> 4);
+                }
+
+                if (run == 1 && column < line.Length)
+                {
+                    line[column++] = sample;
+                    run = 0;
+                    continue;
                 }
 
                 int count = Math.Min(run, sliceWidth - column);

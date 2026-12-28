@@ -27,6 +27,8 @@ run time.
 - `Rdd36Decoder.Threads`: 4 threads decode 3.6 to 4.1 times as fast as one, from 2.2 to 2.8 times. The threads are the
   decoder's own instead of the thread pool's, and end at `Flush` or after two seconds without a frame. A damaged frame throws the same
   exception, message included, as on one thread.
+- `Rdd36Decoder` decodes small slices and alpha faster on one thread: 5 to 7% less time for HQ, about 15% for proxy, and 27% for
+  a 320x240 picture with 16-bit alpha, on x64 and ARM64.
 
 ## 0.21.0 – 2026-12-28
 

@@ -388,17 +388,17 @@ AAC LC and parametric stereo decode on the calling thread either way.
 `new Rdd36Decoder(video) { Threads = 4 }` decodes a frame's macroblock rows on up to four threads, the calling one among
 them: the samples are the same, and each packet still gives its frame before `Decode` returns. The other threads are the
 decoder's own, and end at `Flush` or after two seconds without a frame. On a 4-core cloud VM (Xeon
-at 2.3 GHz, AVX2), ms a 1080p frame, medians of 5 interleaved runs (`mcdec`'s last loop, which leaves .NET's startup out,
+at 2.3 GHz, AVX2), ms a 1080p frame, medians of 9 interleaved runs (`mcdec`'s last loop, which leaves .NET's startup out,
 against FFmpeg 6.1's whole run with slice threads):
 
 | | 1 thread | FFmpeg | 4 threads | FFmpeg |
 |---|---|---|---|---|
-| 4:2:2, the HQ profile | 14.4 | 18.3 | 3.9 | 4.9 |
-| 4:2:2, the proxy profile | 6.4 | 5.7 | 1.7 | 1.7 |
-| 4:4:4 with 16-bit alpha | 30.2 | 52.8 | 7.8 | 13.7 |
+| 4:2:2, the HQ profile | 13.8 | 19.8 | 4.1 | 5.5 |
+| 4:2:2, the proxy profile | 5.6 | 6.0 | 1.7 | 1.9 |
+| 4:4:4 with 16-bit alpha | 30.3 | 56.9 | 8.5 | 15.3 |
 
-On GitHub's ARM64 runner (4 cores; `compare.yml`, medians of 7), `rdd36-ks-720p.mov` took 0.66 of FFmpeg's time on one thread and
-0.67 on four, `rdd36-ks-4444-alpha16.mov` (320x240) 1.15 and 0.93.
+On GitHub's ARM64 runner (4 cores; `compare.yml`, medians of 7), `rdd36-ks-720p.mov` took 0.63 of FFmpeg's time on one thread and
+0.62 on four, `rdd36-ks-4444-alpha16.mov` (320x240) 0.83 and 0.80.
 
 An edit list can also leave packets out, repeat them, or need some decoded only to be able to decode others: the MP4
 demuxer gives every packet FFmpeg's does, those to be decoded and not shown marked `Packet.Discard` (the frames from

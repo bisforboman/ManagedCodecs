@@ -795,6 +795,8 @@ conversion to RGBA was up to 87 levels from the definition and from its own 8-bi
 194 levels apart at an edge): those two samples, the container crops, have no FFmpeg reference, and the odd sizes are
 checked against the definition only. So does 4:1:1 and 4:4:0 at any size (mjpeg-411, mjpeg-440 and mjpeg-440-2x2,
 6 levels apart at the first pixel that differed), likewise checked against the definition only.
+On ARM64 so does 4:2:2 at a width that is no multiple of 16 (the 330 wide RDD 36 samples), which has its FFmpeg
+reference on x64 only: the fast path there is NEON code that doesn't take the width.
 
 `VideoThumbnail.Create` is checked end to end against the same FFmpeg chain and band: at `At` zero on every sample
 whose pixels are square (FFmpeg's chain scales the coded size, `Create` the size as shown; but not

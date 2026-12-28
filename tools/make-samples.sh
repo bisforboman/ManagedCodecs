@@ -1397,12 +1397,16 @@ done
 #   chroma sample as RgbaConverter does, for its general one, which interpolates chroma (up to 194 levels apart at a
 #   colour edge). RgbaImageTests checks odd sizes against the definition instead, and 4:1:1 and 4:4:0 (mjpeg-411,
 #   mjpeg-440*), which take the general path at any size (6 levels from ours at the first pixel that differed).
+# - On ARM64, not 4:2:2 at a width that isn't a multiple of 16 (the 330 wide RDD 36 samples): FFmpeg's nearest-chroma
+#   path for 4:2:2 is vector code only, NEON's doesn't take that width, and its C code interpolates (on x64,
+#   -cpuflags 0 gives the same pixels as ARM64). x64's reference stays.
 for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf; do
   case $f in samples/jm-planes*) continue ;; esac
   IFS=, read -r codec width height pix <<< \
     "$(ffprobe -v error -select_streams v:0 -of csv=p=0 -show_entries stream=codec_name,width,height,pix_fmt "$f")"
   case $codec:$f in h264:*.mxf | mjpeg:*.mxf) continue ;; h264:* | mjpeg:* | prores:*) ;; *) continue ;; esac
   if (( width % 2 || height % 2 )); then continue; fi
+  case $(uname -m):$pix in aarch64:yuv*422p* | arm64:yuv*422p*) if (( width % 16 )); then continue; fi ;; esac
   case $pix in yuvj411p | yuvj440p) continue ;; esac
   case $pix in yuv4[24][024]p[0-9]*) eight="format=${pix:0:7}," ;; gray[0-9]*) eight="format=gray," ;; yuva444p*) eight="format=yuv444p," ;; *) eight="" ;; esac
   ff -idct simple -i "$f" -map 0:v:0 -frames:v 1 \

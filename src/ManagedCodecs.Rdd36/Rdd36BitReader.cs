@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Numerics;
+using System.Runtime.CompilerServices;
 
 namespace ManagedCodecs.Rdd36;
 
@@ -16,6 +17,9 @@ internal ref struct Rdd36BitReader
 
     private readonly ReadOnlySpan<byte> _data;
     private readonly long _lengthInBits;
+
+    // The data's last 64 bits, or all of it if it has fewer, the last in the lowest bit.
+    private readonly ulong _last;
     private long _position;
 
     public Rdd36BitReader(ReadOnlySpan<byte> data)
@@ -23,6 +27,17 @@ internal ref struct Rdd36BitReader
         _data = data;
         _lengthInBits = (long)data.Length * 8;
         _position = 0;
+        if (data.Length >= 8)
+        {
+            _last = BinaryPrimitives.ReadUInt64BigEndian(data[^8..]);
+        }
+        else
+        {
+            foreach (byte value in data)
+            {
+                _last = (_last << 8) | value;
+            }
+        }
     }
 
     /// <summary>The next bit's place in the data, within it or at its end.</summary>
@@ -114,6 +129,49 @@ internal ref struct Rdd36BitReader
         return (int)(window >> 48) + 1;
     }
 
+    /// <summary><see cref="ReadAlphaDifference"/> and the <see cref="ReadAlphaRun"/> after it from one window: 33 bits together at most.</summary>
+    /// <exception cref="InvalidDataException">The codewords run past the data's end.</exception>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public int ReadAlpha(int alphaBits, int magnitudeBits, out int run)
+    {
+        ulong window = Peek64();
+        int length;
+        int difference;
+        if ((long)window < 0)
+        {
+            length = 1 + alphaBits;
+            difference = (int)((window << 1) >> (64 - alphaBits));
+        }
+        else
+        {
+            // The sign, the last bit, as 0 or -1.
+            length = magnitudeBits + 2;
+            int sign = -(int)((window >> (62 - magnitudeBits)) & 1);
+            difference = (((int)(window >> (63 - magnitudeBits)) + 1) ^ sign) - sign;
+        }
+
+        window <<= length;
+        int first = (int)(window >> 59);
+        if (first >= 16)
+        {
+            run = 1;
+            length++;
+        }
+        else if (first != 0)
+        {
+            run = first + 1;
+            length += 5;
+        }
+        else
+        {
+            run = (int)(window >> 48) + 1;
+            length += 16;
+        }
+
+        Skip(length);
+        return difference;
+    }
+
     /// <summary>Whether nothing but the padding to a whole byte is left: fewer than eight bits, all 0.</summary>
     public readonly bool OnlyPaddingLeft => _lengthInBits - _position < 8 && Peek64() == 0;
 
@@ -132,38 +190,31 @@ internal ref struct Rdd36BitReader
     /// </summary>
     public static int ToSigned(int symbol) => (symbol & 1) == 0 ? symbol >> 1 : -((symbol + 1) >> 1);
 
-    // The next 64 bits, most significant first, zeros after the data's end.
-    private readonly ulong Peek64()
+    /// <summary>The next 64 bits, most significant first, zeros after the data's end.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly ulong Peek64()
     {
-        int at = (int)(_position >> 3);
-        int shift = (int)(_position & 7);
-        ulong high;
-        uint next;
-        if (at + 9 <= _data.Length)
+        long left = _lengthInBits - _position;
+        if (left > 64)
         {
-            high = BinaryPrimitives.ReadUInt64BigEndian(_data.Slice(at));
-            next = _data[at + 8];
-        }
-        else
-        {
-            high = 0;
-            for (int i = 0; i < 8; i++)
-            {
-                high = (high << 8) | (at + i < _data.Length ? _data[at + i] : 0u);
-            }
-
-            next = 0;
+            // Nine bytes, which more than 64 bits always reach into.
+            int at = (int)(_position >> 3);
+            int shift = (int)(_position & 7);
+            return (BinaryPrimitives.ReadUInt64BigEndian(_data.Slice(at)) << shift) | ((uint)_data[at + 8] >> (8 - shift));
         }
 
-        return shift == 0 ? high : (high << shift) | (next >> (8 - shift));
+        return left == 0 ? 0 : _last << (int)(64 - left);
     }
 
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
     private void Skip(int bits)
     {
         _position += bits;
         if (_position > _lengthInBits)
         {
-            throw new InvalidDataException("A codeword runs past the end of its component's data.");
+            ThrowPastEnd();
         }
     }
+
+    private static void ThrowPastEnd() => throw new InvalidDataException("A codeword runs past the end of its component's data.");
 }

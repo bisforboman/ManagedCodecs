@@ -1130,7 +1130,7 @@ MUTATIONS = [
          find="int rows = Math.Min(16, height - y);\n        int alpha", replace="int rows = 16;\n        int alpha",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36SliceDecoder.cs",
-         find="magnitudeBits)) & mask;", replace="magnitudeBits));",
+         find="alpha &= mask;", replace="",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36SliceDecoder.cs",
          find="        if (run > (16 - rows) * sliceWidth)\n", replace="        if (false)\n",
@@ -1140,11 +1140,22 @@ MUTATIONS = [
          find="run > (16 - rows) * sliceWidth", replace="run != 0",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36SliceDecoder.cs",
-         find="isLast && reader.OnlyPaddingLeft ? 1 : reader", replace="reader",
+         find="reader.OnlyPaddingLeft ? 1 : reader", replace="reader",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36SliceDecoder.cs",
-         find="isLast && reader.OnlyPaddingLeft ?", replace="reader.OnlyPaddingLeft ?",
+         find="if (row == rows - 1 && column == sliceWidth - 1)", replace="if (true)",
          tests="FullyQualifiedName~Rdd36"),
+    # Single values are stored without a Fill, but not past the right edge; a window from nine bytes only where they all
+    # are, and from the data's last eight, or fewer, after that.
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36SliceDecoder.cs",
+         find="run == 1 && column < line.Length", replace="run == 1",
+         tests="FullyQualifiedName~Rdd36"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36BitReader.cs",
+         find="if (left > 64)", replace="if (left >= 64)",
+         tests="FullyQualifiedName~Rdd36BitReaderTests"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36BitReader.cs",
+         find="left == 0 ? 0 : _last", replace="_last",
+         tests="FullyQualifiedName~Rdd36BitReaderTests"),
     # Rules of the document only some streams reach: a DC difference negated after a negative one (Table 9's text),
     # the end of a component's data with up to 31 zero bits left (rdd36-rw-zero-bytes), colour codes 0 and 2 both
     # unknown (the container's then; rdd36-aw-colour), and the limited range of 7.5.1.

@@ -29,14 +29,23 @@ public class MediaPlayerTests
     // big-endian (A_PCM/INT/BIG) and 64-bit float (A_PCM/FLOAT/IEEE).
     public static TheoryData<string> PcmSamples() => ["mov-pcm-s24le.mp4", "mkv-pcm-s16be.mkv", "mkv-pcm-f64le.mkv", "mxf-h264-pcm.mxf", "mxf-h264-index.mxf"];
 
+    // SMPTE RDD 36 from MOV and MXF: 4:2:2, and 4:4:4 with alpha (left out: the pixels are opaque) beside PCM.
+    public static TheoryData<string, int> Rdd36Samples() => new() { { "rdd36-ks-pcm.mov", 5 }, { "rdd36-ks-hq.mov", 5 }, { "mxf-rdd36-4444-alpha.mxf", 5 }, { "mxf-rdd36-tff.mxf", 5 } };
+
+    [Theory]
+    [MemberData(nameof(Rdd36Samples))]
+    public void PlaysRdd36(string name, int atLeast) => Play(name, atLeast);
+
     [Theory]
     [MemberData(nameof(Samples))]
     [MemberData(nameof(AviAudioSamples))]
     [MemberData(nameof(PcmSamples))]
-    public void PlaysTheDecodersFramesAndAudio(string name)
+    public void PlaysTheDecodersFramesAndAudio(string name) => Play(name, 20);
+
+    private static void Play(string name, int atLeast)
     {
         var (frames, audio) = Expected(name, null);
-        Assert.True(frames.Count >= 20, "Too few frames to tell.");
+        Assert.True(frames.Count >= atLeast, "Too few frames to tell.");
 
         using var player = new MediaPlayer(TestSamples.PathOf(name));
         player.Start();
@@ -342,6 +351,25 @@ public class MediaPlayerTests
         Assert.InRange(shown + player.Statistics.DroppedFrames, 1, 49);
     }
 
+    [Fact]
+    public void ADamagedRdd36Frame_EndsTheFile()
+    {
+        // On the decoder's several threads: its own exception, not an AggregateException.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf("rdd36-ks-hq.mov"));
+        file.AsSpan(file.Length / 2, file.Length / 4).Clear();
+        using var player = new MediaPlayer(new MemoryStream(file, writable: false), new PlaybackOptions { DecoderThreads = 3 });
+        player.Start();
+        var watch = Stopwatch.StartNew();
+        while (!player.IsFinished)
+        {
+            Assert.True(watch.Elapsed < Patience, "The player did not finish.");
+            player.TakeFrame(TimeSpan.MaxValue);
+        }
+
+        Assert.IsType<InvalidDataException>(player.Error);
+        Assert.InRange(player.Statistics.ConvertedFrames, 1, 9);
+    }
+
     // Waits for the player to give something, taking (and keeping) its audio meanwhile so that the decoding goes on.
     private static T Wait<T>(MediaPlayer player, Func<T?> take, List<float> samples)
         where T : class
@@ -374,7 +402,12 @@ public class MediaPlayerTests
     {
         using var demuxer = Demuxer.Open(TestSamples.PathOf(name));
         var video = demuxer.Video!;
-        IVideoDecoder decoder = video.Codec == CodecIds.H264 ? new H264Decoder(video) : new MjpegDecoder(video);
+        IVideoDecoder decoder = video.Codec switch
+        {
+            CodecIds.H264 => new H264Decoder(video),
+            CodecIds.Rdd36 => new ManagedCodecs.Rdd36.Rdd36Decoder(video),
+            _ => new MjpegDecoder(video),
+        };
         IAudioDecoder? aac = demuxer.Audio switch
         {
             { Codec: CodecIds.Aac } audio => new AacDecoder(audio),

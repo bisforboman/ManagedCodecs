@@ -672,7 +672,8 @@ FFmpeg's encoders differ from the document's alpha syntax (5.3.3) in two ways, a
 16 rows of the last slices, and no run for a slice's last value if it is the only one of its run. A run beyond the
 sixteenth row, or one missing elsewhere, is refused; FFmpeg's decoder decodes those to something.
 
-Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Thumbnails and `MediaPlayer` take H.264 and MJPEG only.
+Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Thumbnails are checked against FFmpeg's scaler (below), and
+`MediaPlayerTests` plays RDD 36 from MOV and MXF against the decoder's own frames; both leave the alpha plane out.
 
 ## Real films
 
@@ -752,9 +753,9 @@ Decoding straight into the output frame: opt-in, `MjpegDecoder.ZeroCopy` (6% few
 
 ## MP4 demuxing
 
-`VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, Matroska, AVI and MXF sample with H.264 or MJPEG
-video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
-rotation, average frame rate and the audio stream's rate and channels. The duration is the streams' container
+`VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MJPEG or
+RDD 36 video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
+rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average) and the audio stream's rate and channels. The duration is the streams' container
 durations as FFmpeg reads them: MP4's edits' length, but no longer than the samples they take (JM's field-picture
 files edit to the last field's pts, their samples lasting half a frame), else the shorter of 'mdhd''s and the samples'
 (mp4-mdhd-duration: no edit list, the video's 'mdhd' shorter, the audio's longer), or the longer in a fragmented file
@@ -785,7 +786,7 @@ libx264rgb; the nearest chroma sample), scaled down by area and rotated.
 random samples and matrices), the scaling exactly against the overlap mean summed pixel by pixel, the rotation against
 the turned coordinates, and the three together against FFmpeg's first frame of every sample at 3/8 of its size as shown
 (make-samples.sh's name.thumb.rgba: `-vf format=rgba,scale=W:H:flags=area+accurate_rnd+full_chroma_int+full_chroma_inp`,
-autorotate on). FFmpeg comes out 0 to 3 levels below ours and at most 1 above (2 on ARM64, whose NEON code reduces
+autorotate on; an alpha plane dropped first, thumbnails being opaque). FFmpeg comes out 0 to 3 levels below ours and at most 1 above (2 on ARM64, whose NEON code reduces
 the deep samples to 8 bits rounding up more often): its fast YUV to RGB path rounds down
 (green most), and its area scaler is within one level of the exact mean once its flags keep RGB from going through YUV
 of its own (without them, 10 levels at colour edges). It is not the reference everywhere: from 9 to 14 bits its direct
@@ -794,11 +795,14 @@ conversion to RGBA was up to 87 levels from the definition and from its own 8-bi
 194 levels apart at an edge): those two samples, the container crops, have no FFmpeg reference, and the odd sizes are
 checked against the definition only. So does 4:1:1 and 4:4:0 at any size (mjpeg-411, mjpeg-440 and mjpeg-440-2x2,
 6 levels apart at the first pixel that differed), likewise checked against the definition only.
+On ARM64 so does 4:2:2 at a width that is no multiple of 16 (the 330 wide RDD 36 samples), which has its FFmpeg
+reference on x64 only: the fast path there is NEON code that doesn't take the width.
 
 `VideoThumbnail.Create` is checked end to end against the same FFmpeg chain and band: at `At` zero on every sample
-whose pixels are square (FFmpeg's chain scales the coded size, `Create` the size as shown), and at times into six
+whose pixels are square (FFmpeg's chain scales the coded size, `Create` the size as shown; but not
+rdd36-ks-4444-alpha-opaque, whose 3/8 is not quite its shape), and at times into seven
 (name.atNNNN.thumb.rgba, `ffmpeg -ss <t> -i`: between keyframes, on one, a fragmented file that starts late, past an
-empty edit, MJPEG, a fade-in). FFmpeg rescales the time into the stream's time base to the nearest unit and takes the
+empty edit, MJPEG, RDD 36, a fade-in). FFmpeg rescales the time into the stream's time base to the nearest unit and takes the
 first frame at or after that, which `Create` does too: where the time base is a frame's that is the frame nearest the
 time, not the next (testsrc-420.at610, a quarter frame past 600 ms in AVI's 1/25: the frame at 600; Sintel's trailer
 at 5.2208 s in 1/24, below: the frame at 5.2083). `SkipDark` is checked on

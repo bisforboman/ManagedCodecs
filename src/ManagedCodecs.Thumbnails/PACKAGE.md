@@ -27,13 +27,14 @@ thumbnail.SavePng(output); // or thumbnail.SaveJpeg(output, quality: 85), or thu
   converted by the frame's own matrix and range. Within 0 to 3 levels of FFmpeg's scaler on every sample tested.
 - **Untrusted input:** frames larger than `MaxPixels` (16,777,216 by default) are refused before decoding, a
   `CancellationToken` stops the work, and damaged streams decode on with concealment.
-- **What it reads:** MP4 (QuickTime, fragmented and edited files too) and AVI, with H.264 or MJPEG video. The probe decodes
+- **What it reads:** MP4 (QuickTime, fragmented and edited files too), Matroska, AVI and MXF, with H.264, MJPEG or SMPTE
+  RDD 36 video (its alpha left out). The probe decodes
   nothing; it reads the headers and sample tables only.
 - **As ffprobe reports them:** the duration is `format=duration`'s and the size, aspect ratio, rotation, frame rate
   and audio facts are ffprobe's, checked on every sample the library is tested with. The displayed size is the coded
   one stretched by the pixels' aspect ratio (wider for a ratio above 1, taller below it), then turned by the rotation.
 - **What it refuses:** a codec the library does not decode (HEVC, VP9, AV1, MPEG-4 Part 2) throws
-  `NotSupportedException`; a file without video, or one that isn't AVI or MP4 or is malformed, throws
+  `NotSupportedException`; a file without video, or one in no such container or malformed, throws
   `InvalidDataException`. AVI's audio is not read (`Audio` is null), so an AVI file lasts as long as its video.
 
 The [README](https://github.com/bisforboman/ManagedCodecs#readme) has the rest, and

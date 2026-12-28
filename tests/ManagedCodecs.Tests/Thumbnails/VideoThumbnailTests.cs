@@ -44,9 +44,9 @@ public class VideoThumbnailTests
     public void AtTheStartMatchesFfmpeg(string file)
     {
         var info = VideoProbe.Read(TestSamples.PathOf(file));
-        if (info.SampleAspectRatio != new Rational(1, 1))
+        if (info.SampleAspectRatio != new Rational(1, 1) || file == "rdd36-ks-4444-alpha-opaque.mov")
         {
-            return; // FFmpeg's reference scales the coded size, not the size as shown
+            return; // FFmpeg's reference scales the coded size, not the size as shown; and 320x250's 120x93 isn't its shape (RgbaImageTests compares it)
         }
 
         Compare(file, TestSamples.ReferenceOf(file, ".thumb.rgba"), TimeSpan.Zero, info);
@@ -58,7 +58,7 @@ public class VideoThumbnailTests
     {
         var match = AtReference.Match(reference);
         string stem = match.Groups[1].Value;
-        string file = new[] { ".mp4", ".mkv", ".avi" }.Select(extension => stem + extension).First(n => File.Exists(TestSamples.PathOf(n)) || n.EndsWith(".avi", StringComparison.Ordinal));
+        string file = new[] { ".mp4", ".mov", ".mkv", ".avi" }.Select(extension => stem + extension).First(n => File.Exists(TestSamples.PathOf(n)) || n.EndsWith(".avi", StringComparison.Ordinal));
         var at = TimeSpan.FromMilliseconds(int.Parse(match.Groups[2].Value, System.Globalization.CultureInfo.InvariantCulture));
         var info = VideoProbe.Read(TestSamples.PathOf(file));
         var thumbnail = Compare(file, TestSamples.PathOf(reference), at, info);
@@ -111,7 +111,7 @@ public class VideoThumbnailTests
             return;
         }
 
-        foreach (var file in new[] { "h264-bframes.mp4", "testsrc-420.avi" })
+        foreach (var file in new[] { "h264-bframes.mp4", "testsrc-420.avi", "rdd36-ks-hq.mov" })
         {
             var tooMany = new ThumbnailOptions { MaxPixels = (320 * 240) - 1 };
             Assert.Throws<NotSupportedException>(() => VideoThumbnail.Create(TestSamples.PathOf(file), tooMany));
@@ -144,6 +144,47 @@ public class VideoThumbnailTests
         Assert.Equal((320, 240), MjpegDecoder.ImageSize(packet.Data.Span));
         Assert.Null(MjpegDecoder.ImageSize([0xFF, 0xD8, 0xFF, 0xD9]));
         Assert.Throws<InvalidDataException>(() => MjpegDecoder.ImageSize([1, 2, 3]));
+    }
+
+    [Fact]
+    public void ReadsAnRdd36FramesSizeBeforeDecodingIt()
+    {
+        if (TestSamples.Directory is null)
+        {
+            return;
+        }
+
+        // The container's 320 x 240 is allowed; the first frame's own header says 20000 x 20000.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf("rdd36-ks-hq.mov"));
+        int frame = file.AsSpan().IndexOf("icpf"u8) - 4;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(frame + 16), 20000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(frame + 18), 20000);
+        var refused = Assert.Throws<NotSupportedException>(() => VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { At = TimeSpan.Zero }));
+        Assert.StartsWith("An RDD 36 frame in the video declares 20000x20000", refused.Message);
+    }
+
+    [Theory]
+    [InlineData("rdd36-ks-hq.mov", false)]
+    [InlineData("rdd36-ks-hq.mov", true)]
+    [InlineData("testsrc-420.avi", true)]
+    public void ADamagedPictureGivesWayToTheNext(string name, bool header)
+    {
+        if (TestSamples.Directory is null)
+        {
+            return;
+        }
+
+        // The first picture's packet damaged, where its header is read (before the decoder has it) or in its data.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf(name));
+        using var demuxer = Demuxer.Open(TestSamples.PathOf(name));
+        var pictures = demuxer.ReadPackets().Where(p => p.StreamIndex == demuxer.Video!.StreamIndex).Take(2).ToList();
+        var packet = pictures[0].Data.Span;
+        int at = file.AsSpan().IndexOf(packet);
+        file.AsSpan(header ? at : at + (packet.Length / 2), header ? 16 : packet.Length / 4).Clear();
+
+        var thumbnail = VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { At = TimeSpan.Zero });
+
+        Assert.Equal(pictures[1].Pts * demuxer.Video!.TimeBase.ToDouble(), thumbnail.Time.TotalSeconds, 6);
     }
 
     [Fact]

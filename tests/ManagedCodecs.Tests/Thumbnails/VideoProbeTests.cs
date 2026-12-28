@@ -41,8 +41,8 @@ public class VideoProbeTests
 
         foreach (var file in Directory.EnumerateFiles(directory).Order())
         {
-            if (Path.GetExtension(file) is ".avi" or ".mp4" or ".mkv" or ".mxf" && File.Exists(Path.ChangeExtension(file, ".probe.json"))
-                && TestSamples.CodecOf(Path.GetRelativePath(directory, file)) is CodecIds.H264 or CodecIds.Mjpeg)
+            if (Path.GetExtension(file) is ".avi" or ".mp4" or ".mov" or ".mkv" or ".mxf" && File.Exists(Path.ChangeExtension(file, ".probe.json"))
+                && TestSamples.CodecOf(Path.GetRelativePath(directory, file)) is CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36)
             {
                 files.Add(Path.GetRelativePath(directory, file));
             }
@@ -73,8 +73,10 @@ public class VideoProbeTests
         Assert.Equal(video.GetProperty("height").GetInt32(), info.Height);
         Assert.Equal(Ratio(video, "sample_aspect_ratio") is { Numerator: > 0 } sar ? sar : new Rational(1, 1), info.SampleAspectRatio);
         Assert.Equal(Rotation(video), info.Rotation);
-        var rate = Ratio(video, "avg_frame_rate");
-        Assert.True(Math.Abs(info.FramesPerSecond - rate.ToDouble()) < 1e-6, $"{info.FramesPerSecond} frames a second, ffprobe's average {rate}.");
+
+        // ffprobe gives no average for RDD 36 in MXF (0/0), only r_frame_rate.
+        var rate = Ratio(video, "avg_frame_rate") is { Denominator: > 0 } average ? average : Ratio(video, "r_frame_rate");
+        Assert.True(Math.Abs(info.FramesPerSecond - rate.ToDouble()) < 1e-6, $"{info.FramesPerSecond} frames a second, ffprobe's {rate}.");
 
         var (width, height) = VideoProbe.DisplaySize(info.Width, info.Height, info.SampleAspectRatio, info.Rotation);
         Assert.Equal((width, height), (info.DisplayWidth, info.DisplayHeight));

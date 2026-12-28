@@ -161,6 +161,18 @@ public sealed class Rdd36Decoder : IVideoDecoder
         return frame;
     }
 
+    /// <summary>
+    /// The size a packet's frame header gives, read without decoding the frame, which decodes to exactly it: for a caller
+    /// that refuses large frames before the decoder allocates their planes (the Thumbnails package).
+    /// </summary>
+    /// <exception cref="InvalidDataException">The packet does not start with a whole RDD 36 frame header, or the frame is cut short.</exception>
+    /// <exception cref="NotSupportedException">A bitstream version after 1.</exception>
+    internal static (int Width, int Height) FrameSize(ReadOnlySpan<byte> packet)
+    {
+        var header = Rdd36FrameHeader.Parse(packet);
+        return (header.Width, header.Height);
+    }
+
     private static PixelFormat FormatOf(Rdd36FrameHeader header) =>
         header.ChromaFormat != 3 ? PixelFormat.Yuv422P10 : header.AlphaChannelType == 0 ? PixelFormat.Yuv444P12 : PixelFormat.Yuva444P12;
 

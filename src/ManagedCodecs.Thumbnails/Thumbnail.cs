@@ -96,7 +96,7 @@ public sealed record ThumbnailOptions
 
     /// <summary>
     /// The largest frame, in pixels, decoded at all (default 16,777,216: 4K and 5K pass, 8K doesn't): a file declaring
-    /// larger frames, in its container, its parameter sets or a JPEG's header, is refused with
+    /// larger frames, in its container, its parameter sets or a JPEG's or RDD 36 frame's header, is refused with
     /// <see cref="NotSupportedException"/> before they are decoded. For uploads nobody vetted, below the decoders' own
     /// limits (H.264's 139,264 macroblocks, about 35 million pixels; JPEG's 64 million samples a plane).
     /// </summary>

@@ -1290,6 +1290,10 @@ MUTATIONS = [
          find="_target = (long)Math.Round(seconds * video.TimeBase.Denominator / video.TimeBase.Numerator, MidpointRounding.AwayFromZero);",
          replace="_target = (long)Math.Ceiling(seconds * video.TimeBase.Denominator / video.TimeBase.Numerator);",
          tests="DisplayName~testsrc-420.at610"),
+    # YuvToRgba's path for 9 to 12-bit samples adds in 32 bits, which 14-bit samples pass.
+    dict(file="src/ManagedCodecs.Playback/YuvToRgba.cs",
+         find="DeepestInWords = 12;", replace="DeepestInWords = 14;",
+         tests="FullyQualifiedName~YuvToRgbaTests"),
     # MediaPlayer.TakeFrame takes a frame as due from half the interval before its time: a game ticking at the video's
     # rate sums a clock that falls a rounding error short of some frames, which a due-at-its-exact-time rule shows late
     # and then drops (the Godot sample's first run, issue #352).

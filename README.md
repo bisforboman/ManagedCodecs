@@ -520,11 +520,10 @@ while (player.TakeAudio() is { } audio) { /* audio.Samples at audio.SampleRate t
 
 - **Colours:** each frame by its own matrix and range, and where the stream says nothing as players assume (BT.709 from
   720 lines, BT.601 below, limited range); `PlaybackOptions.Matrix` and `Range` override them. Within 2 levels of
-  FFmpeg's scaler (tools/ManagedCodecs.MonoGame.Sample/README.md); the fast path is checked against the formula on random
-  samples of every 8-bit layout.
+  FFmpeg's scaler (tools/ManagedCodecs.MonoGame.Sample/README.md); the fast paths are checked against the formula on random
+  samples of every layout of 8 to 12 bits (14-bit video goes by the formula).
 - **Speed:** on 4 vCPUs at 2.1 GHz, 1080p24 and 1080p30 keep up, decoding and conversion included (mcplay's README);
-  RDD 36 at 1080p took 9 (4:2:2 proxy) to 20 ms (4:4:4 with alpha) a frame on 4 vCPUs, its deeper samples converted by the
-  general path rather than the vector one.
+  RDD 36 at 1080p took 4 (4:2:2 proxy) to 13 ms (4:4:4 with alpha) a frame on 4 vCPUs.
 - **Audio it doesn't decode** (Vorbis, AC-3, GSM 6.10, ...; AAC, MP3, Opus, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
   `SkippedAudioCodec` names it (the container's Codec ID, such as `A_AC3`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
   mcplay samples print one.

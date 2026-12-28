@@ -20,6 +20,11 @@ run time.
   `ThumbnailOptions.MaxPixels` holds for the size a frame's own header gives, before it is decoded, and
   `PlaybackOptions.DecoderThreads` sets this decoder's threads too.
 
+### Changed
+
+- `MediaPlayer` and `LivePlayer` convert video of 9 to 12 bits (H.264's and RDD 36's) to RGBA by vectors: 5 (4:4:4) to 8
+  times (4:2:0) faster on x64, 2 to 3 ms a 1080p frame on one thread. The pixels are the same.
+
 ## 0.21.0 – 2026-12-28
 
 SMPTE RDD 36 video: a decoder of its own (ManagedCodecs.Rdd36, a new package), from MOV and MXF files, on several threads

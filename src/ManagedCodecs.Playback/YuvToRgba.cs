@@ -12,8 +12,9 @@ namespace ManagedCodecs.Playback;
 /// <see cref="VideoFrame.ColorRange"/>), and where it says nothing what a player usually assumes: BT.601 below 720
 /// lines, BT.709 from 720, limited range. The transfer and primaries are not converted (the RGB is the source's, as
 /// most players show SDR video; PQ and HLG come out dim and flat without tone mapping). 8-bit samples go through
-/// tables of each sample's term, a byte at a time and a pixel written as one word; <see cref="ConvertReference"/>, the
-/// formula sample by sample, is what a test compares them with.
+/// tables of each sample's term, a byte at a time and a pixel written as one word, 9 to 12-bit ones through the formula
+/// in 32-bit integers, both by vectors where they can; <see cref="ConvertReference"/>, the formula sample by sample, is
+/// what a test compares them with.
 /// </summary>
 internal sealed class YuvToRgba
 {
@@ -119,7 +120,7 @@ internal sealed class YuvToRgba
 
     /// <summary>
     /// <see cref="Convert(VideoFrame, Span{byte})"/> by the formula, sample by sample at the samples' own depth: any
-    /// depth, and what the 8-bit paths must match byte for byte.
+    /// depth, and what the other paths must match byte for byte.
     /// </summary>
     public void ConvertReference(VideoFrame frame, Span<byte> rgba) => ReferenceRows(frame, rgba, 0, frame.Height);
 
@@ -129,11 +130,19 @@ internal sealed class YuvToRgba
         {
             Convert8(frame, rgba, top, bottom);
         }
+        else if (frame.Format.BytesPerSample() == 2 && frame.Format.BitDepth() <= DeepestInWords && BitConverter.IsLittleEndian)
+        {
+            ConvertDeep(frame, rgba, top, bottom);
+        }
         else
         {
             ReferenceRows(frame, rgba, top, bottom);
         }
     }
+
+    // The deepest samples ConvertDeep's 32-bit sums hold: at 12 bits luma's term and blue's from Cb come to 0.27 of 2^31
+    // at most, at 14, 4 times as much, they pass it.
+    private const int DeepestInWords = 12;
 
     private void ReferenceRows(VideoFrame frame, Span<byte> rgba, int top, int bottom)
     {
@@ -240,6 +249,127 @@ internal sealed class YuvToRgba
         }
     }
 
+    // 9 to 12-bit samples: ReferenceRows' formula in 32-bit integers, which hold its sums up to DeepestInWords, each pixel
+    // written as one little-endian word; by vectors where they are accelerated, a row's tail here.
+    private void ConvertDeep(VideoFrame frame, Span<byte> rgba, int top, int bottom)
+    {
+        int width = frame.Width;
+        int height = frame.Height;
+        var format = frame.Format;
+        bool gray = format.PlaneCount() == 1;
+        int shift = format.BitDepth() - 8;
+        int half = 128 << shift;
+        int down = 16 + shift;
+        int yBias = (-(_yOffset << shift) * _yScale) + (1 << (down - 1));
+        var (chromaWidth, chromaHeight) = gray ? (width, height) : format.PlaneSize(1, width, height);
+        int xShift = Shift(width, chromaWidth);
+        int yShift = Shift(height, chromaHeight);
+        var words = MemoryMarshal.Cast<byte, uint>(rgba);
+        for (int y = top; y < bottom; y++)
+        {
+            var luma = MemoryMarshal.Cast<byte, ushort>(frame.GetRow(0, y)).Slice(0, width);
+            var row = words.Slice(y * width, width);
+            if (gray)
+            {
+                for (int x = 0; x < luma.Length; x++)
+                {
+                    row[x] = (Clip8(((luma[x] * _yScale) + yBias) >> down) * 0x010101u) | 0xFF000000u;
+                }
+
+                continue;
+            }
+
+            var cb = MemoryMarshal.Cast<byte, ushort>(frame.GetRow(1, y >> yShift)).Slice(0, chromaWidth);
+            var cr = MemoryMarshal.Cast<byte, ushort>(frame.GetRow(2, y >> yShift)).Slice(0, chromaWidth);
+            for (int x = DeepVectors(luma, cb, cr, row, xShift, shift); x < luma.Length; x++)
+            {
+                int l = (luma[x] * _yScale) + yBias;
+                int c = ((cb[x >> xShift] - half) * _cScale) >> 16;
+                int d = ((cr[x >> xShift] - half) * _cScale) >> 16;
+                row[x] = Clip8((l + (d * _crToR)) >> down)
+                    | (Clip8((l - (c * _cbToG) - (d * _crToG)) >> down) << 8)
+                    | (Clip8((l + (c * _cbToB)) >> down) << 16)
+                    | 0xFF000000u;
+            }
+        }
+    }
+
+    // A row of ConvertDeep, 16 pixels at a time by 128-bit vectors where they are accelerated, with chroma at the full
+    // width or half of it. Returns how many pixels it did.
+    private int DeepVectors(ReadOnlySpan<ushort> luma, ReadOnlySpan<ushort> cb, ReadOnlySpan<ushort> cr, Span<uint> row, int xShift, int shift)
+    {
+#if NET
+        if (!Vector128.IsHardwareAccelerated || xShift > 1)
+        {
+            return 0;
+        }
+
+        int down = 16 + shift;
+        var yScale = Vector128.Create(_yScale);
+        var yBias = Vector128.Create((-(_yOffset << shift) * _yScale) + (1 << (down - 1)));
+        var cScale = Vector128.Create(_cScale);
+        var crToR = Vector128.Create(_crToR);
+        var crToG = Vector128.Create(_crToG);
+        var cbToG = Vector128.Create(_cbToG);
+        var cbToB = Vector128.Create(_cbToB);
+        var half = Vector128.Create(128 << shift);
+        int x = 0;
+        for (; x + 16 <= luma.Length; x += 16)
+        {
+            var (yA, yB) = Vector128.Widen(Vector128.Create(luma.Slice(x, 8)));
+            var (yC, yD) = Vector128.Widen(Vector128.Create(luma.Slice(x + 8, 8)));
+            var output = row.Slice(x, 16);
+            var (uA, uB) = Vector128.Widen(Vector128.Create(cb.Slice(x >> xShift, 8)));
+            var (vA, vB) = Vector128.Widen(Vector128.Create(cr.Slice(x >> xShift, 8)));
+            var (rA, gA, bA) = Terms(uA, vA);
+            var (rB, gB, bB) = Terms(uB, vB);
+            if (xShift == 1)
+            {
+                Pixels(Luma(yA), Vector128.Shuffle(rA, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(gA, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(bA, Vector128.Create(0, 0, 1, 1)), down).CopyTo(output);
+                Pixels(Luma(yB), Vector128.Shuffle(rA, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(gA, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(bA, Vector128.Create(2, 2, 3, 3)), down).CopyTo(output.Slice(4));
+                Pixels(Luma(yC), Vector128.Shuffle(rB, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(gB, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(bB, Vector128.Create(0, 0, 1, 1)), down).CopyTo(output.Slice(8));
+                Pixels(Luma(yD), Vector128.Shuffle(rB, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(gB, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(bB, Vector128.Create(2, 2, 3, 3)), down).CopyTo(output.Slice(12));
+                continue;
+            }
+
+            var (uC, uD) = Vector128.Widen(Vector128.Create(cb.Slice(x + 8, 8)));
+            var (vC, vD) = Vector128.Widen(Vector128.Create(cr.Slice(x + 8, 8)));
+            var (rC, gC, bC) = Terms(uC, vC);
+            var (rD, gD, bD) = Terms(uD, vD);
+            Pixels(Luma(yA), rA, gA, bA, down).CopyTo(output);
+            Pixels(Luma(yB), rB, gB, bB, down).CopyTo(output.Slice(4));
+            Pixels(Luma(yC), rC, gC, bC, down).CopyTo(output.Slice(8));
+            Pixels(Luma(yD), rD, gD, bD, down).CopyTo(output.Slice(12));
+        }
+
+        return x;
+
+        Vector128<int> Luma(Vector128<uint> y4) => (y4.AsInt32() * yScale) + yBias;
+
+        (Vector128<int> R, Vector128<int> G, Vector128<int> B) Terms(Vector128<uint> u4, Vector128<uint> v4)
+        {
+            var c = Vector128.ShiftRightArithmetic((u4.AsInt32() - half) * cScale, 16);
+            var d = Vector128.ShiftRightArithmetic((v4.AsInt32() - half) * cScale, 16);
+            return (d * crToR, (c * cbToG) + (d * crToG), c * cbToB);
+        }
+#else
+        return 0;
+#endif
+    }
+
+#if NET
+    // 4 pixels from luma's terms and the chroma terms (green's subtracted), shifted down and clipped.
+    private static Vector128<uint> Pixels(Vector128<int> l, Vector128<int> r, Vector128<int> g, Vector128<int> b, int down)
+    {
+        var low = Vector128<int>.Zero;
+        var high = Vector128.Create(255);
+        var red = Vector128.Clamp(Vector128.ShiftRightArithmetic(l + r, down), low, high).AsUInt32();
+        var green = Vector128.Clamp(Vector128.ShiftRightArithmetic(l - g, down), low, high).AsUInt32();
+        var blue = Vector128.Clamp(Vector128.ShiftRightArithmetic(l + b, down), low, high).AsUInt32();
+        return red | (green << 8) | (blue << 16) | Vector128.Create(0xFF000000u);
+    }
+#endif
+
     // The pixel pairs of a row with chroma at half the width, 16 pairs at a time by 128-bit vectors where they are
     // accelerated: the tables' terms computed, not looked up, in the same 32-bit integers (the same products, shifts and
     // rounding), so byte for byte the same. Returns how many pairs it did (0 without vectors); the tables do the rest.
@@ -296,18 +426,8 @@ internal sealed class YuvToRgba
             var r = d * crToR;
             var g = (c * cbToG) + (d * crToG);
             var b = c * cbToB;
-            Pixels((yFirst * yScale) + yBias, Vector128.Shuffle(r, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(g, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(b, Vector128.Create(0, 0, 1, 1))).CopyTo(pixels);
-            Pixels((ySecond * yScale) + yBias, Vector128.Shuffle(r, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(g, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(b, Vector128.Create(2, 2, 3, 3))).CopyTo(pixels.Slice(4));
-        }
-
-        static Vector128<uint> Pixels(Vector128<int> l, Vector128<int> r, Vector128<int> g, Vector128<int> b)
-        {
-            var low = Vector128<int>.Zero;
-            var high = Vector128.Create(255);
-            var red = Vector128.Clamp(Vector128.ShiftRightArithmetic(l + r, 16), low, high).AsUInt32();
-            var green = Vector128.Clamp(Vector128.ShiftRightArithmetic(l - g, 16), low, high).AsUInt32();
-            var blue = Vector128.Clamp(Vector128.ShiftRightArithmetic(l + b, 16), low, high).AsUInt32();
-            return red | (green << 8) | (blue << 16) | Vector128.Create(0xFF000000u);
+            Pixels((yFirst * yScale) + yBias, Vector128.Shuffle(r, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(g, Vector128.Create(0, 0, 1, 1)), Vector128.Shuffle(b, Vector128.Create(0, 0, 1, 1)), 16).CopyTo(pixels);
+            Pixels((ySecond * yScale) + yBias, Vector128.Shuffle(r, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(g, Vector128.Create(2, 2, 3, 3)), Vector128.Shuffle(b, Vector128.Create(2, 2, 3, 3)), 16).CopyTo(pixels.Slice(4));
         }
 #else
         return 0;

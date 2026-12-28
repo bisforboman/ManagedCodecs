@@ -537,6 +537,23 @@ public class Rdd36DecoderTests
     }
 
     [Fact]
+    public void FlushEndsItsThreads()
+    {
+        var writer = new Rdd36FrameWriter(64, 64);
+        byte[] data = writer.Write((_, _, _) => new int[64]);
+        var decoder = new Rdd36Decoder { Threads = 3 };
+        for (int round = 0; round < 3; round++)
+        {
+            decoder.Decode(data).Dispose();
+            Assert.Equal(2, decoder.LiveThreads);
+            Assert.Empty(decoder.Flush());
+
+            // Well within the two seconds after which they would end by themselves.
+            Assert.True(SpinWait.SpinUntil(() => decoder.LiveThreads == 0, TimeSpan.FromSeconds(1.5)), "The threads did not end.");
+        }
+    }
+
+    [Fact]
     public void NeedsAThread()
     {
         Assert.Equal(1, new Rdd36Decoder().Threads);

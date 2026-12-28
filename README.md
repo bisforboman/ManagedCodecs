@@ -397,6 +397,9 @@ against FFmpeg 6.1's whole run with slice threads):
 | 4:2:2, the proxy profile | 6.4 | 5.7 | 1.7 | 1.7 |
 | 4:4:4 with 16-bit alpha | 30.2 | 52.8 | 7.8 | 13.7 |
 
+On GitHub's ARM64 runner (4 cores; `compare.yml`, medians of 7), `rdd36-ks-720p.mov` took 0.66 of FFmpeg's time on one thread and
+0.67 on four, `rdd36-ks-4444-alpha16.mov` (320x240) 1.15 and 0.93.
+
 An edit list can also leave packets out, repeat them, or need some decoded only to be able to decode others: the MP4
 demuxer gives every packet FFmpeg's does, those to be decoded and not shown marked `Packet.Discard` (the frames from
 the keyframe before an edit's start, audio before it, which primes the decoder). Each decoder decodes such a packet and

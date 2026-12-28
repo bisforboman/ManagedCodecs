@@ -13,7 +13,9 @@ its [Startup and the JIT](../README.md#startup-and-the-jit).
   twice as long a frame at 20 loops as at 100).
 - Cloud VMs are noisy: compare before and after on one machine, repeat runs, and don't trust one number.
   `compare.yml` (dispatch it on the branch) times a branch against its base on hosted x64 and ARM64 runners, quieter
-  than a cloud VM. `benchmark.yml` keeps the history on the `benchmarks` branch: a ratio moving there across runs is a
+  than a cloud VM; or against FFmpeg (`base: ffmpeg`), with `threads`, or `MediaPlayer`'s RGBA conversion alone (`rgba`).
+  With threads, `tools/bench.py` joins each sample to itself 20 times: mcdec makes a decoder a loop, and a few frames
+  would time how its threads start. `benchmark.yml` keeps the history on the `benchmarks` branch: a ratio moving there across runs is a
   regression, one run's number is not.
 - Comparing two builds: interleave their runs and alternate which goes first. With the same one first in every pair,
   an A/A test of one build against itself once showed a 10% "regression". `tools/bench.py --base <mcdec.dll>` does

@@ -82,7 +82,7 @@ internal static class Rdd36Tables
 /// zero bits) is at most <see cref="LastRiceQ"/> are Golomb-Rice codewords of order <see cref="RiceOrder"/>, the others
 /// exponential-Golomb codewords of order <see cref="ExpOrder"/> after <see cref="LastRiceQ"/> + 1 zero bits.
 /// </summary>
-internal readonly struct Rdd36Codebook
+internal readonly record struct Rdd36Codebook
 {
     public Rdd36Codebook(byte lastRiceQ, byte riceOrder, byte expOrder)
     {

@@ -44,6 +44,8 @@ SAMPLES = [
     ("h264-10bit-motion.mp4", 20, "the same at 10 bits, QP 34"),
     ("h264-mbaff-default.mp4", 40, "320x240 H.264 MBAFF, libx264's interlaced defaults"),
     ("jm/jm-paff-b.mp4", 200, "320x256 H.264 field pictures from JM, CABAC, B pictures"),
+    ("rdd36-ks-720p.mov", 100, "1280x720 RDD 36, 4:2:2"),
+    ("rdd36-ks-4444-alpha16.mov", 40, "RDD 36, 4:4:4 with 16-bit alpha"),
     ("aac-stereo-48k.mp4", 100, "AAC, stereo"),
     ("aac-5.1.mp4", 100, "AAC, 5.1"),
     ("heaac/heaac-5.1.mp4", 100, "HE-AAC, 5.1"),

@@ -25,6 +25,13 @@ internal ref struct Rdd36BitReader
         _position = 0;
     }
 
+    /// <summary>The next bit's place in the data, within it or at its end.</summary>
+    public long Position
+    {
+        readonly get => _position;
+        set => _position = value;
+    }
+
     /// <summary>
     /// endOfData(): true when 31 bits or fewer remain and all of them are 0 (5: "Bitstream Syntax"), which is how the
     /// coefficients of a component end.

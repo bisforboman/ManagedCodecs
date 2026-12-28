@@ -5,6 +5,7 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
+using ManagedCodecs.Rdd36;
 
 namespace ManagedCodecs.Playback;
 
@@ -12,7 +13,7 @@ namespace ManagedCodecs.Playback;
 /// Plays a video file for a game engine: after <see cref="Start"/>, a thread of its own demuxes and decodes ahead of
 /// playback, converts each frame to RGBA and the audio to float stereo, and the game loop takes from it the frame that
 /// is due by its own clock (<see cref="TakeFrame"/>) and the audio its sound has room for (<see cref="TakeAudio"/>).
-/// H.264 (with frame threading) or MJPEG video, AAC or MP3 audio, from MP4, Matroska, WebM or AVI. Both queues are bounded, so
+/// H.264 (with frame threading), MJPEG or SMPTE RDD 36 video, AAC, MP3, Opus or PCM audio, from MP4, MOV, Matroska, WebM, AVI or MXF. Both queues are bounded, so
 /// the decoding waits when playback falls behind: take the audio, or drop it, even without a sound to play it.
 /// </summary>
 /// <remarks>
@@ -101,7 +102,7 @@ public sealed class MediaPlayer : IDisposable
         try
         {
             var video = demuxer.Video ?? throw new NotSupportedException("The file has no video stream.");
-            if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg))
+            if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36))
             {
                 throw new NotSupportedException($"No decoder for {video.Codec}.");
             }
@@ -301,9 +302,13 @@ public sealed class MediaPlayer : IDisposable
     private bool Play(CancellationToken token)
     {
         var video = Video;
-        IVideoDecoder decoder = video.Codec == CodecIds.H264
-            ? new H264Decoder(video) { Threads = _options.DecoderThreads > 0 ? _options.DecoderThreads : Math.Clamp(Environment.ProcessorCount - 1, 1, 4) }
-            : new MjpegDecoder(video);
+        int threads = _options.DecoderThreads > 0 ? _options.DecoderThreads : Math.Clamp(Environment.ProcessorCount - 1, 1, 4);
+        IVideoDecoder decoder = video.Codec switch
+        {
+            CodecIds.H264 => new H264Decoder(video) { Threads = threads },
+            CodecIds.Rdd36 => new Rdd36Decoder(video) { Threads = threads },
+            _ => new MjpegDecoder(video),
+        };
         var audio = _played?.Decode();
         long shown = Interlocked.Read(ref _converted);
         foreach (var packet in _demuxer.ReadPackets())

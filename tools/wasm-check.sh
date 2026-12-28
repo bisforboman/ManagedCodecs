@@ -41,9 +41,9 @@ else
   exit 1
 fi
 
-# The Thumbnails package the same way: each MP4 and AVI file's probe and thumbnail (ThumbnailOutput), the pixels
+# The Thumbnails package the same way: each MP4, MOV, AVI and MXF file's probe and thumbnail (ThumbnailOutput), the pixels
 # hashed, against the native ones.
-videos=$(echo "$files" | tr ' ' '\n' | grep -E '\.(mp4|mov|avi)$')
+videos=$(echo "$files" | tr ' ' '\n' | grep -E '\.(mp4|mov|avi|mxf)$')
 # shellcheck disable=SC2086
 dotnet tools/ManagedCodecs.Cli/bin/Release/net10.0/mcdec.dll --thumbnail-hash $videos > "$work/native-thumbnails.txt"
 # shellcheck disable=SC2086

@@ -35,9 +35,9 @@ public static class VideoProbe
             throw new InvalidDataException("The file has no video stream.");
         }
 
-        if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg))
+        if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36))
         {
-            throw new NotSupportedException($"The video is in {video.Codec}, which this library does not decode (H.264 and MJPEG only).");
+            throw new NotSupportedException($"The video is in {video.Codec}, which this library does not decode (H.264, MJPEG and SMPTE RDD 36 only).");
         }
 
         // H.264's frames are the SPS's visible area, or the container's size where it crops that as FFmpeg's decoder takes it.

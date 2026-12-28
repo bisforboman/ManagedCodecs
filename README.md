@@ -457,7 +457,7 @@ Console.WriteLine($"{info.Duration} {info.DisplayWidth}x{info.DisplayHeight} {in
 
 ### Thumbnails
 
-`VideoThumbnail.Create(stream, options)` takes one frame of an MP4, Matroska or AVI file (H.264 or MJPEG) and gives a
+`VideoThumbnail.Create(stream, options)` takes one frame of an MP4, MOV, Matroska, AVI or MXF file (H.264, MJPEG or RDD 36) and gives a
 `Thumbnail`: its RGBA pixels upright, `Width`, `Height`, the frame's `Time`, `SavePng`/`ToPng` (a PNG written here,
 deflated by the BCL: no image library, native code or FFmpeg) and `SaveJpeg`/`ToJpeg` (a baseline JPEG written here,
 4:2:0, `quality` 1 to 100 as libjpeg's, 85 by default; docs/decisions/2026-11-01-thumbnails-jpeg.md). For WebP, hand
@@ -474,11 +474,12 @@ deflated by the BCL: no image library, native code or FFmpeg) and `SaveJpeg`/`To
 - **Its size:** the frame as shown (aspect ratio and rotation applied), scaled down by area to fit `MaxWidth` x
   `MaxHeight` (320 x 320 by default), never above its decoded size.
 - **Its colours:** converted at full size by the frame's matrix and range, as FFmpeg's scaler takes them where the
-  stream says nothing (BT.601, limited range; MJPEG full range), or by `Matrix` and `Range` from the options. The
+  stream says nothing (BT.601, limited range; MJPEG full range), or by `Matrix` and `Range` from the options. Always
+  opaque: an alpha plane (RDD 36's) is left out. The
   primaries and transfer are not converted: HDR comes out dim and flat. Within 0 to 3 levels of
   `ffmpeg -vf format=rgba,scale=w:h:flags=area` on every sample (docs/conformance.md).
 - **Uploads nobody vetted:** a file declaring frames over `MaxPixels` (16,777,216 by default; in its container, its
-  SPS or a JPEG's header) is refused with `NotSupportedException` before they are decoded, and `CancellationToken`
+  SPS or a JPEG's or RDD 36 frame's header) is refused with `NotSupportedException` before they are decoded, and `CancellationToken`
   stops the decoding. Managed code rules out the memory corruption FFmpeg's parsers keep yielding; it doesn't rule out
   a hostile file being slow, which is what the limits are for (the `thumbnail` fuzz target, tools/fuzz.sh, covers this
   path).
@@ -494,7 +495,7 @@ thumbnail.SavePng(response.Body); // or thumbnail.SaveJpeg(response.Body, qualit
 
 ### In-game video
 
-`ManagedCodecs.Playback`'s `MediaPlayer` plays an MP4, Matroska, WebM or AVI file (H.264 or MJPEG, AAC or MP3 audio) for a
+`ManagedCodecs.Playback`'s `MediaPlayer` plays an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264, MJPEG or RDD 36, with AAC, MP3, Opus or PCM audio) for a
 game engine, with no engine's API in it: after `Start()`, a thread of its own demuxes and decodes ahead (H.264 with
 frame threading, by default one thread fewer than the processors, up to 4), converts each frame to RGBA and the audio
 to interleaved float stereo, into bounded queues. Each frame of the game, `TakeFrame(clock)` gives the newest frame due
@@ -521,7 +522,9 @@ while (player.TakeAudio() is { } audio) { /* audio.Samples at audio.SampleRate t
   720 lines, BT.601 below, limited range); `PlaybackOptions.Matrix` and `Range` override them. Within 2 levels of
   FFmpeg's scaler (tools/ManagedCodecs.MonoGame.Sample/README.md); the fast path is checked against the formula on random
   samples of every 8-bit layout.
-- **Speed:** on 4 vCPUs at 2.1 GHz, 1080p24 and 1080p30 keep up, decoding and conversion included (mcplay's README).
+- **Speed:** on 4 vCPUs at 2.1 GHz, 1080p24 and 1080p30 keep up, decoding and conversion included (mcplay's README);
+  RDD 36 at 1080p took 9 (4:2:2 proxy) to 20 ms (4:4:4 with alpha) a frame on 4 vCPUs, its deeper samples converted by the
+  general path rather than the vector one.
 - **Audio it doesn't decode** (Vorbis, AC-3, GSM 6.10, ...; AAC, MP3, Opus, PCM, G.711, G.726 and IMA and Microsoft ADPCM play) plays as none: `Audio` is null and
   `SkippedAudioCodec` names it (the container's Codec ID, such as `A_AC3`, or AVI's format tag, `0x0031`), for a warning; the Godot, Unity and
   mcplay samples print one.

@@ -226,7 +226,12 @@ public class RgbaImageTests
     private static VideoFrame FfmpegsFirstFrame(string file, IDemuxer demuxer, VideoStreamInfo video)
     {
         string first = FrameMd5.Parse(File.ReadLines(TestSamples.ReferenceOf(file, ".framemd5"))).First(e => e.StreamIndex == 0).Md5;
-        IVideoDecoder decoder = video.Codec == CodecIds.H264 ? new H264Decoder(video) : new MjpegDecoder(video);
+        IVideoDecoder decoder = video.Codec switch
+        {
+            CodecIds.H264 => new H264Decoder(video),
+            CodecIds.Rdd36 => new ManagedCodecs.Rdd36.Rdd36Decoder(video),
+            _ => new MjpegDecoder(video),
+        };
         foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex))
         {
             foreach (var frame in decoder.Decode(packet))

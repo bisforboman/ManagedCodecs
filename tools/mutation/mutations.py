@@ -1276,6 +1276,14 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",
          find='CheckSize(image.Width, image.Height, _options, "A JPEG image in the video declares");', replace="",
          tests="FullyQualifiedName~VideoThumbnailTests"),
+    # The same for an RDD 36 frame's header; and an RDD 36 picture damaged beyond decoding, or whose header can't be read,
+    # gives way to the next, as an MJPEG one does.
+    dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",
+         find='CheckSize(width, height, _options, "An RDD 36 frame in the video declares");', replace="",
+         tests="FullyQualifiedName~VideoThumbnailTests"),
+    dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",
+         find="if (_video.Codec == CodecIds.H264)\n", replace="if (_video.Codec != CodecIds.Mjpeg)\n",
+         tests="FullyQualifiedName~VideoThumbnailTests"),
     # VideoThumbnail takes ThumbnailOptions.At in the stream's time base to the nearest unit, as FFmpeg rescales -ss
     # (testsrc-420's 1/25: 610 ms is the frame at 600; realworld.py's Sintel trailer, 1/24).
     dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",

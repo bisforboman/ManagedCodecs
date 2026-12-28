@@ -1380,14 +1380,15 @@ for f in samples/*.mp4 samples/*.avi samples/*.mkv; do
   if [ -n "$t" ]; then echo "$t" > "${f%.*}.display"; fi
 done
 # name.probe.json: the file's duration and its streams' facts as ffprobe reports them, for VideoProbe (Thumbnails).
-for f in samples/*.mp4 samples/*.avi samples/*.mkv samples/*.mxf samples/*.h264 samples/*.264; do
+for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf samples/*.h264 samples/*.264; do
   ffprobe -v error -of json -show_entries format=duration,start_time:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,r_frame_rate,avg_frame_rate,sample_rate,channels,duration:stream_side_data=rotation \
     "$f" > "${f%.*}.probe.json"
 done
 # name.thumb.rgba: the first video frame as FFmpeg's scaler turns it into a thumbnail (RGBA, 3/8 of the size as shown,
 # by area), for the Thumbnails package's conversion, scaling and rotation: autorotate on (not -noautorotate as above),
 # converted to RGB at full size first and scaled after (format=rgba before scale, the order RgbaImage follows), only
-# where the video is H.264 or MJPEG (not the separate colour planes, jm-planes*, which FFmpeg doesn't decode).
+# where the video is H.264, MJPEG or RDD 36 (not the separate colour planes, jm-planes*, which FFmpeg doesn't decode;
+# MXF only with RDD 36). An alpha plane is left out (yuva444p12le to yuv444p), as thumbnails are opaque.
 # - The scaler's flags: without accurate_rnd and full chroma, swscale takes RGB through 4:2:0 YUV of its own to scale
 #   it, which put it up to 10 levels from the exact area mean at colour edges; with them, 1.
 # - Deeper than 8 bits, FFmpeg first reduces the samples to 8 (the same chroma format): its direct conversion from 9 to
@@ -1396,28 +1397,29 @@ done
 #   chroma sample as RgbaConverter does, for its general one, which interpolates chroma (up to 194 levels apart at a
 #   colour edge). RgbaImageTests checks odd sizes against the definition instead, and 4:1:1 and 4:4:0 (mjpeg-411,
 #   mjpeg-440*), which take the general path at any size (6 levels from ours at the first pixel that differed).
-for f in samples/*.mp4 samples/*.avi samples/*.mkv; do
+for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf; do
   case $f in samples/jm-planes*) continue ;; esac
   IFS=, read -r codec width height pix <<< \
     "$(ffprobe -v error -select_streams v:0 -of csv=p=0 -show_entries stream=codec_name,width,height,pix_fmt "$f")"
-  case $codec in h264 | mjpeg) ;; *) continue ;; esac
+  case $codec:$f in h264:*.mxf | mjpeg:*.mxf) continue ;; h264:* | mjpeg:* | prores:*) ;; *) continue ;; esac
   if (( width % 2 || height % 2 )); then continue; fi
   case $pix in yuvj411p | yuvj440p) continue ;; esac
-  case $pix in yuv4[24][024]p[0-9]*) eight="format=${pix:0:7}," ;; gray[0-9]*) eight="format=gray," ;; *) eight="" ;; esac
+  case $pix in yuv4[24][024]p[0-9]*) eight="format=${pix:0:7}," ;; gray[0-9]*) eight="format=gray," ;; yuva444p*) eight="format=yuv444p," ;; *) eight="" ;; esac
   ff -idct simple -i "$f" -map 0:v:0 -frames:v 1 \
     -vf "${eight}format=rgba,scale=max(1\\,trunc(iw*3/8)):max(1\\,trunc(ih*3/8)):flags=area+accurate_rnd+full_chroma_int+full_chroma_inp,format=rgba" \
     -f rawvideo "${f%.*}.thumb.rgba"
 done
 # name.atNNNN.thumb.rgba: as name.thumb.rgba, the first frame shown at NNNN ms from the file's start (ffmpeg's -ss
 # before -i, counted from the start time as ThumbnailOptions.At is), for VideoThumbnail.Create: between keyframes, on
-# one, in a fragmented file that starts late, past an empty edit, MJPEG, in the fade-in, and in Matroska (whose audio
+# one, in a fragmented file that starts late, past an empty edit, MJPEG, RDD 36, in the fade-in, and in Matroska (whose audio
 # starts before the video, at AAC's CodecDelay). testsrc-420.avi:610 is a
 # quarter frame past 600 in a 1/25 time base: FFmpeg rescales -ss to the nearest unit, so the frame at 600 ms.
 for s in h264-bframes.mp4:1200 h264-bframes.mp4:960 fmp4-base-moof.mp4:200 h264-edit-gap.mp4:500 testsrc-420.avi:600 \
-  testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200; do
+  testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200; do
   f=samples/${s%%:*}; ms=${s##*:}
+  case $f in *rdd36*) eight="format=yuv422p," ;; *) eight="" ;; esac # through 8 bits, as above
   ff -ss "$(printf '%d.%03d' $((ms / 1000)) $((ms % 1000)))" -idct simple -i "$f" -map 0:v:0 -frames:v 1 \
-    -vf "format=rgba,scale=max(1\\,trunc(iw*3/8)):max(1\\,trunc(ih*3/8)):flags=area+accurate_rnd+full_chroma_int+full_chroma_inp,format=rgba" \
+    -vf "${eight}format=rgba,scale=max(1\\,trunc(iw*3/8)):max(1\\,trunc(ih*3/8)):flags=area+accurate_rnd+full_chroma_int+full_chroma_inp,format=rgba" \
     -f rawvideo "${f%.*}.at$ms.thumb.rgba"
 done
 # name.color: each decoded video frame's colour properties and sample aspect ratio as ffprobe lists them, one a line in

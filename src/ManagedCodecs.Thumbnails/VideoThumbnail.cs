@@ -1,6 +1,7 @@
 using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
+using ManagedCodecs.Rdd36;
 
 namespace ManagedCodecs.Thumbnails;
 
@@ -142,16 +143,21 @@ public static class VideoThumbnail
                 throw new InvalidDataException("The file has no video stream.");
             }
 
-            if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg))
+            if (video.Codec is not (CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36))
             {
-                throw new NotSupportedException($"The video is in {video.Codec}, which this library does not decode (H.264 and MJPEG only).");
+                throw new NotSupportedException($"The video is in {video.Codec}, which this library does not decode (H.264, MJPEG and SMPTE RDD 36 only).");
             }
 
             var (width, height) = video.Codec == CodecIds.H264 && H264Decoder.FrameSize(video) is { } size ? size : (video.Width, video.Height);
             CheckSize(width, height, options);
             _options = options;
             _video = video;
-            _decoder = video.Codec == CodecIds.H264 ? new H264Decoder(video) { ConcealErrors = true } : new MjpegDecoder(video);
+            _decoder = video.Codec switch
+            {
+                CodecIds.H264 => new H264Decoder(video) { ConcealErrors = true },
+                CodecIds.Rdd36 => new Rdd36Decoder(video),
+                _ => new MjpegDecoder(video),
+            };
 
             // The time from the file's start, as ffmpeg's -ss: 10% in, at most 10 s, unless said; in the stream's time
             // base to the nearest unit (halves up), as FFmpeg rescales -ss, and the first frame at or after that is the
@@ -175,15 +181,9 @@ public static class VideoThumbnail
         /// <summary>Decodes <paramref name="packet"/> if it is the video's; true once the frame is chosen.</summary>
         public bool Add(Packet packet)
         {
-            if (packet.StreamIndex != _video.StreamIndex || (packet.Discard && _video.Codec == CodecIds.Mjpeg))
+            if (packet.StreamIndex != _video.StreamIndex || (packet.Discard && _video.Codec != CodecIds.H264))
             {
                 return _result is not null;
-            }
-
-            // A JPEG's size is read before it is decoded: its header can declare far more than the container's.
-            if (_video.Codec == CodecIds.Mjpeg && MjpegDecoder.ImageSize(packet.Data.Span) is { } image)
-            {
-                CheckSize(image.Width, image.Height, _options, "A JPEG image in the video declares");
             }
 
             if (_waitingForKeyframe && packet.IsKeyframe)
@@ -195,13 +195,14 @@ public static class VideoThumbnail
             IReadOnlyList<VideoFrame> frames;
             try
             {
+                CheckDeclaredSize(packet.Data.Span);
                 frames = _decoder.Decode(packet);
             }
             catch (InvalidDataException)
             {
-                // An MJPEG packet damaged beyond decoding (MjpegDecoder refuses it, as FFmpeg's decoder gives no
-                // frame): on to the next. H.264 conceals its damage instead.
-                if (_video.Codec != CodecIds.Mjpeg)
+                // An MJPEG or RDD 36 packet damaged beyond decoding (the decoder refuses it): on to the next, each being
+                // a picture of its own. H.264 conceals its damage instead.
+                if (_video.Codec == CodecIds.H264)
                 {
                     throw;
                 }
@@ -241,6 +242,20 @@ public static class VideoThumbnail
 
             _last?.Dispose();
             (_decoder as IDisposable)?.Dispose();
+        }
+
+        // A JPEG's or an RDD 36 frame's size is read before it is decoded: its header can declare far more than the container's.
+        private void CheckDeclaredSize(ReadOnlySpan<byte> packet)
+        {
+            if (_video.Codec == CodecIds.Mjpeg && MjpegDecoder.ImageSize(packet) is { } image)
+            {
+                CheckSize(image.Width, image.Height, _options, "A JPEG image in the video declares");
+            }
+            else if (_video.Codec == CodecIds.Rdd36)
+            {
+                var (width, height) = Rdd36Decoder.FrameSize(packet);
+                CheckSize(width, height, _options, "An RDD 36 frame in the video declares");
+            }
         }
 
         private static void CheckSize(int width, int height, ThumbnailOptions options, string what = "The video's frames are")

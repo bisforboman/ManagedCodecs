@@ -11,6 +11,15 @@ share internals, so each depends on the others at exactly its own version (`[X]`
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
 
+## Unreleased
+
+### Added
+
+- Thumbnails and `MediaPlayer` take SMPTE RDD 36 video, from MOV, MXF and the other containers (and `VideoProbe`,
+  `VideoTexture` and the Unity package with them). An alpha plane is left out: the pixels are opaque.
+  `ThumbnailOptions.MaxPixels` holds for the size a frame's own header gives, before it is decoded, and
+  `PlaybackOptions.DecoderThreads` sets this decoder's threads too.
+
 ## 0.21.0 – 2026-12-28
 
 SMPTE RDD 36 video: a decoder of its own (ManagedCodecs.Rdd36, a new package), from MOV and MXF files, on several threads

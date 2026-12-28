@@ -491,6 +491,34 @@ public class Rdd36DecoderTests
         }
     }
 
+    [Fact]
+    public void ThrowsTheUppermostDamagedRowsExceptionWithThreads()
+    {
+        // Rows 5 to 15 of 16 have slices of no header: whichever thread fails first, row 5 is the one named.
+        var random = new Random(14);
+        var writer = new Rdd36FrameWriter(330, 250);
+        byte[] damaged = writer.Write(RandomPicture(writer, random));
+        const int slicesInRow = 4; // of 21 macroblocks: 8, 8, 4 and 1
+        int table = BinaryPrimitives.ReadUInt16BigEndian(damaged.AsSpan(8)) + 8 + 8;
+        int at = table + (2 * slicesInRow * 16);
+        for (int slice = 0; slice < slicesInRow * 16; slice++)
+        {
+            if (slice >= slicesInRow * 5)
+            {
+                damaged[at] = 0;
+            }
+
+            at += BinaryPrimitives.ReadUInt16BigEndian(damaged.AsSpan(table + (2 * slice)));
+        }
+
+        Assert.Equal(damaged.Length, at);
+        var decoder = new Rdd36Decoder { Threads = 4 };
+        for (int round = 0; round < 200; round++)
+        {
+            Assert.Contains("macroblock row 5 ", Assert.Throws<InvalidDataException>(() => decoder.Decode(damaged)).Message);
+        }
+    }
+
     [Theory]
     [InlineData(1)]
     [InlineData(3)]
@@ -741,7 +769,7 @@ public class Rdd36DecoderTests
         var threaded = Outcome(new Rdd36Decoder { Threads = 3 });
         Assert.Equal(alone, threaded);
 
-        // The frame's hash, or the type of the exception the contract allows (its message can be another row's with threads).
+        // The frame's hash, or the exception, one the contract allows: with threads too, the uppermost damaged row's.
         string Outcome(Rdd36Decoder decoder)
         {
             try
@@ -751,7 +779,7 @@ public class Rdd36DecoderTests
             }
             catch (Exception e) when (e is InvalidDataException or NotSupportedException)
             {
-                return e.GetType().Name;
+                return e.GetType().Name + ": " + e.Message;
             }
         }
     }

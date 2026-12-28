@@ -1185,8 +1185,18 @@ MUTATIONS = [
          find="public void Start() => _lastScale = 0;", replace="public void Start()\n    {\n    }",
          tests="FullyQualifiedName~Rdd36"),
     dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
-         find="ExceptionDispatchInfo.Throw(e.InnerExceptions[0]);", replace="throw;",
+         find="failed?.Throw();", replace="",
          tests="FullyQualifiedName~Rdd36DecoderTests"),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36Decoder.cs",
+         find="if (row < failedRow)", replace="if (failed is null)",
+         tests="FullyQualifiedName~Rdd36DecoderTests.ThrowsTheUppermost", repeat=5),
+    # Rdd36RowThreads.Run waits for the threads at work, and lets none begin afterwards.
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36RowThreads.cs",
+         find="_allDone.Wait();", replace="",
+         tests="FullyQualifiedName~Rdd36RowThreadsTests.ReturnsWhenNoCallIsLeft", repeat=5),
+    dict(file="src/ManagedCodecs.Rdd36/Rdd36RowThreads.cs",
+         find="            _toStart = 0;\n            _work = null;\n", replace="",
+         tests="FullyQualifiedName~Rdd36RowThreadsTests.ReturnsWhenNoCallIsLeft", repeat=5),
     # ---- MJPEG
     # FFmpeg takes an image of less than 3/4 of the stream's height (integer division) as a field.
     dict(file="src/ManagedCodecs.Mjpeg/MjpegDecoder.cs",

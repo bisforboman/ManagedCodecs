@@ -27,7 +27,7 @@ public sealed class Rdd36Decoder : IVideoDecoder
     // One for the calling thread, and with Threads above 1 as many more as have been needed at once.
     private readonly ConcurrentBag<Rdd36SliceDecoder> _sliceDecoders = [];
     private readonly int _threads = 1;
-    private ParallelOptions? _parallel;
+    private Rdd36RowThreads? _rowThreads;
 
     /// <summary>A decoder that knows nothing of the container: colour properties a frame's header leaves unspecified stay so.</summary>
     public Rdd36Decoder()
@@ -41,7 +41,8 @@ public sealed class Rdd36Decoder : IVideoDecoder
     public Rdd36Decoder(VideoStreamInfo stream) => _stream = stream;
 
     /// <summary>
-    /// How many threads of the pool decode a frame's macroblock rows at once, the calling one among them. A frame's slices
+    /// How many threads decode a frame's macroblock rows at once, the calling one among them; the others are the decoder's
+    /// own, and end when it has had no frame for two seconds. A frame's slices
     /// share nothing, so more threads decode a frame faster on more cores and give the same samples; the frame is
     /// whole when <see cref="Decode(Packet)"/> returns, so there is no more delay than with one. 1, the default, decodes on the calling
     /// thread, as WebAssembly in a browser needs.
@@ -222,29 +223,42 @@ public sealed class Rdd36Decoder : IVideoDecoder
         }
 
         var offsets = picture.RowOffsets(data);
-        _parallel ??= new ParallelOptions { MaxDegreeOfParallelism = _threads };
-        try
+        _rowThreads ??= new Rdd36RowThreads();
+        int next = -1;
+        object failure = new();
+        int failedRow = int.MaxValue;
+        ExceptionDispatchInfo? failed = null;
+        _rowThreads.Run(DecodeRows, Math.Min(_threads, rows) - 1);
+        failed?.Throw();
+
+        // On each thread: a row at a time, whichever is next, so that none is left with several when the others are done.
+        void DecodeRows()
         {
-            Parallel.For(
-                0,
-                rows,
-                _parallel,
-                TakeSliceDecoder,
-                (row, _, decoder) =>
+            var decoder = TakeSliceDecoder();
+            int row;
+            while ((row = Interlocked.Increment(ref next)) < rows)
+            {
+                try
                 {
                     decoder.DecodeRow(memory.Span, picture, row, offsets[row]);
-                    return decoder;
-                },
-                _sliceDecoders.Add);
-        }
-        catch (AggregateException e)
-        {
-            if (e.InnerExceptions.Count == 0)
-            {
-                throw;
+                }
+                catch (Exception e)
+                {
+                    // No more rows; those above this one are done or being decoded, so the uppermost damaged row's
+                    // exception, which one thread would have thrown, is among those caught.
+                    Interlocked.Exchange(ref next, rows);
+                    lock (failure)
+                    {
+                        if (row < failedRow)
+                        {
+                            failedRow = row;
+                            failed = ExceptionDispatchInfo.Capture(e);
+                        }
+                    }
+                }
             }
 
-            ExceptionDispatchInfo.Throw(e.InnerExceptions[0]); // as on one thread
+            _sliceDecoders.Add(decoder);
         }
     }
 

@@ -58,10 +58,10 @@ public sealed class AacDecoder : IAudioDecoder
     private readonly int[] _channelInElement;
     private readonly float[] _core = new float[1024];
 
-    // With Threads above 1: each channel's core output and SBR counters, and the options of the parallel loop.
+    // With Threads above 1: each channel's core output and SBR counters, and the threads beside the calling one.
     private float[][]? _channelCores;
     private AacStatistics[]? _channelStatistics;
-    private ParallelOptions? _parallel;
+    private WorkerThreads? _workers;
     private readonly int _threads = 1;
 
     // The packets' time base, for frames' timestamps: the stream's, or without one the output's sample rate.
@@ -121,11 +121,12 @@ public sealed class AacDecoder : IAudioDecoder
     public bool HasSbr => _config.SbrPresent || _sbr.Count > 0;
 
     /// <summary>
-    /// How many channels of a frame with spectral band replication to put through the filterbank and SBR at once, each
-    /// on a thread of the pool: they share nothing, so more threads decode a multichannel HE-AAC stream faster on more
-    /// cores and give the same samples (on a 4-core VM, 4 decoded 5.1 about 1.3 times as fast, stereo no faster: a
-    /// channel's work, about 70 µs, is not much more than handing it to another core). 1, the default, decodes
-    /// on the calling thread, as WebAssembly in a browser needs. AAC LC, whose channels take a fraction of the time, and
+    /// How many channels of a frame with spectral band replication to put through the filterbank and SBR at once, the
+    /// calling thread among those that do; the others, no more than the processors, are the decoder's own, and end after 0.2
+    /// seconds without a frame. Channels share nothing, so more threads decode HE-AAC faster on more
+    /// cores and give the same samples (on a 4-core VM, 4 decoded 5.1 about 2 times as fast, and 2 stereo 1.4 times). While frames
+    /// come one right after the other, the threads look out for the next up to 0.2 ms before they sleep, which takes processor
+    /// time; at the pace of playback they sleep. 1, the default, decodes on the calling thread, as WebAssembly in a browser needs. AAC LC, whose channels take a fraction of the time, and
     /// parametric stereo (one channel) decode on the calling thread either way.
     /// </summary>
     public int Threads
@@ -133,6 +134,9 @@ public sealed class AacDecoder : IAudioDecoder
         get => _threads;
         init => _threads = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "At least one thread is needed.");
     }
+
+    /// <summary>The threads the decoder has beside its caller's, at work or waiting for a frame.</summary>
+    internal int LiveThreads => _workers?.Alive ?? 0;
 
     /// <summary>For tests: read SBR data and output the core's samples without it, rather than refusing SBR.</summary>
     internal bool SbrParseOnly { get; init; }
@@ -429,27 +433,35 @@ public sealed class AacDecoder : IAudioDecoder
         // Each channel's own core buffer and counters, the counters added up after: nothing else is shared.
         _channelCores ??= [.. Enumerable.Range(0, _config.Channels).Select(_ => new float[1024])];
         _channelStatistics ??= [.. Enumerable.Range(0, _config.Channels).Select(_ => new AacStatistics())];
-        _parallel ??= new ParallelOptions { MaxDegreeOfParallelism = _threads };
-        try
-        {
-            Parallel.For(0, _config.Channels, _parallel, output => SynthesizeWithSbr(output, _channelCores[output], frame, _channelStatistics[output]));
-        }
-        catch (AggregateException e)
-        {
-            if (e.InnerExceptions.Count == 0)
-            {
-                throw;
-            }
-
-            ExceptionDispatchInfo.Throw(e.InnerExceptions[0]); // as on one thread
-        }
-
+        _workers ??= new WorkerThreads("AAC channels", TimeSpan.FromSeconds(0.2), spin: TimeSpan.FromMilliseconds(0.2));
+        int next = -1;
+        ExceptionDispatchInfo? failed = null;
+        _workers.Run(SynthesizeChannels, Math.Min(Math.Min(_threads, _config.Channels), Environment.ProcessorCount) - 1);
+        failed?.Throw();
         foreach (var statistics in _channelStatistics)
         {
             Statistics.AddSbrChannel(statistics);
         }
 
         return frame;
+
+        // On each thread: a channel at a time, whichever is next.
+        void SynthesizeChannels()
+        {
+            int output;
+            while ((output = Interlocked.Increment(ref next)) < _config.Channels)
+            {
+                try
+                {
+                    SynthesizeWithSbr(output, _channelCores[output], frame, _channelStatistics[output]);
+                }
+                catch (Exception e)
+                {
+                    Interlocked.Exchange(ref next, _config.Channels);
+                    Interlocked.CompareExchange(ref failed, ExceptionDispatchInfo.Capture(e), null);
+                }
+            }
+        }
     }
 
     // One output channel's core samples (into core) and SBR output (into the frame).

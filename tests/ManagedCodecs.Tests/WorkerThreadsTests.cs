@@ -1,17 +1,18 @@
 using System.Diagnostics;
-using ManagedCodecs.Rdd36;
 
-namespace ManagedCodecs.Tests.Rdd36;
+namespace ManagedCodecs.Tests;
 
-/// <summary>The threads beside the calling one that decode an RDD 36 picture's rows (<see cref="Rdd36RowThreads"/>).</summary>
-public class Rdd36RowThreadsTests
+/// <summary>The threads that share a decoder's work on a frame with the calling one (<see cref="WorkerThreads"/>).</summary>
+public class WorkerThreadsTests
 {
-    [Fact]
-    public void ReturnsWhenNoCallIsLeft()
+    [Theory]
+    [InlineData(0)]
+    [InlineData(200)]
+    public void ReturnsWhenNoCallIsLeft(int spinMicroseconds)
     {
         // Work of a few microseconds, so that threads are often late: one that begins after Run has returned, or is
         // still at work then, shows in the counts.
-        var threads = new Rdd36RowThreads();
+        var threads = new WorkerThreads("test", TimeSpan.FromSeconds(2), TimeSpan.FromMilliseconds(spinMicroseconds / 1000.0));
         var random = new Random(1);
         for (int round = 0; round < 3000; round++)
         {
@@ -50,7 +51,7 @@ public class Rdd36RowThreadsTests
     public void WorksOnAsManyThreadsAsAsked()
     {
         // Each call waits for the others, which only comes to an end with all four at once.
-        var threads = new Rdd36RowThreads();
+        var threads = new WorkerThreads("test", TimeSpan.FromSeconds(2));
         for (int round = 0; round < 20; round++)
         {
             using var together = new Barrier(4);
@@ -74,7 +75,7 @@ public class Rdd36RowThreadsTests
     [InlineData(true)]
     public void ItsThreadsEndWithoutWorkOrWhenStoppedAndStartAgain(bool stopped)
     {
-        var threads = new Rdd36RowThreads(stopped ? TimeSpan.FromHours(1) : TimeSpan.FromMilliseconds(20));
+        var threads = new WorkerThreads("test", stopped ? TimeSpan.FromHours(1) : TimeSpan.FromMilliseconds(20));
         for (int round = 0; round < 3; round++)
         {
             using var together = new Barrier(3);
@@ -97,7 +98,7 @@ public class Rdd36RowThreadsTests
     public void WorksRightAfterItIsStopped()
     {
         // The threads told to end may not have by then: they are at hand, or new ones take their place.
-        var threads = new Rdd36RowThreads();
+        var threads = new WorkerThreads("test", TimeSpan.FromSeconds(2));
         for (int round = 0; round < 500; round++)
         {
             using var together = new Barrier(3);
@@ -120,5 +121,44 @@ public class Rdd36RowThreadsTests
         threads.Run(() => both.SignalAndWait(TimeSpan.FromSeconds(30)), 2);
         Thread.Sleep(100);
         Assert.Equal(2, threads.Alive);
+    }
+
+    [Fact]
+    public void LooksOutForWorkOnlyWhileItComesSoon()
+    {
+        var threads = new WorkerThreads("test", TimeSpan.FromSeconds(30), TimeSpan.FromMilliseconds(2));
+        for (int round = 0; round < 20; round++)
+        {
+            Together();
+            Thread.Sleep(10); // more than twice the 2 ms, as between frames played
+        }
+
+        Assert.Equal(0, threads.Spins);
+
+        for (int round = 0; round < 1000; round++)
+        {
+            Together();
+        }
+
+        Assert.InRange(threads.Spins, 100, 2000);
+
+        // Both threads have each piece of work, so that neither waits for longer than from one to the next.
+        void Together()
+        {
+            using var together = new Barrier(3);
+            threads.Run(() => Assert.True(together.SignalAndWait(TimeSpan.FromSeconds(30))), 2);
+        }
+    }
+
+    [Fact]
+    public void NeverLooksOutForWorkUnlessAsked()
+    {
+        var threads = new WorkerThreads("test", TimeSpan.FromSeconds(2));
+        for (int round = 0; round < 1000; round++)
+        {
+            threads.Run(() => Thread.SpinWait(20), 2);
+        }
+
+        Assert.Equal(0, threads.Spins);
     }
 }

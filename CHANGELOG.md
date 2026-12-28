@@ -29,7 +29,7 @@ run time.
   exception, message included, as on one thread.
 - `Rdd36Decoder` decodes small slices and alpha faster on one thread: at 1080p on x64 5 to 8% less time for HQ and
   12 to 18% for proxy; for a 320x240 picture with 16-bit alpha 25 to 27% less on x64 and ARM64.
-- `AacDecoder.Threads`: with 4, HE-AAC 5.1 takes 8 to 38% less time than before and stereo 14 to 42% less, depending on the
+- `AacDecoder.Threads`: with 4, HE-AAC 5.1 takes 8 to 29% less time than before and stereo 14 to 42% less, depending on the
   machine: 1.5 to 2.3 and 1.5 to 1.7 times as fast as with one. The threads are the decoder's own instead of the thread pool's, and end after 0.2
   seconds without a frame. Decoding 5.1 as fast as it goes takes more processor time than before; at the pace of playback it doesn't.
 

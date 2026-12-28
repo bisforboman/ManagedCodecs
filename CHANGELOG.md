@@ -11,7 +11,11 @@ share internals, so each depends on the others at exactly its own version (`[X]`
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
 
-## Unreleased
+## 0.21.0 – 2026-12-28
+
+SMPTE RDD 36 video: a decoder of its own (ManagedCodecs.Rdd36, a new package), from MOV and MXF files, on several threads
+if asked. New public API, hence a minor version; code built against 0.20 keeps working, except that `MxfDemuxer` names
+this video `CodecIds.Rdd36`, no longer `"prores"`, and gives a picture's aspect ratio where it gave none.
 
 ### Added
 

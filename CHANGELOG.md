@@ -11,7 +11,11 @@ share internals, so each depends on the others at exactly its own version (`[X]`
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
 
-## Unreleased
+## 0.22.0 – 2026-12-29
+
+ONVIF cameras can be moved, reached over HTTPS and found over IPv6; thumbnails and the players take SMPTE RDD 36 video; and
+10-bit playback, RDD 36 and threaded HE-AAC are faster. New public API, hence a minor version; nothing is removed, and code
+built against 0.21 keeps working. No real camera has been tried yet, only simulated ones.
 
 ### Added
 

@@ -23,6 +23,8 @@ run time.
   (issue #527). Their H.265 profiles are listed too, but don't play. Checked against a simulated camera, not a real one.
 - `OnvifDevice.CertificateHash` pins a camera's certificate by its SHA-256, so `GetStreamsAsync` reaches cameras whose HTTPS
   certificate is self-signed. With it, no plain HTTP address is asked (issue #527).
+- `OnvifDevice.GetPtzAsync` gives an `OnvifPtz` for a camera that pans, tilts or zooms: move at a speed, stop, go to a saved
+  preset (`OnvifPreset`) or home (issue #527). Checked against a simulated camera, not a real one.
 - `OnvifDiscovery.FindAsync` finds cameras over IPv6 too. Link-local addresses get the zone of the interface the camera
   answered through, so they can be connected to.
 

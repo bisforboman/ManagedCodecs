@@ -97,6 +97,24 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
          find='"http://www.onvif.org/ver10/device/wsdl/GetCapabilities"', replace='"http://www.onvif.org/ver10/device/wsdl/GetCapabilitiesX"',
          tests="FullyQualifiedName~OnvifTests.FindsTheMediaServiceByGetCapabilitiesOnOlderDevices"),
+    # Media2 (ver20) on a camera without Media, which gives a profile's encoder only to a request that names its type;
+    # Media where a camera has both.
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find='if (Service(services, OnvifSoap.Media2) is { } media2)', replace='if (Service(services, OnvifSoap.Schema) is { } media2)',
+         tests="FullyQualifiedName~OnvifTests.GetsTheStreamsOfADeviceWithMedia2Alone"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find='new XElement(ns + "GetProfiles", new XElement(ns + "Type", "VideoEncoder"))', replace='new XElement(ns + "GetProfiles")',
+         tests="FullyQualifiedName~OnvifTests.GetsTheStreamsOfADeviceWithMedia2Alone"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find='if (Service(services, OnvifSoap.Media) is { } media)', replace='if (Service(services, OnvifSoap.Media2) is null && Service(services, OnvifSoap.Media) is { } media)',
+         tests="FullyQualifiedName~OnvifTests.AsksMediaWhereTheDeviceHasBothServices"),
+    # A profile not set up for streaming is left out; any other fault for a profile throws.
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find='if (OnvifSoap.HasFaultCode(e.Fault, "IncompleteConfiguration"))', replace="if (e.Fault is null)",
+         tests="FullyQualifiedName~OnvifTests.LeavesOutAProfileThatIsNotSetUpForStreaming"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find='if (OnvifSoap.HasFaultCode(e.Fault, "IncompleteConfiguration"))', replace="if (e.Fault is not null)",
+         tests="FullyQualifiedName~OnvifTests.ThrowsOnAnotherFaultForAProfilesStream"),
     # Answers from the network are parsed without DTDs (no entity expansion).
     dict(file="src/ManagedCodecs.Playback/Onvif/OnvifSoap.cs",
          find="DtdProcessing = DtdProcessing.Prohibit,", replace="DtdProcessing = DtdProcessing.Parse,",

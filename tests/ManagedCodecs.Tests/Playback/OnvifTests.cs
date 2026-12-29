@@ -197,6 +197,49 @@ public class OnvifTests
     [Theory]
     [InlineData(OnvifAuth.Digest)]
     [InlineData(OnvifAuth.UsernameToken)]
+    public async Task GetsTheStreamsOfADeviceWithMedia2Alone(OnvifAuth auth)
+    {
+        using var device = new OnvifTestDevice { Services = OnvifMedia.Media2, Auth = auth };
+        var streams = await new OnvifDevice(device.DeviceService).GetStreamsAsync(Credential);
+
+        Assert.Equal(["Profile_1", "Profile_2", "Profile_3"], streams.Select(s => s.Profile));
+        Assert.Equal(["mainStream", "subStream", "metadata"], streams.Select(s => s.Name));
+        Assert.Equal(("H265", 3840, 2160), (streams[0].Encoding, streams[0].Width, streams[0].Height));
+        Assert.Equal(("H264", 1280, 720), (streams[1].Encoding, streams[1].Width, streams[1].Height));
+        Assert.Equal((null, 0, 0), (streams[2].Encoding, streams[2].Width, streams[2].Height));
+        Assert.Equal(new Uri("rtsp://127.0.0.1:554/media2/Profile_2"), streams[1].Uri);
+    }
+
+    [Fact]
+    public async Task AsksMediaWhereTheDeviceHasBothServices()
+    {
+        using var device = new OnvifTestDevice { Services = OnvifMedia.Both };
+        var streams = await new OnvifDevice(device.DeviceService).GetStreamsAsync(Credential);
+        Assert.Equal(["H264", "JPEG", null], streams.Select(s => s.Encoding));
+        Assert.StartsWith("/Streaming/", streams[0].Uri.AbsolutePath, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(OnvifMedia.Media)]
+    [InlineData(OnvifMedia.Media2)]
+    public async Task LeavesOutAProfileThatIsNotSetUpForStreaming(OnvifMedia services)
+    {
+        using var device = new OnvifTestDevice { Services = services, IncompleteProfile = true };
+        var streams = await new OnvifDevice(device.DeviceService).GetStreamsAsync(Credential);
+        Assert.Equal(["Profile_1", "Profile_2"], streams.Select(s => s.Profile));
+    }
+
+    [Fact]
+    public async Task ThrowsOnAnotherFaultForAProfilesStream()
+    {
+        using var device = new OnvifTestDevice { StreamConflict = true };
+        var e = await Assert.ThrowsAnyAsync<HttpRequestException>(() => new OnvifDevice(device.DeviceService).GetStreamsAsync(Credential));
+        Assert.Contains("Another stream conflicts", e.Message, StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(OnvifAuth.Digest)]
+    [InlineData(OnvifAuth.UsernameToken)]
     public async Task ThrowsOnAWrongPassword(OnvifAuth auth)
     {
         using var device = new OnvifTestDevice { Auth = auth };

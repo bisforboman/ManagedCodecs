@@ -612,8 +612,8 @@ if (player.TakeLatest() is { } frame)
 - **Finding ONVIF cameras:** `await OnvifDiscovery.FindAsync(TimeSpan.FromSeconds(3))` lists the cameras on the
   machine's networks that answer WS-Discovery's probe (ONVIF Core 7), each once, with its name, hardware and ONVIF
   addresses; `new OnvifDevice(uri)` is one at a known address (another subnet, a VPN). `await
-  camera.GetStreamsAsync(credential)` asks it for each media profile's RTSP URL, encoding and size, for `RtspSource`:
-  with HTTP Digest, or the WS-Security UsernameToken that older cameras take instead, dated by the camera's own clock
+  camera.GetStreamsAsync(credential)` asks it for each media profile's RTSP URL, encoding and size, for `RtspSource`
+  (from ONVIF's Media service, or Media2 on a camera without it): with HTTP Digest, or the WS-Security UsernameToken that older cameras take instead, dated by the camera's own clock
   (docs/decisions/2026-11-27-live-onvif.md). `mcdec --onvif` lists them. Checked against a simulated camera and an
   independent WS-Discovery responder, not yet against a real camera (docs/conformance.md, ONVIF).
 - **Sound:** `new RtspSource(uri) { Audio = true }` plays the camera's sound too: the first audio track of its SDP

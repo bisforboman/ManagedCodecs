@@ -49,7 +49,7 @@ GetCapabilities), ONVIF Media Service Specification 24.12 (5.2.2 GetProfiles, 5.
   Its addresses are ordered with the one on the host it answered from first.
 - **The media service's address** from GetServices (the service with namespace
   `http://www.onvif.org/ver10/media/wsdl`), else from GetCapabilities (older devices), else the device service's own.
-  Media (ver10) only: every Profile S camera has it; Media2 (ver20) alone, without ver10, is not handled.
+  Media (ver10) only: every Profile S camera has it; Media2 (ver20) alone was added later (below).
 - **Stream URIs** by GetProfiles, then GetStreamUri for each profile with `RTP-Unicast` over `RTSP`.
 - **Authentication:** HTTP Digest (RFC 2617) first, which Core 5.9.1 makes the rule, through the HTTP handler's
   credentials. A device answering 400 or 401 with a SOAP fault (`NotAuthorized`) gets the WS-Security
@@ -68,5 +68,19 @@ docs/conformance.md, ONVIF. No IP camera is in reach of the sandbox (#527, Not t
   and with UsernameToken only, and its clock hours off.
 - An independent WS-Discovery responder: Python's `wsdiscovery` package publishing a service with ONVIF's types and
   scopes, which mcdec finds.
-- What is not tried: a real camera, Media2-only devices, IPv6 discovery and HTTPS device services with
+- What is not tried: a real camera, IPv6 discovery and HTTPS device services with
   self-signed certificates (`GetStreamsAsync` uses the platform's certificate checks).
+
+## Media2 (2026-12-29)
+
+The owner chose this from #527's list. A camera may have ONVIF's second media service (Profile T's) without the first.
+Implemented from ONVIF Media2 Service Specification 26.06 (5.1.2 GetProfiles, 5.4.1 GetStreamUri) and its WSDL.
+
+- **Media first, Media2 only without it.** Cameras that have both keep giving the streams they gave before. Media can't
+  name H.265 (its encodings are JPEG, MPEG4 and H264), but the library doesn't play that either.
+- **GetProfiles asks for `VideoEncoder`:** a request without a type gets the profiles without their configurations.
+- **GetStreamUri asks for `RTSP`**, RTP over the RTSP connection, which `RtspSource` tries first.
+- **GetServices is the only way to it:** GetCapabilities has no element for Media2.
+- **A profile not set up for streaming** (the `IncompleteConfiguration` fault) is left out, from Media too. Before, one
+  such profile made `GetStreamsAsync` throw. Any other fault still does.
+- No public API change. Checked against the simulated device only; no real camera.

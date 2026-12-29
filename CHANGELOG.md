@@ -19,6 +19,12 @@ run time.
   `VideoTexture` and the Unity package with them). An alpha plane is left out: the pixels are opaque.
   `ThumbnailOptions.MaxPixels` holds for the size a frame's own header gives, before it is decoded, and
   `PlaybackOptions.DecoderThreads` sets this decoder's threads too.
+- `OnvifDevice.GetStreamsAsync` lists the streams of cameras that have ONVIF's Media2 service and not the older Media
+  (issue #527). Their H.265 profiles are listed too, but don't play. Checked against a simulated camera, not a real one.
+
+### Fixed
+
+- `OnvifDevice.GetStreamsAsync` leaves out a profile the camera says is not set up for streaming, instead of throwing.
 
 ### Changed
 

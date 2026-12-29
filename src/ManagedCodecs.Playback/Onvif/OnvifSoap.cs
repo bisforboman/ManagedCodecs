@@ -21,6 +21,7 @@ internal static class OnvifSoap
     public static readonly XNamespace Device = "http://www.onvif.org/ver10/device/wsdl";
     public static readonly XNamespace NetworkWsdl = "http://www.onvif.org/ver10/network/wsdl";
     public static readonly XNamespace Media = "http://www.onvif.org/ver10/media/wsdl";
+    public static readonly XNamespace Media2 = "http://www.onvif.org/ver20/media/wsdl";
     public static readonly XNamespace Schema = "http://www.onvif.org/ver10/schema";
     public static readonly XNamespace Security = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
     public static readonly XNamespace Utility = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
@@ -63,6 +64,7 @@ internal static class OnvifSoap
             new XAttribute(XNamespace.Xmlns + "s", Envelope12),
             new XAttribute(XNamespace.Xmlns + "tds", Device),
             new XAttribute(XNamespace.Xmlns + "trt", Media),
+            new XAttribute(XNamespace.Xmlns + "tr2", Media2),
             new XAttribute(XNamespace.Xmlns + "tt", Schema),
             security is null ? new XElement(Envelope12 + "Header") : new XElement(Envelope12 + "Header", security),
             new XElement(Envelope12 + "Body", body));
@@ -144,9 +146,12 @@ internal static class OnvifSoap
         document.Root?.Elements().FirstOrDefault(e => e.Name.LocalName == "Body")?.Elements().FirstOrDefault();
 
     /// <summary>Whether <paramref name="element"/> is a SOAP fault saying the request wasn't authorized (ONVIF Core 5.9.1: <c>ter:NotAuthorized</c>).</summary>
-    public static bool IsNotAuthorized(XElement? element) =>
+    public static bool IsNotAuthorized(XElement? element) => HasFaultCode(element, "NotAuthorized");
+
+    /// <summary>Whether <paramref name="element"/> is a SOAP fault with this code or subcode, in whatever prefix the device gives it.</summary>
+    public static bool HasFaultCode(XElement? element, string code) =>
         element is not null && element.Name.LocalName == "Fault"
-        && element.Descendants().Any(e => e.Name.LocalName == "Value" && e.Value.Trim().EndsWith("NotAuthorized", StringComparison.Ordinal));
+        && element.Descendants().Any(e => e.Name.LocalName == "Value" && e.Value.Trim().EndsWith(code, StringComparison.Ordinal));
 
     /// <summary>A fault's reason text, or its code where it gives none.</summary>
     public static string FaultReason(XElement fault) =>

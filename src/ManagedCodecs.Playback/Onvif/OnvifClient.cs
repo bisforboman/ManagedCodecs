@@ -41,7 +41,7 @@ internal sealed class OnvifClient : IDisposable
 
     /// <summary>Calls <paramref name="action"/> at <paramref name="service"/> and returns its answer's body element.</summary>
     /// <exception cref="UnauthorizedAccessException">The device refused the request's credentials, or asked for some and none were given.</exception>
-    /// <exception cref="HttpRequestException">Another HTTP failure, or a SOAP fault.</exception>
+    /// <exception cref="HttpRequestException">Another HTTP failure, or a SOAP fault (<see cref="OnvifFaultException"/>).</exception>
     /// <exception cref="InvalidDataException">An answer that isn't a SOAP envelope.</exception>
     public async Task<XElement> CallAsync(Uri service, string action, XElement body, CancellationToken cancellationToken)
     {
@@ -67,7 +67,7 @@ internal sealed class OnvifClient : IDisposable
 
         if (content.Name.LocalName == "Fault")
         {
-            throw new HttpRequestException($"The camera answered {action} with a fault: {OnvifSoap.FaultReason(content)}");
+            throw new OnvifFaultException(content, $"The camera answered {action} with a fault: {OnvifSoap.FaultReason(content)}");
         }
 
         if (status != HttpStatusCode.OK)
@@ -169,4 +169,11 @@ internal sealed class OnvifClient : IDisposable
             return TimeSpan.Zero;
         }
     }
+}
+
+/// <summary>A SOAP fault other than a refusal of the credentials, with the fault for what its codes say.</summary>
+internal sealed class OnvifFaultException(XElement fault, string message) : HttpRequestException(message)
+{
+    /// <summary>The answer's Fault element.</summary>
+    public XElement Fault { get; } = fault;
 }

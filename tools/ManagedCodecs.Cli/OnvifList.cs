@@ -14,7 +14,7 @@ internal static class OnvifList
         int failed = 0;
         foreach (var device in devices)
         {
-            Console.WriteLine($"{device.Name ?? "(no name)"} | {device.Hardware ?? "(no hardware)"} | {device.Endpoint} | {string.Join(" ", device.Addresses)}");
+            Console.WriteLine($"{device.Name ?? "(no name)"} | {device.Hardware ?? "(no hardware)"} | {device.Endpoint} | {string.Join(" ", device.Addresses.Select(a => a.OriginalString))}");
             if (user is null)
             {
                 continue;

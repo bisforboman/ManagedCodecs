@@ -24,7 +24,9 @@ public sealed class OnvifStream
 
     /// <summary>
     /// The stream's RTSP URL, for <see cref="RtspSource"/> with the same credentials. Some cameras put the credentials
-    /// it needs into it; some, behind a NAT, give their local address.
+    /// it needs into it; some, behind a NAT, give their local address. A link-local IPv6 address (<c>fe80::...</c>) has
+    /// this machine's interface as its zone, which <see cref="System.Uri.OriginalString"/> shows and
+    /// <see cref="System.Uri.AbsoluteUri"/> leaves out.
     /// </summary>
     public Uri Uri { get; }
 
@@ -41,5 +43,5 @@ public sealed class OnvifStream
     public int Height { get; }
 
     /// <inheritdoc/>
-    public override string ToString() => Width > 0 ? $"{Name}: {Encoding} {Width}x{Height}, {Uri}" : $"{Name}: {Encoding}, {Uri}";
+    public override string ToString() => Width > 0 ? $"{Name}: {Encoding} {Width}x{Height}, {Uri.OriginalString}" : $"{Name}: {Encoding}, {Uri.OriginalString}";
 }

@@ -1,8 +1,11 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Net;
+using System.Net.Security;
 using System.Net.Sockets;
+using System.Security.Authentication;
 using System.Security.Cryptography;
+using System.Security.Cryptography.X509Certificates;
 using System.Text;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
@@ -48,6 +51,7 @@ public sealed class OnvifTestDevice : IDisposable
 
     private static readonly Regex DigestParameter = new(@"([a-z]+)=(""[^""]*""|[^,\s]*)", RegexOptions.CultureInvariant);
 
+    private readonly string _host = "127.0.0.1";
     private readonly Socket _udp;
     private readonly TcpListener _http;
     private readonly CancellationTokenSource _stop = new();
@@ -56,10 +60,35 @@ public sealed class OnvifTestDevice : IDisposable
     private readonly string _nonce = Convert.ToHexString(RandomNumberGenerator.GetBytes(16));
 
     /// <param name="multicast">Joins 239.255.255.250:3702 on loopback (shared, with address reuse) instead of a port of its own.</param>
-    public OnvifTestDevice(bool multicast = false)
+    /// <param name="ipv6">
+    /// An IPv6 address of this machine to be reached at instead of 127.0.0.1, a link-local one with its zone; multicast
+    /// then joins [FF02::C]:3702 on that zone's interface.
+    /// </param>
+    public OnvifTestDevice(bool multicast = false, IPAddress? ipv6 = null)
     {
-        _http = new TcpListener(IPAddress.Loopback, 0);
+        _http = new TcpListener(ipv6 ?? IPAddress.Loopback, 0);
         _http.Start();
+        if (ipv6 is not null)
+        {
+            // Its URLs name the address as a camera does: without the zone, which only this machine knows.
+            _host = $"[{new IPAddress(ipv6.GetAddressBytes())}]";
+            _udp = new Socket(AddressFamily.InterNetworkV6, SocketType.Dgram, ProtocolType.Udp);
+            if (multicast)
+            {
+                _udp.SetSocketOption(SocketOptionLevel.Socket, SocketOptionName.ReuseAddress, true);
+                _udp.Bind(new IPEndPoint(IPAddress.IPv6Any, 3702));
+                _udp.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.AddMembership, new IPv6MulticastOption(IPAddress.Parse("FF02::C"), ipv6.ScopeId));
+            }
+            else
+            {
+                _udp.Bind(new IPEndPoint(ipv6, 0));
+            }
+
+            _udpLoop = Task.Run(UdpLoopAsync);
+            _httpLoop = Task.Run(HttpLoopAsync);
+            return;
+        }
+
         _udp = new Socket(AddressFamily.InterNetwork, SocketType.Dgram, ProtocolType.Udp);
         if (multicast)
         {
@@ -77,10 +106,10 @@ public sealed class OnvifTestDevice : IDisposable
     }
 
     /// <summary>The discovery responder's address (for a unicast probe).</summary>
-    public IPEndPoint DiscoveryEndPoint => new(IPAddress.Loopback, ((IPEndPoint)_udp.LocalEndPoint!).Port);
+    public IPEndPoint DiscoveryEndPoint => (IPEndPoint)_udp.LocalEndPoint!;
 
     /// <summary>The device service's URL.</summary>
-    public Uri DeviceService => new($"http://127.0.0.1:{((IPEndPoint)_http.LocalEndpoint).Port}/onvif/device_service");
+    public Uri DeviceService => new(Address("/onvif/device_service"));
 
     public string Endpoint { get; init; } = "urn:uuid:" + Guid.NewGuid();
 
@@ -130,6 +159,12 @@ public sealed class OnvifTestDevice : IDisposable
     /// <summary>GetStreamUri for the second profile answers with a fault that says nothing of the profile's configuration.</summary>
     public bool StreamConflict { get; init; }
 
+    /// <summary>Serves HTTPS with this certificate (and its private key), on the same port.</summary>
+    public X509Certificate2? Certificate { get; init; }
+
+    /// <summary>Names its media services' addresses over plain HTTP, whatever it was asked over (against ONVIF Core 8.1.2.1).</summary>
+    public bool NamesMediaOverHttp { get; init; }
+
     /// <summary>The probes received, by message ID.</summary>
     public List<string> ProbeIds { get; } = [];
 
@@ -163,7 +198,7 @@ public sealed class OnvifTestDevice : IDisposable
             SocketReceiveFromResult result;
             try
             {
-                result = await _udp.ReceiveFromAsync(buffer, SocketFlags.None, new IPEndPoint(IPAddress.Any, 0), _stop.Token);
+                result = await _udp.ReceiveFromAsync(buffer, SocketFlags.None, new IPEndPoint(_udp.AddressFamily == AddressFamily.InterNetworkV6 ? IPAddress.IPv6Any : IPAddress.Any, 0), _stop.Token);
             }
             catch (Exception e) when (e is SocketException or ObjectDisposedException or OperationCanceledException)
             {
@@ -274,7 +309,22 @@ public sealed class OnvifTestDevice : IDisposable
     {
         using (client)
         {
-            var stream = client.GetStream();
+            Stream stream = client.GetStream();
+            if (Certificate is not null)
+            {
+                var tls = new SslStream(stream);
+                try
+                {
+                    await tls.AuthenticateAsServerAsync(Certificate);
+                }
+                catch (Exception e) when (e is AuthenticationException or IOException)
+                {
+                    return; // the client refused the certificate
+                }
+
+                stream = tls;
+            }
+
             try
             {
                 while (true)
@@ -299,7 +349,7 @@ public sealed class OnvifTestDevice : IDisposable
         }
     }
 
-    private static async Task<(string? Method, string? Path, Dictionary<string, string> Headers, string Body)> ReadRequestAsync(NetworkStream stream)
+    private static async Task<(string? Method, string? Path, Dictionary<string, string> Headers, string Body)> ReadRequestAsync(Stream stream)
     {
         var head = new List<byte>();
         var one = new byte[1];
@@ -394,12 +444,14 @@ public sealed class OnvifTestDevice : IDisposable
 
     private static readonly XNamespace Tr2 = "http://www.onvif.org/ver20/media/wsdl";
 
-    private string Media => Address(MediaPath);
+    private string Media => MediaAddress(MediaPath);
 
-    private string Address(string path) => $"http://127.0.0.1:{((IPEndPoint)_http.LocalEndpoint).Port}{path}";
+    private string MediaAddress(string path) => NamesMediaOverHttp ? Address(path).Replace("https://", "http://", StringComparison.Ordinal) : Address(path);
+
+    private string Address(string path) => $"{(Certificate is null ? "http" : "https")}://{_host}:{((IPEndPoint)_http.LocalEndpoint).Port}{path}";
 
     private string Service(string ns, string path) =>
-        $"<tds:Service><tds:Namespace>{ns}</tds:Namespace><tds:XAddr>{Address(path)}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>";
+        $"<tds:Service><tds:Namespace>{ns}</tds:Namespace><tds:XAddr>{MediaAddress(path)}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>";
 
     /// <summary>Media2 5.1.2: a profile's configurations are only those of the types the request names, none without any.</summary>
     private static string Media2Profiles(XElement call)
@@ -430,7 +482,7 @@ public sealed class OnvifTestDevice : IDisposable
         }
 
         return StreamFault(token)
-            ?? (200, "", Envelope($"<tr2:GetStreamUriResponse><tr2:Uri>rtsp://127.0.0.1:554/media2/{token}</tr2:Uri></tr2:GetStreamUriResponse>"));
+            ?? (200, "", Envelope($"<tr2:GetStreamUriResponse><tr2:Uri>rtsp://{_host}:554/media2/{token}</tr2:Uri></tr2:GetStreamUriResponse>"));
     }
 
     private (int, string, string)? StreamFault(string token) => token switch
@@ -458,7 +510,7 @@ public sealed class OnvifTestDevice : IDisposable
 
         string channel = token switch { "Profile_1" => "101", "Profile_2" => "102", _ => "103" };
         return (200, "", Envelope($"""
-            <trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>rtsp://127.0.0.1:554/Streaming/Channels/{channel}?transportmode=unicast&amp;profile={token}</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT0S</tt:Timeout></trt:MediaUri></trt:GetStreamUriResponse>
+            <trt:GetStreamUriResponse><trt:MediaUri><tt:Uri>rtsp://{_host}:554/Streaming/Channels/{channel}?transportmode=unicast&amp;profile={token}</tt:Uri><tt:InvalidAfterConnect>false</tt:InvalidAfterConnect><tt:InvalidAfterReboot>false</tt:InvalidAfterReboot><tt:Timeout>PT0S</tt:Timeout></trt:MediaUri></trt:GetStreamUriResponse>
             """));
     }
 

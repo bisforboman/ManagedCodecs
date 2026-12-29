@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Net;
 using System.Xml.Linq;
 using ManagedCodecs.Playback.Onvif;
+using ManagedCodecs.Playback.Rtsp;
 
 namespace ManagedCodecs.Playback;
 
@@ -63,6 +64,27 @@ public sealed class OnvifDevice
     public string? Hardware => Scope(HardwareScope);
 
     /// <summary>
+    /// The SHA-256 of the certificate the camera presents over HTTPS, in hex, as <see cref="RtspSource.CertificateHash"/>
+    /// takes it: that certificate is accepted whatever its chain, name or dates, and no other. With it,
+    /// <see cref="GetStreamsAsync"/> asks only the camera's <c>https://</c> addresses, never one over plain HTTP. Null (the
+    /// default) leaves the check to the system, which refuses most cameras' self-signed certificates. Set it before
+    /// <see cref="GetStreamsAsync"/>. The streams it gives are most often <c>rtsp://</c>, which it says nothing about.
+    /// </summary>
+    /// <exception cref="ArgumentException">Not 32 bytes of hex.</exception>
+    public string? CertificateHash
+    {
+        get => _certificateHash;
+        set
+        {
+            _pinned = value is null ? null : CertificatePin.Parse(value, nameof(CertificateHash));
+            _certificateHash = value;
+        }
+    }
+
+    private string? _certificateHash;
+    private byte[]? _pinned;
+
+    /// <summary>
     /// Its media profiles and each one's RTSP URL (GetProfiles, then GetStreamUri for RTP over RTSP, from ONVIF's Media
     /// service, or Media2 on a camera without it), from the first of its <see cref="Addresses"/> that answers. A profile
     /// the camera says is not set up for streaming is left out.
@@ -73,16 +95,25 @@ public sealed class OnvifDevice
     /// </param>
     /// <param name="cancellationToken">Cancels the requests.</param>
     /// <exception cref="UnauthorizedAccessException">The camera refused the credentials, or asked for some and none were given.</exception>
-    /// <exception cref="HttpRequestException">No address answered, or one answered with an error.</exception>
+    /// <exception cref="HttpRequestException">
+    /// No address answered, or one answered with an error; its certificate was refused; or <see cref="CertificateHash"/> is
+    /// set and the camera has no <c>https://</c> address.
+    /// </exception>
     /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
     public async Task<IReadOnlyList<OnvifStream>> GetStreamsAsync(NetworkCredential? credential, CancellationToken cancellationToken = default)
     {
+        var pinned = _pinned;
         HttpRequestException? failure = null;
         foreach (var address in Addresses)
         {
+            if (pinned is not null && address.Scheme != Uri.UriSchemeHttps)
+            {
+                continue; // plain HTTP: any device could answer there
+            }
+
             try
             {
-                return await GetStreamsFromAsync(address, credential, null, cancellationToken).ConfigureAwait(false);
+                return await GetStreamsFromAsync(address, credential, pinned, null, cancellationToken).ConfigureAwait(false);
             }
             catch (HttpRequestException e)
             {
@@ -90,17 +121,28 @@ public sealed class OnvifDevice
             }
         }
 
-        throw failure ?? new HttpRequestException("The camera has no device service address.");
+        throw failure ?? new HttpRequestException(pinned is null
+            ? "The camera has no device service address."
+            : "The camera has no https:// device service address, which CertificateHash is for.");
     }
 
     /// <inheritdoc/>
-    public override string ToString() => $"{Name ?? Endpoint ?? "ONVIF device"} ({string.Join(", ", Addresses)})";
+    public override string ToString() => $"{Name ?? Endpoint ?? "ONVIF device"} ({string.Join(", ", Addresses.Select(a => a.OriginalString))})";
 
     /// <summary>The streams from one device service address; <paramref name="handler"/> for tests.</summary>
-    internal static async Task<IReadOnlyList<OnvifStream>> GetStreamsFromAsync(Uri address, NetworkCredential? credential, HttpMessageHandler? handler, CancellationToken cancellationToken)
+    internal static async Task<IReadOnlyList<OnvifStream>> GetStreamsFromAsync(Uri address, NetworkCredential? credential, byte[]? pinned, HttpMessageHandler? handler, CancellationToken cancellationToken)
     {
-        using var client = new OnvifClient(address, credential, handler);
+        using var client = new OnvifClient(address, credential, pinned, handler);
         var (media, isMedia2) = await MediaServiceAsync(client, address, cancellationToken).ConfigureAwait(false);
+        if (pinned is not null && media.Scheme != Uri.UriSchemeHttps)
+        {
+            // ONVIF Core 8.1.2.1: the address a device gives has the request's scheme.
+            throw new HttpRequestException($"The camera, asked over HTTPS, names a media service over plain HTTP ({media}), which the pinned certificate can't protect.");
+        }
+
+        // A link-local address (IPv6) the camera gives needs the zone this one is reached through.
+        long zone = IPv6Zone.Of(address);
+        media = IPv6Zone.Add(media, zone);
         var ns = isMedia2 ? OnvifSoap.Media2 : OnvifSoap.Media;
 
         // Media2 leaves a profile's configurations out unless the request names their types (Media2 5.1.2).
@@ -144,7 +186,7 @@ public sealed class OnvifDevice
             var resolution = OnvifSoap.Children(encoder, "Resolution").FirstOrDefault();
             string name = OnvifSoap.Children(profile, "Name").FirstOrDefault()?.Value.Trim() is { Length: > 0 } n ? n : token!;
             string? encoding = OnvifSoap.Children(encoder, "Encoding").FirstOrDefault()?.Value.Trim();
-            streams.Add(new OnvifStream(token!, name, uri, string.IsNullOrEmpty(encoding) ? null : encoding, Number(resolution, "Width"), Number(resolution, "Height")));
+            streams.Add(new OnvifStream(token!, name, IPv6Zone.Add(uri, zone), string.IsNullOrEmpty(encoding) ? null : encoding, Number(resolution, "Width"), Number(resolution, "Height")));
         }
 
         return streams;

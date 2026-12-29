@@ -20,7 +20,8 @@ internal sealed record RtspRequest(int Connection, string Method, string Url, Di
 /// </summary>
 internal sealed class RtspTestServer : IDisposable
 {
-    private readonly TcpListener _listener = new(IPAddress.Loopback, 0);
+    private readonly TcpListener _listener;
+    private readonly IPAddress _address;
     private readonly UdpClient _rtp = new(new IPEndPoint(IPAddress.Loopback, 0));
     private readonly UdpClient _rtcp = new(new IPEndPoint(IPAddress.Loopback, 0));
 
@@ -33,8 +34,10 @@ internal sealed class RtspTestServer : IDisposable
     private int _connections;
     private readonly ConcurrentDictionary<string, TaskCompletionSource<ByteReader>> _tunnels = new();
 
-    public RtspTestServer(string sdp, Func<RtspPlay, Task> onPlay)
+    public RtspTestServer(string sdp, Func<RtspPlay, Task> onPlay, IPAddress? address = null)
     {
+        _address = address ?? IPAddress.Loopback; // or an IPv6 one, a link-local one with its zone (RTP over the connection only)
+        _listener = new TcpListener(_address, 0);
         Sdp = sdp;
         OnPlay = onPlay;
         _listener.Start();
@@ -112,7 +115,7 @@ internal sealed class RtspTestServer : IDisposable
     /// </summary>
     public ConcurrentQueue<(int Channel, byte[] Data)> Interleaved { get; } = new();
 
-    public Uri Uri => new($"{(Certificate is null ? "rtsp://127.0.0.1" : "rtsps://localhost")}:{((IPEndPoint)_listener.LocalEndpoint).Port}/stream");
+    public Uri Uri => new($"{(Certificate is not null ? "rtsps://localhost" : _address.AddressFamily == AddressFamily.InterNetworkV6 ? $"rtsp://[{_address}]" : "rtsp://127.0.0.1")}:{((IPEndPoint)_listener.LocalEndpoint).Port}/stream");
 
     /// <summary>Serve RTSPS: each connection over TLS with this certificate (and its private key).</summary>
     public System.Security.Cryptography.X509Certificates.X509Certificate2? Certificate { get; set; }

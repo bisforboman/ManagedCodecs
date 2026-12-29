@@ -30,7 +30,7 @@ public sealed class OnvifStream
 
     /// <summary>
     /// The video encoding the profile's encoder is set to, as the camera names it (<c>H264</c>, <c>JPEG</c>, <c>H265</c>,
-    /// <c>MPEG4</c>), or null when the profile has no video encoder. <see cref="LivePlayer"/> plays H264 and JPEG.
+    /// <c>MPEG4</c>, or <c>MPV4-ES</c> from Media2), or null when the profile has no video encoder. <see cref="LivePlayer"/> plays H264 and JPEG.
     /// </summary>
     public string? Encoding { get; }
 

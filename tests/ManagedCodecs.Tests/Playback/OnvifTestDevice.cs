@@ -22,6 +22,19 @@ public enum OnvifAuth
     UsernameToken,
 }
 
+/// <summary>The media services a simulated ONVIF device lists in GetServices.</summary>
+public enum OnvifMedia
+{
+    /// <summary>Media (ver10) alone.</summary>
+    Media,
+
+    /// <summary>Media2 (ver20) alone.</summary>
+    Media2,
+
+    /// <summary>Media2, then Media.</summary>
+    Both,
+}
+
 /// <summary>
 /// A simulated ONVIF camera, written from the specifications independently of the library's code: a WS-Discovery
 /// responder (on a port of its own, or joined to the multicast group) and an HTTP server answering GetServices,
@@ -108,11 +121,22 @@ public sealed class OnvifTestDevice : IDisposable
     /// <summary>The media service's path (on the device service's host and port).</summary>
     public string MediaPath { get; init; } = "/onvif/media_service";
 
+    /// <summary>The media services it has. Media2's is at <see cref="Media2Path"/>.</summary>
+    public OnvifMedia Services { get; init; } = OnvifMedia.Media;
+
+    /// <summary>Its last profile is one a client made and hasn't filled: GetStreamUri answers IncompleteConfiguration.</summary>
+    public bool IncompleteProfile { get; init; }
+
+    /// <summary>GetStreamUri for the second profile answers with a fault that says nothing of the profile's configuration.</summary>
+    public bool StreamConflict { get; init; }
+
     /// <summary>The probes received, by message ID.</summary>
     public List<string> ProbeIds { get; } = [];
 
     /// <summary>The SOAP actions received over HTTP, in order.</summary>
     public List<string> Calls { get; } = [];
+
+    private const string Media2Path = "/onvif/media2_service";
 
     public void Dispose()
     {
@@ -341,14 +365,18 @@ public sealed class OnvifTestDevice : IDisposable
             "GetServices" when deviceService => (200, "", Envelope($"""
                 <tds:GetServicesResponse>
                   <tds:Service><tds:Namespace>http://www.onvif.org/ver10/device/wsdl</tds:Namespace><tds:XAddr>{DeviceService.AbsoluteUri}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>
-                  <tds:Service><tds:Namespace>http://www.onvif.org/ver10/media/wsdl</tds:Namespace><tds:XAddr>{Media}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>
+                  {(Services == OnvifMedia.Media ? "" : Service("http://www.onvif.org/ver20/media/wsdl", Media2Path))}
+                  {(Services == OnvifMedia.Media2 ? "" : Service("http://www.onvif.org/ver10/media/wsdl", MediaPath))}
                 </tds:GetServicesResponse>
                 """)),
+            "GetCapabilities" when deviceService && Services == OnvifMedia.Media2 => (200, "", Envelope("<tds:GetCapabilitiesResponse><tds:Capabilities/></tds:GetCapabilitiesResponse>")),
             "GetCapabilities" when deviceService => (200, "", Envelope($"""
                 <tds:GetCapabilitiesResponse><tds:Capabilities><tt:Media><tt:XAddr>{Media}</tt:XAddr></tt:Media></tds:Capabilities></tds:GetCapabilitiesResponse>
                 """)),
             "GetSystemDateAndTime" when deviceService => (200, "", Envelope(DateAndTime())),
-            "GetProfiles" when path == MediaPath => (200, "", Envelope("""
+            "GetProfiles" when path == Media2Path && Services != OnvifMedia.Media && call.Name.Namespace == Tr2 => (200, "", Envelope(Media2Profiles(call))),
+            "GetStreamUri" when path == Media2Path && Services != OnvifMedia.Media && call.Name.Namespace == Tr2 => Media2StreamUri(call),
+            "GetProfiles" when path == MediaPath && Services != OnvifMedia.Media2 && call.Name.Namespace != Tr2 => (200, "", Envelope("""
                 <trt:GetProfilesResponse>
                   <trt:Profiles token="Profile_1" fixed="true"><tt:Name>mainStream</tt:Name>
                     <tt:VideoEncoderConfiguration token="VE1"><tt:Name>VE1</tt:Name><tt:Encoding>H264</tt:Encoding><tt:Resolution><tt:Width>1920</tt:Width><tt:Height>1080</tt:Height></tt:Resolution></tt:VideoEncoderConfiguration>
@@ -359,14 +387,60 @@ public sealed class OnvifTestDevice : IDisposable
                   <trt:Profiles token="Profile_3" fixed="false"><tt:Name>metadata</tt:Name></trt:Profiles>
                 </trt:GetProfilesResponse>
                 """)),
-            "GetStreamUri" when path == MediaPath => StreamUri(call),
+            "GetStreamUri" when path == MediaPath && Services != OnvifMedia.Media2 && call.Name.Namespace != Tr2 => StreamUri(call),
             _ => (400, "", Fault("ter:ActionNotSupported", "Unknown action " + action)),
         };
     }
 
-    private string Media => $"http://127.0.0.1:{((IPEndPoint)_http.LocalEndpoint).Port}{MediaPath}";
+    private static readonly XNamespace Tr2 = "http://www.onvif.org/ver20/media/wsdl";
 
-    private static (int, string, string) StreamUri(XElement call)
+    private string Media => Address(MediaPath);
+
+    private string Address(string path) => $"http://127.0.0.1:{((IPEndPoint)_http.LocalEndpoint).Port}{path}";
+
+    private string Service(string ns, string path) =>
+        $"<tds:Service><tds:Namespace>{ns}</tds:Namespace><tds:XAddr>{Address(path)}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>";
+
+    /// <summary>Media2 5.1.2: a profile's configurations are only those of the types the request names, none without any.</summary>
+    private static string Media2Profiles(XElement call)
+    {
+        var types = call.Elements(Tr2 + "Type").Select(t => t.Value).ToArray();
+        string Profile(string token, string name, string? encoding, int width, int height)
+        {
+            string source = types.Contains("All") || types.Contains("VideoSource")
+                ? "<tr2:VideoSource token=\"VS1\"><tt:Name>VS1</tt:Name><tt:UseCount>1</tt:UseCount><tt:SourceToken>S1</tt:SourceToken><tt:Bounds x=\"0\" y=\"0\" width=\"3840\" height=\"2160\"/></tr2:VideoSource>"
+                : "";
+            string encoder = encoding is not null && (types.Contains("All") || types.Contains("VideoEncoder"))
+                ? $"<tr2:VideoEncoder token=\"VE_{token}\" GovLength=\"50\" Profile=\"Main\"><tt:Name>VE</tt:Name><tt:UseCount>1</tt:UseCount><tt:Encoding>{encoding}</tt:Encoding><tt:Resolution><tt:Width>{width}</tt:Width><tt:Height>{height}</tt:Height></tt:Resolution><tt:Quality>4</tt:Quality></tr2:VideoEncoder>"
+                : "";
+            string configurations = types.Length == 0 ? "" : $"<tr2:Configurations>{source}{encoder}</tr2:Configurations>";
+            return $"<tr2:Profiles token=\"{token}\" fixed=\"true\"><tr2:Name>{name}</tr2:Name>{configurations}</tr2:Profiles>";
+        }
+
+        return $"<tr2:GetProfilesResponse>{Profile("Profile_1", "mainStream", "H265", 3840, 2160)}{Profile("Profile_2", "subStream", "H264", 1280, 720)}{Profile("Profile_3", "metadata", null, 0, 0)}</tr2:GetProfilesResponse>";
+    }
+
+    /// <summary>Media2 5.4.1: one name for the stream and its transport, and the URI straight in the response.</summary>
+    private (int, string, string) Media2StreamUri(XElement call)
+    {
+        string token = call.Element(Tr2 + "ProfileToken")!.Value;
+        if (call.Element(Tr2 + "Protocol")?.Value != "RTSP")
+        {
+            return (400, "", Fault("ter:InvalidStreamSetup", "Unsupported protocol"));
+        }
+
+        return StreamFault(token)
+            ?? (200, "", Envelope($"<tr2:GetStreamUriResponse><tr2:Uri>rtsp://127.0.0.1:554/media2/{token}</tr2:Uri></tr2:GetStreamUriResponse>"));
+    }
+
+    private (int, string, string)? StreamFault(string token) => token switch
+    {
+        "Profile_3" when IncompleteProfile => (500, "", Fault("ter:Action", "The profile has no source configuration", "ter:IncompleteConfiguration")),
+        "Profile_2" when StreamConflict => (400, "", Fault("ter:OperationProhibited", "Another stream conflicts", "ter:StreamConflict")),
+        _ => null,
+    };
+
+    private (int, string, string) StreamUri(XElement call)
     {
         XNamespace trt = "http://www.onvif.org/ver10/media/wsdl";
         XNamespace tt = "http://www.onvif.org/ver10/schema";
@@ -375,6 +449,11 @@ public sealed class OnvifTestDevice : IDisposable
         if (setup.Element(tt + "Stream")?.Value != "RTP-Unicast" || setup.Element(tt + "Transport")?.Element(tt + "Protocol")?.Value != "RTSP")
         {
             return (400, "", Fault("ter:InvalidStreamSetup", "Unsupported stream setup"));
+        }
+
+        if (StreamFault(token) is { } fault)
+        {
+            return fault;
         }
 
         string channel = token switch { "Profile_1" => "101", "Profile_2" => "102", _ => "103" };
@@ -440,10 +519,10 @@ public sealed class OnvifTestDevice : IDisposable
 
     private static string Envelope(string body) => $"""
         <?xml version="1.0" encoding="UTF-8"?>
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><env:Body>{body}</env:Body></env:Envelope>
+        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><env:Body>{body}</env:Body></env:Envelope>
         """;
 
-    private static string Fault(string subcode, string reason) => Envelope($"""
-        <env:Fault xmlns:ter="http://www.onvif.org/ver10/error"><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>{subcode}</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">{reason}</env:Text></env:Reason></env:Fault>
+    private static string Fault(string subcode, string reason, string? detail = null) => Envelope($"""
+        <env:Fault xmlns:ter="http://www.onvif.org/ver10/error"><env:Code><env:Value>env:Sender</env:Value><env:Subcode><env:Value>{subcode}</env:Value>{(detail is null ? "" : $"<env:Subcode><env:Value>{detail}</env:Value></env:Subcode>")}</env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">{reason}</env:Text></env:Reason></env:Fault>
         """);
 }

@@ -8,7 +8,8 @@ namespace ManagedCodecs.Playback;
 
 /// <summary>
 /// An ONVIF camera (or video encoder or recorder): what it said when <see cref="OnvifDiscovery.FindAsync"/> found it,
-/// or one at a known address. <see cref="GetStreamsAsync"/> asks it for its streams' RTSP URLs.
+/// or one at a known address. <see cref="GetStreamsAsync"/> asks it for its streams' RTSP URLs, and
+/// <see cref="GetPtzAsync"/> for the control of one that moves.
 /// docs/decisions/2026-11-27-live-onvif.md.
 /// </summary>
 public sealed class OnvifDevice
@@ -66,9 +67,9 @@ public sealed class OnvifDevice
     /// <summary>
     /// The SHA-256 of the certificate the camera presents over HTTPS, in hex, as <see cref="RtspSource.CertificateHash"/>
     /// takes it: that certificate is accepted whatever its chain, name or dates, and no other. With it,
-    /// <see cref="GetStreamsAsync"/> asks only the camera's <c>https://</c> addresses, never one over plain HTTP. Null (the
-    /// default) leaves the check to the system, which refuses most cameras' self-signed certificates. Set it before
-    /// <see cref="GetStreamsAsync"/>. The streams it gives are most often <c>rtsp://</c>, which it says nothing about.
+    /// <see cref="GetStreamsAsync"/> and <see cref="GetPtzAsync"/> ask only the camera's <c>https://</c> addresses, never one
+    /// over plain HTTP. Null (the default) leaves the check to the system, which refuses most cameras' self-signed
+    /// certificates. Set it before calling them. The streams are most often <c>rtsp://</c>, which it says nothing about.
     /// </summary>
     /// <exception cref="ArgumentException">Not 32 bytes of hex.</exception>
     public string? CertificateHash
@@ -100,30 +101,28 @@ public sealed class OnvifDevice
     /// set and the camera has no <c>https://</c> address.
     /// </exception>
     /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
-    public async Task<IReadOnlyList<OnvifStream>> GetStreamsAsync(NetworkCredential? credential, CancellationToken cancellationToken = default)
+    public Task<IReadOnlyList<OnvifStream>> GetStreamsAsync(NetworkCredential? credential, CancellationToken cancellationToken = default) =>
+        FromAnAddressAsync((address, pinned) => GetStreamsFromAsync(address, credential, pinned, null, cancellationToken));
+
+    /// <summary>
+    /// The control of a camera that pans, tilts or zooms, for the profile of one of its streams; null when the camera, or
+    /// that profile, has none.
+    /// </summary>
+    /// <param name="stream">One of this camera's streams (<see cref="GetStreamsAsync"/>).</param>
+    /// <param name="credential">
+    /// A user of the camera's, as for <see cref="GetStreamsAsync"/>. Moving it often takes more rights than watching.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the requests.</param>
+    /// <exception cref="UnauthorizedAccessException">The camera refused the credentials, or asked for some and none were given.</exception>
+    /// <exception cref="HttpRequestException">
+    /// No address answered, or one answered with an error; its certificate was refused; or <see cref="CertificateHash"/> is
+    /// set and the camera has no <c>https://</c> address.
+    /// </exception>
+    /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
+    public Task<OnvifPtz?> GetPtzAsync(OnvifStream stream, NetworkCredential? credential, CancellationToken cancellationToken = default)
     {
-        var pinned = _pinned;
-        HttpRequestException? failure = null;
-        foreach (var address in Addresses)
-        {
-            if (pinned is not null && address.Scheme != Uri.UriSchemeHttps)
-            {
-                continue; // plain HTTP: any device could answer there
-            }
-
-            try
-            {
-                return await GetStreamsFromAsync(address, credential, pinned, null, cancellationToken).ConfigureAwait(false);
-            }
-            catch (HttpRequestException e)
-            {
-                failure = e; // the next address, if there is one
-            }
-        }
-
-        throw failure ?? new HttpRequestException(pinned is null
-            ? "The camera has no device service address."
-            : "The camera has no https:// device service address, which CertificateHash is for.");
+        ArgumentNullException.ThrowIfNull(stream);
+        return FromAnAddressAsync((address, pinned) => GetPtzFromAsync(address, stream.Profile, credential, pinned, cancellationToken));
     }
 
     /// <inheritdoc/>
@@ -134,15 +133,7 @@ public sealed class OnvifDevice
     {
         using var client = new OnvifClient(address, credential, pinned, handler);
         var (media, isMedia2) = await MediaServiceAsync(client, address, cancellationToken).ConfigureAwait(false);
-        if (pinned is not null && media.Scheme != Uri.UriSchemeHttps)
-        {
-            // ONVIF Core 8.1.2.1: the address a device gives has the request's scheme.
-            throw new HttpRequestException($"The camera, asked over HTTPS, names a media service over plain HTTP ({media}), which the pinned certificate can't protect.");
-        }
-
-        // A link-local address (IPv6) the camera gives needs the zone this one is reached through.
-        long zone = IPv6Zone.Of(address);
-        media = IPv6Zone.Add(media, zone);
+        media = Reachable(media, address, pinned);
         var ns = isMedia2 ? OnvifSoap.Media2 : OnvifSoap.Media;
 
         // Media2 leaves a profile's configurations out unless the request names their types (Media2 5.1.2).
@@ -186,10 +177,102 @@ public sealed class OnvifDevice
             var resolution = OnvifSoap.Children(encoder, "Resolution").FirstOrDefault();
             string name = OnvifSoap.Children(profile, "Name").FirstOrDefault()?.Value.Trim() is { Length: > 0 } n ? n : token!;
             string? encoding = OnvifSoap.Children(encoder, "Encoding").FirstOrDefault()?.Value.Trim();
-            streams.Add(new OnvifStream(token!, name, IPv6Zone.Add(uri, zone), string.IsNullOrEmpty(encoding) ? null : encoding, Number(resolution, "Width"), Number(resolution, "Height")));
+            streams.Add(new OnvifStream(token!, name, IPv6Zone.Add(uri, IPv6Zone.Of(address)), string.IsNullOrEmpty(encoding) ? null : encoding, Number(resolution, "Width"), Number(resolution, "Height")));
         }
 
         return streams;
+    }
+
+    private static async Task<OnvifPtz?> GetPtzFromAsync(Uri address, string profile, NetworkCredential? credential, byte[]? pinned, CancellationToken cancellationToken)
+    {
+        var client = new OnvifClient(address, credential, pinned);
+        OnvifPtz? ptz = null;
+        try
+        {
+            var (media, isMedia2) = await MediaServiceAsync(client, address, cancellationToken).ConfigureAwait(false);
+            media = Reachable(media, address, pinned);
+
+            // The profile's PTZ configuration, which names the PTZ node that moves the camera.
+            var ns = isMedia2 ? OnvifSoap.Media2 : OnvifSoap.Media;
+            var request = isMedia2
+                ? new XElement(ns + "GetProfiles", new XElement(ns + "Token", profile), new XElement(ns + "Type", "PTZ"))
+                : new XElement(ns + "GetProfile", new XElement(ns + "ProfileToken", profile));
+            var answer = await client.CallAsync(media, ns.NamespaceName + "/" + request.Name.LocalName, request, cancellationToken).ConfigureAwait(false);
+            var configuration = isMedia2
+                ? OnvifSoap.Children(OnvifSoap.Children(OnvifSoap.Children(answer, "Profiles").FirstOrDefault(), "Configurations").FirstOrDefault(), "PTZ").FirstOrDefault()
+                : OnvifSoap.Children(OnvifSoap.Children(answer, "Profile").FirstOrDefault(), "PTZConfiguration").FirstOrDefault();
+            if (configuration is null || await PtzServiceAsync(client, address, cancellationToken).ConfigureAwait(false) is not { } service)
+            {
+                return null;
+            }
+
+            service = Reachable(service, address, pinned);
+            string node = OnvifSoap.Children(configuration, "NodeToken").FirstOrDefault()?.Value.Trim()
+                ?? throw new InvalidDataException($"The PTZ configuration of the camera's profile {profile} names no node.");
+            var nodeAnswer = await client.CallAsync(
+                service,
+                OnvifSoap.Ptz.NamespaceName + "/GetNode",
+                new XElement(OnvifSoap.Ptz + "GetNode", new XElement(OnvifSoap.Ptz + "NodeToken", node)),
+                cancellationToken).ConfigureAwait(false);
+            var description = OnvifSoap.Children(nodeAnswer, "PTZNode").FirstOrDefault();
+            var spaces = OnvifSoap.Children(description, "SupportedPTZSpaces").FirstOrDefault();
+            bool canPanTilt = OnvifSoap.Children(spaces, "ContinuousPanTiltVelocitySpace").Any();
+            bool canZoom = OnvifSoap.Children(spaces, "ContinuousZoomVelocitySpace").Any();
+            if (canPanTilt || canZoom)
+            {
+                ptz = new OnvifPtz(client, service, profile, canPanTilt, canZoom, Number(description, "MaximumNumberOfPresets") > 0);
+            }
+
+            return ptz;
+        }
+        finally
+        {
+            if (ptz is null)
+            {
+                client.Dispose();
+            }
+        }
+    }
+
+    /// <summary>A service's address as the device at <paramref name="device"/> named it, ready to be asked.</summary>
+    /// <exception cref="HttpRequestException">It is over plain HTTP, and a certificate is pinned.</exception>
+    private static Uri Reachable(Uri service, Uri device, byte[]? pinned)
+    {
+        if (pinned is not null && service.Scheme != Uri.UriSchemeHttps)
+        {
+            // ONVIF Core 8.1.2.1: the address a device gives has the request's scheme.
+            throw new HttpRequestException($"The camera, asked over HTTPS, names a service over plain HTTP ({service}), which the pinned certificate can't protect.");
+        }
+
+        // A link-local address (IPv6) the camera gives needs the zone this one is reached through.
+        return IPv6Zone.Add(service, IPv6Zone.Of(device));
+    }
+
+    /// <summary>What <paramref name="ask"/> gets from the first of the <see cref="Addresses"/> that answers.</summary>
+    private async Task<T> FromAnAddressAsync<T>(Func<Uri, byte[]?, Task<T>> ask)
+    {
+        var pinned = _pinned;
+        HttpRequestException? failure = null;
+        foreach (var address in Addresses)
+        {
+            if (pinned is not null && address.Scheme != Uri.UriSchemeHttps)
+            {
+                continue; // plain HTTP: any device could answer there
+            }
+
+            try
+            {
+                return await ask(address, pinned).ConfigureAwait(false);
+            }
+            catch (HttpRequestException e)
+            {
+                failure = e; // the next address, if there is one
+            }
+        }
+
+        throw failure ?? new HttpRequestException(pinned is null
+            ? "The camera has no device service address."
+            : "The camera has no https:// device service address, which CertificateHash is for.");
     }
 
     internal static bool IsHttp(Uri uri) => uri.IsAbsoluteUri && (uri.Scheme == Uri.UriSchemeHttp || uri.Scheme == Uri.UriSchemeHttps);
@@ -220,7 +303,7 @@ public sealed class OnvifDevice
     {
         try
         {
-            var services = await client.CallAsync(device, "http://www.onvif.org/ver10/device/wsdl/GetServices", new XElement(OnvifSoap.Device + "GetServices", new XElement(OnvifSoap.Device + "IncludeCapability", "false")), cancellationToken).ConfigureAwait(false);
+            var services = await GetServicesAsync(client, device, cancellationToken).ConfigureAwait(false);
             if (Service(services, OnvifSoap.Media) is { } media)
             {
                 return (media, false);
@@ -238,7 +321,7 @@ public sealed class OnvifDevice
 
         try
         {
-            var capabilities = await client.CallAsync(device, "http://www.onvif.org/ver10/device/wsdl/GetCapabilities", new XElement(OnvifSoap.Device + "GetCapabilities", new XElement(OnvifSoap.Device + "Category", "Media")), cancellationToken).ConfigureAwait(false);
+            var capabilities = await GetCapabilitiesAsync(client, device, "Media", cancellationToken).ConfigureAwait(false);
             if (Address(OnvifSoap.Children(OnvifSoap.Find(capabilities, "Media"), "XAddr").FirstOrDefault()) is { } media)
             {
                 return (media, false);
@@ -251,6 +334,38 @@ public sealed class OnvifDevice
 
         return (device, false);
     }
+
+    /// <summary>
+    /// The PTZ service's address, or null for a device without one: from GetServices, or (older devices, where that is a
+    /// fault) GetCapabilities. Unlike the media service every device has, no answer isn't taken for "none".
+    /// </summary>
+    private static async Task<Uri?> PtzServiceAsync(OnvifClient client, Uri device, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return Service(await GetServicesAsync(client, device, cancellationToken).ConfigureAwait(false), OnvifSoap.Ptz);
+        }
+        catch (OnvifFaultException)
+        {
+            // No GetServices: GetCapabilities below.
+        }
+
+        try
+        {
+            var capabilities = await GetCapabilitiesAsync(client, device, "PTZ", cancellationToken).ConfigureAwait(false);
+            return Address(OnvifSoap.Children(OnvifSoap.Find(capabilities, "PTZ"), "XAddr").FirstOrDefault());
+        }
+        catch (OnvifFaultException)
+        {
+            return null; // no such service (NoSuchService)
+        }
+    }
+
+    private static Task<XElement> GetServicesAsync(OnvifClient client, Uri device, CancellationToken cancellationToken) =>
+        client.CallAsync(device, "http://www.onvif.org/ver10/device/wsdl/GetServices", new XElement(OnvifSoap.Device + "GetServices", new XElement(OnvifSoap.Device + "IncludeCapability", "false")), cancellationToken);
+
+    private static Task<XElement> GetCapabilitiesAsync(OnvifClient client, Uri device, string category, CancellationToken cancellationToken) =>
+        client.CallAsync(device, "http://www.onvif.org/ver10/device/wsdl/GetCapabilities", new XElement(OnvifSoap.Device + "GetCapabilities", new XElement(OnvifSoap.Device + "Category", category)), cancellationToken);
 
     /// <summary>The address GetServices' answer gives for the service in <paramref name="ns"/>, or null.</summary>
     private static Uri? Service(XElement services, XNamespace ns)

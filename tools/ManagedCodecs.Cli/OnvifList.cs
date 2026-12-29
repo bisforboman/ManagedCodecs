@@ -22,9 +22,17 @@ internal static class OnvifList
 
             try
             {
-                foreach (var stream in device.GetStreamsAsync(new NetworkCredential(user, password ?? "")).GetAwaiter().GetResult())
+                var credential = new NetworkCredential(user, password ?? "");
+                foreach (var stream in device.GetStreamsAsync(credential).GetAwaiter().GetResult())
                 {
                     Console.WriteLine($"  {stream}");
+                    using var ptz = device.GetPtzAsync(stream, credential).GetAwaiter().GetResult();
+                    if (ptz is not null)
+                    {
+                        // Only asks: it doesn't move the camera.
+                        string moves = string.Join(", ", new[] { ptz.CanPanTilt ? "pan/tilt" : "", ptz.CanZoom ? "zoom" : "" }.Where(m => m.Length > 0));
+                        Console.WriteLine($"    moves: {moves}; presets: {string.Join(", ", ptz.GetPresetsAsync().GetAwaiter().GetResult())}");
+                    }
                 }
             }
             catch (Exception e) when (e is HttpRequestException or UnauthorizedAccessException or InvalidDataException)

@@ -71,8 +71,11 @@ ONVIF cameras on the machine's networks, and their streams' RTSP URLs, without k
 ```csharp
 foreach (var camera in await OnvifDiscovery.FindAsync(TimeSpan.FromSeconds(3)))
 {
-    var streams = await camera.GetStreamsAsync(new NetworkCredential("admin", "password"));
+    var credential = new NetworkCredential("admin", "password");
+    var streams = await camera.GetStreamsAsync(credential);
     // camera.Name, camera.Hardware; each stream's Name, Encoding (H264, JPEG, H265), Width, Height and Uri for RtspSource
+    using var ptz = await camera.GetPtzAsync(streams[0], credential); // null when it doesn't pan, tilt or zoom
+    // ptz.MoveAsync(pan, tilt, zoom), StopAsync(), GetPresetsAsync(), GoToPresetAsync(preset), GoHomeAsync()
 }
 ```
 

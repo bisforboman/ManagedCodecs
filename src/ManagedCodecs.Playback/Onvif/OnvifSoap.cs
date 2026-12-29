@@ -9,7 +9,7 @@ using System.Xml.Linq;
 namespace ManagedCodecs.Playback.Onvif;
 
 /// <summary>
-/// The SOAP 1.2 messages ONVIF discovery and its device and media services take, and the parsing of their answers:
+/// The SOAP 1.2 messages ONVIF discovery and its device, media and PTZ services take, and the parsing of their answers:
 /// docs/decisions/2026-11-27-live-onvif.md. Answers come from the network, so they are parsed with DTDs prohibited, no
 /// resolver and a size limit, and read by local name where devices are known to differ in prefixes.
 /// </summary>
@@ -22,6 +22,7 @@ internal static class OnvifSoap
     public static readonly XNamespace NetworkWsdl = "http://www.onvif.org/ver10/network/wsdl";
     public static readonly XNamespace Media = "http://www.onvif.org/ver10/media/wsdl";
     public static readonly XNamespace Media2 = "http://www.onvif.org/ver20/media/wsdl";
+    public static readonly XNamespace Ptz = "http://www.onvif.org/ver20/ptz/wsdl";
     public static readonly XNamespace Schema = "http://www.onvif.org/ver10/schema";
     public static readonly XNamespace Security = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd";
     public static readonly XNamespace Utility = "http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd";
@@ -65,6 +66,7 @@ internal static class OnvifSoap
             new XAttribute(XNamespace.Xmlns + "tds", Device),
             new XAttribute(XNamespace.Xmlns + "trt", Media),
             new XAttribute(XNamespace.Xmlns + "tr2", Media2),
+            new XAttribute(XNamespace.Xmlns + "tptz", Ptz),
             new XAttribute(XNamespace.Xmlns + "tt", Schema),
             security is null ? new XElement(Envelope12 + "Header") : new XElement(Envelope12 + "Header", security),
             new XElement(Envelope12 + "Body", body));

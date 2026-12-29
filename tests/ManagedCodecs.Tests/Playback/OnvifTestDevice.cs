@@ -25,6 +25,22 @@ public enum OnvifAuth
     UsernameToken,
 }
 
+/// <summary>How a simulated ONVIF device moves.</summary>
+public enum OnvifMoves
+{
+    /// <summary>It doesn't: no PTZ service.</summary>
+    None,
+
+    /// <summary>It pans, tilts and zooms.</summary>
+    PanTiltZoom,
+
+    /// <summary>It only zooms, and saves no presets.</summary>
+    Zoom,
+
+    /// <summary>A PTZ node with no way to move.</summary>
+    Nothing,
+}
+
 /// <summary>The media services a simulated ONVIF device lists in GetServices.</summary>
 public enum OnvifMedia
 {
@@ -165,11 +181,27 @@ public sealed class OnvifTestDevice : IDisposable
     /// <summary>Names its media services' addresses over plain HTTP, whatever it was asked over (against ONVIF Core 8.1.2.1).</summary>
     public bool NamesMediaOverHttp { get; init; }
 
+    /// <summary>How it moves: the first profile's PTZ configuration, at <see cref="PtzPath"/>.</summary>
+    public OnvifMoves Moves { get; init; }
+
+    /// <summary>GotoHomePosition answers NoHomePosition.</summary>
+    public bool NoHome { get; init; }
+
+    /// <summary>How long it takes over a ContinuousMove before answering, and before <see cref="Movements"/> has it.</summary>
+    public TimeSpan MoveDelay { get; init; }
+
+    /// <summary>The PTZ requests it carried out, in order.</summary>
+    public List<string> Movements { get; } = [];
+
     /// <summary>The probes received, by message ID.</summary>
     public List<string> ProbeIds { get; } = [];
 
     /// <summary>The SOAP actions received over HTTP, in order.</summary>
     public List<string> Calls { get; } = [];
+
+    private const string PtzPath = "/onvif/ptz_service";
+    private const string GenericPanTilt = "http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocityGenericSpace";
+    private const string GenericZoom = "http://www.onvif.org/ver10/tptz/ZoomSpaces/VelocityGenericSpace";
 
     private const string Media2Path = "/onvif/media2_service";
 
@@ -335,6 +367,11 @@ public sealed class OnvifTestDevice : IDisposable
                         return;
                     }
 
+                    if (body.Contains("ContinuousMove", StringComparison.Ordinal))
+                    {
+                        await Task.Delay(MoveDelay);
+                    }
+
                     var (status, extra, content) = Answer(method, path!, headers, body);
                     var bytes = Encoding.UTF8.GetBytes(content);
                     var head = $"HTTP/1.1 {status} {(status == 200 ? "OK" : "Error")}\r\nContent-Type: application/soap+xml; charset=utf-8\r\nContent-Length: {bytes.Length}\r\n{extra}\r\n";
@@ -417,13 +454,21 @@ public sealed class OnvifTestDevice : IDisposable
                   <tds:Service><tds:Namespace>http://www.onvif.org/ver10/device/wsdl</tds:Namespace><tds:XAddr>{DeviceService.AbsoluteUri}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>
                   {(Services == OnvifMedia.Media ? "" : Service("http://www.onvif.org/ver20/media/wsdl", Media2Path))}
                   {(Services == OnvifMedia.Media2 ? "" : Service("http://www.onvif.org/ver10/media/wsdl", MediaPath))}
+                  {(Moves == OnvifMoves.None ? "" : Service("http://www.onvif.org/ver20/ptz/wsdl", PtzPath))}
                 </tds:GetServicesResponse>
                 """)),
+            "GetCapabilities" when deviceService && Value(call, "Category") == "PTZ" => Moves == OnvifMoves.None
+                ? (500, "", Fault("ter:ActionNotSupported", "No such service", "ter:NoSuchService"))
+                : (200, "", Envelope($"<tds:GetCapabilitiesResponse><tds:Capabilities><tt:PTZ><tt:XAddr>{MediaAddress(PtzPath)}</tt:XAddr></tt:PTZ></tds:Capabilities></tds:GetCapabilitiesResponse>")),
             "GetCapabilities" when deviceService && Services == OnvifMedia.Media2 => (200, "", Envelope("<tds:GetCapabilitiesResponse><tds:Capabilities/></tds:GetCapabilitiesResponse>")),
             "GetCapabilities" when deviceService => (200, "", Envelope($"""
                 <tds:GetCapabilitiesResponse><tds:Capabilities><tt:Media><tt:XAddr>{Media}</tt:XAddr></tt:Media></tds:Capabilities></tds:GetCapabilitiesResponse>
                 """)),
             "GetSystemDateAndTime" when deviceService => (200, "", Envelope(DateAndTime())),
+            _ when path == PtzPath && Moves != OnvifMoves.None && call.Name.Namespace == Tptz => Ptz(call),
+            "GetProfile" when path == MediaPath && Services != OnvifMedia.Media2 && call.Name.Namespace != Tr2 => Value(call, "ProfileToken") is "Profile_1" or "Profile_2"
+                ? (200, "", Envelope($"<trt:GetProfileResponse><trt:Profile token=\"{Value(call, "ProfileToken")}\" fixed=\"true\"><tt:Name>p</tt:Name>{(Value(call, "ProfileToken") == "Profile_1" ? PtzConfiguration("tt:PTZConfiguration") : "")}</trt:Profile></trt:GetProfileResponse>"))
+                : (400, "", Fault("ter:InvalidArgVal", "No such profile", "ter:NoProfile")),
             "GetProfiles" when path == Media2Path && Services != OnvifMedia.Media && call.Name.Namespace == Tr2 => (200, "", Envelope(Media2Profiles(call))),
             "GetStreamUri" when path == Media2Path && Services != OnvifMedia.Media && call.Name.Namespace == Tr2 => Media2StreamUri(call),
             "GetProfiles" when path == MediaPath && Services != OnvifMedia.Media2 && call.Name.Namespace != Tr2 => (200, "", Envelope("""
@@ -453,9 +498,97 @@ public sealed class OnvifTestDevice : IDisposable
     private string Service(string ns, string path) =>
         $"<tds:Service><tds:Namespace>{ns}</tds:Namespace><tds:XAddr>{MediaAddress(path)}</tds:XAddr><tds:Version><tt:Major>2</tt:Major><tt:Minor>60</tt:Minor></tds:Version></tds:Service>";
 
-    /// <summary>Media2 5.1.2: a profile's configurations are only those of the types the request names, none without any.</summary>
-    private static string Media2Profiles(XElement call)
+    private static readonly XNamespace Tptz = "http://www.onvif.org/ver20/ptz/wsdl";
+
+    private static string? Value(XElement call, string name) => call.Element(call.Name.Namespace + name)?.Value;
+
+    // The default space is degrees a second, as a camera may choose: a request that names no space means that.
+    private string PtzConfiguration(string element) => Moves == OnvifMoves.None ? "" : $"""
+        <{element} token="PTZ1"><tt:Name>PTZ</tt:Name><tt:UseCount>1</tt:UseCount><tt:NodeToken>Node_1</tt:NodeToken>
+        <tt:DefaultContinuousPanTiltVelocitySpace>http://www.onvif.org/ver10/tptz/PanTiltSpaces/VelocitySpaceDegrees</tt:DefaultContinuousPanTiltVelocitySpace>
+        <tt:DefaultPTZTimeout>PT10S</tt:DefaultPTZTimeout></{element}>
+        """;
+
+    /// <summary>The PTZ service (PTZ 5.1.3, 5.3.3, 5.3.5, 5.4, 5.5), strict about what a request may say.</summary>
+    private (int, string, string) Ptz(XElement call)
     {
+        XNamespace tt = "http://www.onvif.org/ver10/schema";
+        string operation = call.Name.LocalName;
+        string Done(string content = "") => Envelope($"<tptz:{operation}Response>{content}</tptz:{operation}Response>");
+        (int, string, string) Bad(string code) => (400, "", Fault("ter:InvalidArgVal", code, "ter:" + code));
+        if (operation == "GetNode")
+        {
+            string panTilt = Moves == OnvifMoves.PanTiltZoom ? $"<tt:ContinuousPanTiltVelocitySpace><tt:URI>{GenericPanTilt}</tt:URI></tt:ContinuousPanTiltVelocitySpace>" : "";
+            string zoom = Moves != OnvifMoves.Nothing ? $"<tt:ContinuousZoomVelocitySpace><tt:URI>{GenericZoom}</tt:URI></tt:ContinuousZoomVelocitySpace>" : "";
+            return Value(call, "NodeToken") != "Node_1" ? Bad("NoEntity") : (200, "", Done($"""
+                <tptz:PTZNode token="Node_1"><tt:Name>n</tt:Name><tt:SupportedPTZSpaces>{panTilt}{zoom}</tt:SupportedPTZSpaces>
+                <tt:MaximumNumberOfPresets>{(Moves == OnvifMoves.PanTiltZoom ? 16 : 0)}</tt:MaximumNumberOfPresets><tt:HomeSupported>true</tt:HomeSupported></tptz:PTZNode>
+                """));
+        }
+
+        if (Value(call, "ProfileToken") != "Profile_1")
+        {
+            return Bad("NoPTZProfile");
+        }
+
+        string movement = operation;
+        switch (operation)
+        {
+            case "ContinuousMove":
+                foreach (var part in call.Element(Tptz + "Velocity")!.Elements())
+                {
+                    bool panTilt = part.Name == tt + "PanTilt";
+                    if ((string?)part.Attribute("space") != (panTilt ? GenericPanTilt : GenericZoom) || (panTilt && Moves != OnvifMoves.PanTiltZoom))
+                    {
+                        return Bad("SpaceNotSupported");
+                    }
+
+                    movement += $" {part.Name.LocalName} {part.Attribute("x")!.Value}{(panTilt ? " " + part.Attribute("y")!.Value : "")}";
+                }
+
+                movement += Value(call, "Timeout") is { } timeout ? " " + timeout : "";
+                break;
+            case "Stop":
+                movement += $" {Value(call, "PanTilt")} {Value(call, "Zoom")}";
+                break;
+            case "GetPresets" when Moves == OnvifMoves.PanTiltZoom:
+                return (200, "", Done("<tptz:Preset token=\"1\"><tt:Name>Gate &amp; road</tt:Name></tptz:Preset><tptz:Preset token=\"2\"/>"));
+            case "GotoPreset" when Moves == OnvifMoves.PanTiltZoom:
+                if (Value(call, "PresetToken") is not ("1" or "2"))
+                {
+                    return Bad("NoToken");
+                }
+
+                movement += " " + Value(call, "PresetToken");
+                break;
+            case "GotoHomePosition":
+                if (NoHome)
+                {
+                    return Bad("NoHomePosition");
+                }
+
+                break;
+            default:
+                return (400, "", Fault("ter:ActionNotSupported", "Unknown action " + operation));
+        }
+
+        lock (Movements)
+        {
+            Movements.Add(movement);
+        }
+
+        return (200, "", Done());
+    }
+
+    /// <summary>Media2 5.1.2: a profile's configurations are only those of the types the request names, none without any.</summary>
+    private string Media2Profiles(XElement call)
+    {
+        if (Value(call, "Token") is { } one)
+        {
+            string ptz = one == "Profile_1" && call.Elements(Tr2 + "Type").Any(t => t.Value is "PTZ" or "All") ? PtzConfiguration("tr2:PTZ") : "";
+            return $"<tr2:GetProfilesResponse><tr2:Profiles token=\"{one}\" fixed=\"true\"><tr2:Name>p</tr2:Name><tr2:Configurations>{ptz}</tr2:Configurations></tr2:Profiles></tr2:GetProfilesResponse>";
+        }
+
         var types = call.Elements(Tr2 + "Type").Select(t => t.Value).ToArray();
         string Profile(string token, string name, string? encoding, int width, int height)
         {
@@ -571,7 +704,7 @@ public sealed class OnvifTestDevice : IDisposable
 
     private static string Envelope(string body) => $"""
         <?xml version="1.0" encoding="UTF-8"?>
-        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><env:Body>{body}</env:Body></env:Envelope>
+        <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:tds="http://www.onvif.org/ver10/device/wsdl" xmlns:trt="http://www.onvif.org/ver10/media/wsdl" xmlns:tr2="http://www.onvif.org/ver20/media/wsdl" xmlns:tptz="http://www.onvif.org/ver20/ptz/wsdl" xmlns:tt="http://www.onvif.org/ver10/schema"><env:Body>{body}</env:Body></env:Envelope>
         """;
 
     private static string Fault(string subcode, string reason, string? detail = null) => Envelope($"""

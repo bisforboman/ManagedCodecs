@@ -8,7 +8,8 @@ names each media profile's RTSP URL. Taken from #527's list on the owner's choic
 ## Decided (the owner, 2026-11-27)
 
 1. **Scope: discovery and stream URIs.** Not discovery alone, which gives only the ONVIF service's address and leaves
-   the RTSP path to the user. PTZ, events, imaging settings and talking back stay out.
+   the RTSP path to the user. PTZ, events, imaging settings and talking back stay out
+   (PTZ came later: docs/decisions/2026-12-29-live-ptz.md).
 2. **API: a task that returns the cameras found within a wait**, not an `IAsyncEnumerable` yielding them as they
    answer: simpler to call from a button, and answers come within half a second anyway (below).
 3. **Package: ManagedCodecs.Playback**, beside `RtspSource` and `LivePlayer`, which the stream URIs feed. No new

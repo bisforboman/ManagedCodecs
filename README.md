@@ -617,6 +617,10 @@ if (player.TakeLatest() is { } frame)
   (docs/decisions/2026-11-27-live-onvif.md). `camera.CertificateHash` pins a camera's self-signed certificate for HTTPS, as
   `RtspSource.CertificateHash` does for RTSPS. `mcdec --onvif` lists them. Checked against a simulated camera and an
   independent WS-Discovery responder, not yet against a real camera (docs/conformance.md, ONVIF).
+- **Moving a camera:** `using var ptz = await camera.GetPtzAsync(stream, credential)` controls an ONVIF camera that pans,
+  tilts or zooms (null for one that doesn't): `MoveAsync(pan, tilt, zoom)` at speeds from -1 to 1 until `StopAsync()` or a
+  timeout, `GetPresetsAsync()`, `GoToPresetAsync(preset)` and `GoHomeAsync()`. Checked against a simulated camera only
+  (docs/decisions/2026-12-29-live-ptz.md).
 - **Sound:** `new RtspSource(uri) { Audio = true }` plays the camera's sound too: the first audio track of its SDP
   that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law), G.726
   or Opus (RFC 7587's `opus/48000/2`, WebRTC's sound), set up beside the video on the

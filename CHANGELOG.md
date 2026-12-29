@@ -24,7 +24,8 @@ run time.
 - `OnvifDevice.CertificateHash` pins a camera's certificate by its SHA-256, so `GetStreamsAsync` reaches cameras whose HTTPS
   certificate is self-signed. With it, no plain HTTP address is asked (issue #527).
 - `OnvifDevice.GetPtzAsync` gives an `OnvifPtz` for a camera that pans, tilts or zooms: move at a speed, stop, go to a saved
-  preset (`OnvifPreset`) or home (issue #527). Checked against a simulated camera, not a real one.
+  preset (`OnvifPreset`) or home, and save, overwrite or remove presets (issue #527). Checked against a simulated camera, not a
+  real one.
 - `OnvifDiscovery.FindAsync` finds cameras over IPv6 too. Link-local addresses get the zone of the interface the camera
   answered through, so they can be connected to.
 
@@ -35,6 +36,7 @@ run time.
 
 ### Changed
 
+- An ONVIF camera's error gives the fault's code (`ter:MovingPTZ` and such) beside the camera's own words.
 - `MediaPlayer` and `LivePlayer` convert video of 9 to 12 bits (H.264's and RDD 36's) to RGBA by vectors: 5 (4:4:4) to 8
   times (4:2:0) faster on x64, 2 to 3 ms a 1080p frame on one thread, and 2.3 to 3 times on ARM64. The pixels are the same.
 - `Rdd36Decoder.Threads`: 4 threads decode 3.6 to 4.1 times as fast as one, from 2.2 to 2.8 times. The threads are the

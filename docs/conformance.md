@@ -341,8 +341,9 @@ WS-Discovery and the UsernameToken Profile 1.0.
 - **`OnvifPtzTests`** (docs/decisions/2026-12-29-live-ptz.md, from ONVIF PTZ 26.06), against the simulated camera's PTZ
   service, whose default space is degrees a second and which refuses a request that doesn't name the generic one: moves,
   stop, presets and home with either media service, either authentication and over HTTPS; a camera that only zooms; none
-  for a camera or profile that doesn't move; a stop made while the camera is slow over the move arrives after it. Six
-  mutation entries, each caught.
+  for a camera or profile that doesn't move; a stop made while the camera is slow over the move arrives after it;
+  presets saved, overwritten and removed, and refused while the camera moves or for a name that is taken. Nine mutation
+  entries, each caught.
 - **`tools/onvif-discovery-check.py`** publishes a camera through Python's `WSDiscovery` 2.1.2 (an independent
   WS-Discovery implementation, in the 2005/04 namespaces ONVIF names) and needs `mcdec --onvif` to find it once, with
   its name, hardware, endpoint and address: with both types, and with `dn:NetworkVideoTransmitter` alone. Both passed

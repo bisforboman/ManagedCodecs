@@ -7,7 +7,7 @@ namespace ManagedCodecs.Playback;
 
 /// <summary>
 /// Moves an ONVIF camera that pans, tilts or zooms (<see cref="OnvifDevice.GetPtzAsync"/>): with a speed until told to
-/// stop, to a preset, and home. Calls may be made from any thread and without waiting for the one before: they reach the
+/// stop, to a preset, and home; and saves presets. Calls may be made from any thread and without waiting for the one before: they reach the
 /// camera one at a time, in the order made, so a stop is never overtaken by the move before it. Each returns when the
 /// camera has taken the request, not when the movement is done. docs/decisions/2026-12-29-live-ptz.md.
 /// </summary>
@@ -138,6 +138,58 @@ public sealed class OnvifPtz : IDisposable
         return CallAsync("GotoPreset", cancellationToken, new XElement(OnvifSoap.Ptz + "PresetToken", preset.Token));
     }
 
+    /// <summary>
+    /// Saves where the camera points as a new preset, for everyone who uses the camera. Most cameras refuse it while they
+    /// move: <see cref="StopAsync"/> first.
+    /// </summary>
+    /// <param name="name">Its name. A camera may refuse one that is long (over 64 characters), or that another preset has.</param>
+    /// <param name="cancellationToken">Cancels the request; the camera may have saved it all the same.</param>
+    /// <returns>The preset, with the token the camera gave it.</returns>
+    /// <exception cref="ArgumentException">An empty name.</exception>
+    /// <exception cref="UnauthorizedAccessException">The camera refused the credentials (a user that may not change presets, perhaps).</exception>
+    /// <exception cref="HttpRequestException">
+    /// The camera didn't answer, or answered with an error (it moves, saves no presets, has no room for more or refuses the
+    /// name).
+    /// </exception>
+    /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
+    public Task<OnvifPreset> SavePresetAsync(string name, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(name);
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            throw new ArgumentException("The preset's name is empty.", nameof(name));
+        }
+
+        return SaveNewPresetAsync(name, cancellationToken);
+    }
+
+    /// <summary>
+    /// Saves where the camera points as this preset, instead of the position it had; its name stays. For everyone who uses
+    /// the camera. Most cameras refuse it while they move: <see cref="StopAsync"/> first.
+    /// </summary>
+    /// <param name="preset">One of <see cref="GetPresetsAsync"/>'s.</param>
+    /// <param name="cancellationToken">Cancels the request; the camera may have saved it all the same.</param>
+    /// <exception cref="UnauthorizedAccessException">The camera refused the credentials (a user that may not change presets, perhaps).</exception>
+    /// <exception cref="HttpRequestException">The camera didn't answer, or answered with an error (it moves, or the preset was removed).</exception>
+    /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
+    public Task OverwritePresetAsync(OnvifPreset preset, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        return CallAsync("SetPreset", cancellationToken, new XElement(OnvifSoap.Ptz + "PresetToken", preset.Token));
+    }
+
+    /// <summary>Removes a saved position from the camera, for everyone who uses it. It can't be undone.</summary>
+    /// <param name="preset">One of <see cref="GetPresetsAsync"/>'s.</param>
+    /// <param name="cancellationToken">Cancels the request; the camera may have removed it all the same.</param>
+    /// <exception cref="UnauthorizedAccessException">The camera refused the credentials (a user that may not change presets, perhaps).</exception>
+    /// <exception cref="HttpRequestException">The camera didn't answer, or answered with an error (the preset is gone already, or can't be removed).</exception>
+    /// <exception cref="InvalidDataException">An answer that isn't ONVIF's.</exception>
+    public Task RemovePresetAsync(OnvifPreset preset, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preset);
+        return CallAsync("RemovePreset", cancellationToken, new XElement(OnvifSoap.Ptz + "PresetToken", preset.Token));
+    }
+
     /// <summary>Moves to the camera's home position, at its default speed.</summary>
     /// <param name="cancellationToken">Cancels the request, not the movement.</param>
     /// <exception cref="UnauthorizedAccessException">The camera refused the credentials.</exception>
@@ -150,6 +202,14 @@ public sealed class OnvifPtz : IDisposable
     /// <see cref="StopAsync"/> first.
     /// </summary>
     public void Dispose() => _client.Dispose();
+
+    private async Task<OnvifPreset> SaveNewPresetAsync(string name, CancellationToken cancellationToken)
+    {
+        var answer = await CallAsync("SetPreset", cancellationToken, new XElement(OnvifSoap.Ptz + "PresetName", name)).ConfigureAwait(false);
+        return OnvifSoap.Children(answer, "PresetToken").FirstOrDefault()?.Value is { Length: > 0 } token
+            ? new OnvifPreset(token, name)
+            : throw new InvalidDataException("The camera saved the preset without giving its token.");
+    }
 
     // Shortest text that reads back as the same number (xs:float).
     private static string Number(float value) => value.ToString("R", CultureInfo.InvariantCulture);

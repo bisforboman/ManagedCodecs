@@ -155,6 +155,17 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
          find="if (canPanTilt || canZoom)", replace="if (true)",
          tests="FullyQualifiedName~OnvifPtzTests.GivesNoneForACameraThatDoesNotMove"),
+    # A camera's words may say nothing, so the error gives the fault's innermost code.
+    dict(file="src/ManagedCodecs.Playback/Onvif/OnvifSoap.cs",
+         find='.LastOrDefault(e => e.Name.LocalName == "Value")', replace='.FirstOrDefault(e => e.Name.LocalName == "Value")',
+         tests="FullyQualifiedName~OnvifPtzTests.SaysWhyACameraRefusesToSaveAPreset"),
+    # Overwriting a preset names it: without its token the camera would make a new one. And a saved preset needs a token.
+    dict(file="src/ManagedCodecs.Playback/OnvifPtz.cs",
+         find='CallAsync("SetPreset", cancellationToken, new XElement(OnvifSoap.Ptz + "PresetToken", preset.Token))', replace='CallAsync("SetPreset", cancellationToken)',
+         tests="FullyQualifiedName~OnvifPtzTests.SavesOverwritesAndRemovesPresets"),
+    dict(file="src/ManagedCodecs.Playback/OnvifPtz.cs",
+         find='OnvifSoap.Children(answer, "PresetToken").FirstOrDefault()?.Value is { Length: > 0 } token', replace='(OnvifSoap.Children(answer, "PresetToken").FirstOrDefault()?.Value ?? "") is { } token',
+         tests="FullyQualifiedName~OnvifPtzTests.ASavedPresetNeedsItsToken"),
     # Answers from the network are parsed without DTDs (no entity expansion).
     dict(file="src/ManagedCodecs.Playback/Onvif/OnvifSoap.cs",
          find="DtdProcessing = DtdProcessing.Prohibit,", replace="DtdProcessing = DtdProcessing.Parse,",

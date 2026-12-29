@@ -184,6 +184,12 @@ public sealed class OnvifTestDevice : IDisposable
     /// <summary>How it moves: the first profile's PTZ configuration, at <see cref="PtzPath"/>.</summary>
     public OnvifMoves Moves { get; init; }
 
+    /// <summary>Its presets' names by token.</summary>
+    public SortedDictionary<string, string?> Presets { get; } = new(StringComparer.Ordinal) { ["1"] = "Gate & road", ["2"] = null };
+
+    /// <summary>SetPreset's answer leaves out the token.</summary>
+    public bool NoPresetToken { get; init; }
+
     /// <summary>GotoHomePosition answers NoHomePosition.</summary>
     public bool NoHome { get; init; }
 
@@ -515,7 +521,7 @@ public sealed class OnvifTestDevice : IDisposable
         XNamespace tt = "http://www.onvif.org/ver10/schema";
         string operation = call.Name.LocalName;
         string Done(string content = "") => Envelope($"<tptz:{operation}Response>{content}</tptz:{operation}Response>");
-        (int, string, string) Bad(string code) => (400, "", Fault("ter:InvalidArgVal", code, "ter:" + code));
+        (int, string, string) Bad(string code) => (400, "", Fault("ter:InvalidArgVal", "Can't do that", "ter:" + code)); // the words say nothing
         if (operation == "GetNode")
         {
             string panTilt = Moves == OnvifMoves.PanTiltZoom ? $"<tt:ContinuousPanTiltVelocitySpace><tt:URI>{GenericPanTilt}</tt:URI></tt:ContinuousPanTiltVelocitySpace>" : "";
@@ -552,14 +558,40 @@ public sealed class OnvifTestDevice : IDisposable
                 movement += $" {Value(call, "PanTilt")} {Value(call, "Zoom")}";
                 break;
             case "GetPresets" when Moves == OnvifMoves.PanTiltZoom:
-                return (200, "", Done("<tptz:Preset token=\"1\"><tt:Name>Gate &amp; road</tt:Name></tptz:Preset><tptz:Preset token=\"2\"/>"));
-            case "GotoPreset" when Moves == OnvifMoves.PanTiltZoom:
-                if (Value(call, "PresetToken") is not ("1" or "2"))
+                return (200, "", Done(string.Concat(Presets.Select(p => new XElement(Tptz + "Preset", new XAttribute("token", p.Key), p.Value is null ? null : new XElement(tt + "Name", p.Value)).ToString()))));
+            case "GotoPreset" or "RemovePreset" or "SetPreset" when Moves == OnvifMoves.PanTiltZoom:
+                string? preset = Value(call, "PresetToken");
+                string? name = Value(call, "PresetName");
+                if (operation == "SetPreset" ? preset is not null && !Presets.ContainsKey(preset) : preset is null || !Presets.ContainsKey(preset))
                 {
                     return Bad("NoToken");
                 }
 
-                movement += " " + Value(call, "PresetToken");
+                if (operation == "SetPreset")
+                {
+                    // Refused while it moves, and for a name another preset has (PTZ 5.4.1).
+                    if (Movements.LastOrDefault()?.StartsWith("ContinuousMove", StringComparison.Ordinal) == true)
+                    {
+                        return (500, "", Fault("ter:Action", "Moving", "ter:MovingPTZ"));
+                    }
+
+                    if (name is not null && Presets.Any(p => p.Key != preset && p.Value == name))
+                    {
+                        return Bad("PresetExist");
+                    }
+
+                    preset ??= "new" + Presets.Count;
+                    Presets[preset] = name ?? Presets.GetValueOrDefault(preset);
+                    Movements.Add($"SetPreset {preset}");
+                    return (200, "", Done(NoPresetToken ? "" : $"<tptz:PresetToken>{preset}</tptz:PresetToken>"));
+                }
+
+                if (operation == "RemovePreset")
+                {
+                    Presets.Remove(preset!);
+                }
+
+                movement += " " + preset;
                 break;
             case "GotoHomePosition":
                 if (NoHome)

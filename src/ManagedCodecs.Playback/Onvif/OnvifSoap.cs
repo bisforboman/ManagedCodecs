@@ -155,9 +155,16 @@ internal static class OnvifSoap
         element is not null && element.Name.LocalName == "Fault"
         && element.Descendants().Any(e => e.Name.LocalName == "Value" && e.Value.Trim().EndsWith(code, StringComparison.Ordinal));
 
-    /// <summary>A fault's reason text, or its code where it gives none.</summary>
-    public static string FaultReason(XElement fault) =>
-        Find(fault, "Text")?.Value.Trim() is { Length: > 0 } text ? text : Find(fault, "Value")?.Value.Trim() ?? "a SOAP fault";
+    /// <summary>
+    /// A fault's reason text and its most specific code (the innermost subcode, such as <c>ter:MovingPTZ</c>), which says
+    /// what is wrong whatever words the device uses.
+    /// </summary>
+    public static string FaultReason(XElement fault)
+    {
+        string? text = Find(fault, "Text")?.Value.Trim();
+        string? code = Children(fault, "Code").FirstOrDefault()?.Descendants().LastOrDefault(e => e.Name.LocalName == "Value")?.Value.Trim();
+        return string.IsNullOrEmpty(code) ? string.IsNullOrEmpty(text) ? "a SOAP fault" : text! : string.IsNullOrEmpty(text) ? code! : $"{text} ({code})";
+    }
 
     /// <summary>
     /// The qualified names of a whitespace-separated list of QNames (<c>d:Types</c>), their prefixes resolved in

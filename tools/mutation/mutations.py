@@ -1507,7 +1507,7 @@ MUTATIONS = [
     # ... whose packets may come from any of the camera's addresses (mediamtx's from the machine's, not the RTSP
     # connection's): the SSRC alone tells its stream, unless the answer names a source.
     dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
-         find="transport.Source is { } source ? Plain(source) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address)",
+         find="transport.Source is { } source ? IPv6Zone.Add(Plain(source), ScopeOf(rtsp.RemoteEndPoint.Address)) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address)",
          replace="transport.Source is { } source ? Plain(source) : Plain(rtsp.RemoteEndPoint.Address)",
          tests="FullyQualifiedName~LiveRtspMulticastTests"),
     # ---- RTCP receiver reports (docs/decisions/2026-11-15-live-rtcp.md), which no recording carries: duplicates

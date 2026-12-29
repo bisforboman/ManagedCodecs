@@ -68,7 +68,7 @@ internal sealed class RtspConnection : IDisposable
                 using (token.Register(tcp.Dispose))
                 using (token.Register(post.Dispose))
                 {
-                    stream = await HttpTunnel.OpenAsync(stream, posting, port is 80 or 443 ? host : $"{host}:{port}", tunnelPath, token).ConfigureAwait(false);
+                    stream = await HttpTunnel.OpenAsync(stream, posting, port is 80 or 443 ? HeaderHost(host) : $"{HeaderHost(host)}:{port}", tunnelPath, token).ConfigureAwait(false);
                 }
             }
 
@@ -83,6 +83,18 @@ internal sealed class RtspConnection : IDisposable
         }
     }
 
+    // An address as a Host header names it: IPv6 in brackets, without the zone (RFC 6874: it is this machine's own).
+    internal static string HeaderHost(string host)
+    {
+        if (host.IndexOf(':') < 0 || host[0] == '[')
+        {
+            return host;
+        }
+
+        int zone = host.IndexOf('%');
+        return $"[{(zone < 0 ? host : host.Substring(0, zone))}]";
+    }
+
     // A connection to the host, over TLS when secure. netstandard2.1 has no ConnectAsync (or TLS handshake) with a
     // token: closing the client ends the attempt.
     private static async Task<Stream> OpenAsync(TcpClient tcp, string host, int port, bool secure, byte[]? pinned, CancellationToken token)
@@ -94,7 +106,7 @@ internal sealed class RtspConnection : IDisposable
             if (secure)
             {
                 var tls = new SslStream(stream, false, (_, certificate, _, errors) => Accepts(certificate, errors, pinned));
-                await tls.AuthenticateAsClientAsync(host).ConfigureAwait(false);
+                await tls.AuthenticateAsClientAsync(HeaderHost(host).Trim('[', ']')).ConfigureAwait(false);
                 stream = tls;
             }
 

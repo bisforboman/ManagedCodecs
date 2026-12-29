@@ -92,7 +92,7 @@ public sealed class RtspSource
         get => _certificateHash;
         init
         {
-            _pinned = value is null ? null : ParseHash(value);
+            _pinned = value is null ? null : Rtsp.CertificatePin.Parse(value, nameof(CertificateHash));
             _certificateHash = value;
         }
     }
@@ -113,38 +113,11 @@ public sealed class RtspSource
     // rtsp's port 554, rtsps' 322 (IANA), unless the URL gives one; through the HTTP tunnel HTTP's, 80 (443 for rtsps).
     internal int Port => Uri.Port > 0 ? Uri.Port : HttpTunnel ? (Secure ? 443 : 80) : Secure ? 322 : 554;
 
+    // The host to connect to: an IPv6 address without its brackets and with its zone (fe80::1%3), which Uri.Host drops.
+    internal string ConnectHost => Uri.HostNameType == UriHostNameType.IPv6 ? Uri.DnsSafeHost : Uri.Host;
+
     // The path the HTTP tunnel's GET and POST name: the URL's, with its query.
     internal string? TunnelPath => HttpTunnel ? Uri.GetComponents(UriComponents.PathAndQuery, UriFormat.UriEscaped) : null;
-
-    private static byte[] ParseHash(string hex)
-    {
-        var digits = new System.Text.StringBuilder(64);
-        foreach (char c in hex)
-        {
-            if (c is ':' or ' ' or '-')
-            {
-                continue;
-            }
-
-            digits.Append(c);
-        }
-
-        if (digits.Length != 64)
-        {
-            throw new ArgumentException("A certificate's SHA-256 is 64 hex digits.", nameof(CertificateHash));
-        }
-
-        var bytes = new byte[32];
-        for (int i = 0; i < 32; i++)
-        {
-            if (!byte.TryParse(digits.ToString(2 * i, 2), System.Globalization.NumberStyles.HexNumber, System.Globalization.CultureInfo.InvariantCulture, out bytes[i]))
-            {
-                throw new ArgumentException("A certificate's SHA-256 is 64 hex digits.", nameof(CertificateHash));
-            }
-        }
-
-        return bytes;
-    }
 
     private static NetworkCredential? FromUserInfo(Uri uri)
     {

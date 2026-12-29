@@ -610,11 +610,12 @@ if (player.TakeLatest() is { } frame)
     what the camera sends, RTP included, and a POST the requests (docs/decisions/2026-11-16-live-rtsp-http.md).
   - Not yet: SRTP, H.265.
 - **Finding ONVIF cameras:** `await OnvifDiscovery.FindAsync(TimeSpan.FromSeconds(3))` lists the cameras on the
-  machine's networks that answer WS-Discovery's probe (ONVIF Core 7), each once, with its name, hardware and ONVIF
+  machine's networks, IPv4 and IPv6, that answer WS-Discovery's probe (ONVIF Core 7), each once, with its name, hardware and ONVIF
   addresses; `new OnvifDevice(uri)` is one at a known address (another subnet, a VPN). `await
   camera.GetStreamsAsync(credential)` asks it for each media profile's RTSP URL, encoding and size, for `RtspSource`
   (from ONVIF's Media service, or Media2 on a camera without it): with HTTP Digest, or the WS-Security UsernameToken that older cameras take instead, dated by the camera's own clock
-  (docs/decisions/2026-11-27-live-onvif.md). `mcdec --onvif` lists them. Checked against a simulated camera and an
+  (docs/decisions/2026-11-27-live-onvif.md). `camera.CertificateHash` pins a camera's self-signed certificate for HTTPS, as
+  `RtspSource.CertificateHash` does for RTSPS. `mcdec --onvif` lists them. Checked against a simulated camera and an
   independent WS-Discovery responder, not yet against a real camera (docs/conformance.md, ONVIF).
 - **Sound:** `new RtspSource(uri) { Audio = true }` plays the camera's sound too: the first audio track of its SDP
   that is AAC (RFC 3640's `MPEG4-GENERIC`, AAC LC and HE-AAC, or RFC 6416's `MP4A-LATM`), G.711 (A-law, µ-law), G.726

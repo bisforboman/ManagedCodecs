@@ -1,1 +1,3 @@
 #nullable enable
+ManagedCodecs.Playback.OnvifDevice.CertificateHash.get -> string?
+ManagedCodecs.Playback.OnvifDevice.CertificateHash.set -> void

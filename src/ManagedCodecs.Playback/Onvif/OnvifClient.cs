@@ -4,6 +4,7 @@ using System.Net.Http.Headers;
 using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
+using ManagedCodecs.Playback.Rtsp;
 
 namespace ManagedCodecs.Playback.Onvif;
 
@@ -23,11 +24,15 @@ internal sealed class OnvifClient : IDisposable
     private bool _useToken;
     private TimeSpan? _clockOffset;
 
-    public OnvifClient(Uri deviceService, NetworkCredential? credential, HttpMessageHandler? handler = null)
+    /// <param name="deviceService">The device service, which the device's clock is asked of.</param>
+    /// <param name="credential">The user for HTTP Digest or the UsernameToken, or null.</param>
+    /// <param name="pinned">The SHA-256 of the one certificate to accept over HTTPS, or null for the system's validation.</param>
+    /// <param name="handler">Another handler, for tests.</param>
+    public OnvifClient(Uri deviceService, NetworkCredential? credential, byte[]? pinned = null, HttpMessageHandler? handler = null)
     {
         _deviceService = deviceService;
         _credential = credential;
-        _http = new HttpClient(handler ?? new HttpClientHandler { Credentials = credential }) { Timeout = Timeout.InfiniteTimeSpan };
+        _http = new HttpClient(handler ?? Handler(credential, pinned)) { Timeout = Timeout.InfiniteTimeSpan };
     }
 
     /// <summary>Whether the device took the UsernameToken (it refused, or didn't ask for, HTTP authentication).</summary>
@@ -76,6 +81,17 @@ internal sealed class OnvifClient : IDisposable
         }
 
         return content;
+    }
+
+    private static HttpClientHandler Handler(NetworkCredential? credential, byte[]? pinned)
+    {
+        var handler = new HttpClientHandler { Credentials = credential };
+        if (pinned is not null)
+        {
+            handler.ServerCertificateCustomValidationCallback = (_, certificate, _, errors) => RtspConnection.Accepts(certificate, errors, pinned);
+        }
+
+        return handler;
     }
 
     private static bool Refused(HttpStatusCode status, XElement? content) =>

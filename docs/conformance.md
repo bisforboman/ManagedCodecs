@@ -330,11 +330,20 @@ WS-Discovery and the UsernameToken Profile 1.0.
     fault is left out, and any other fault throws;
   - the PasswordDigest of fixed inputs, against Python's `hashlib`.
   Fifteen mutation entries break these rules (`tools/mutation/mutations.py`), each caught.
+- **`OnvifNetworkTests`**, against the same simulated camera:
+  - over HTTPS with its self-signed certificate pinned; without the pin, or with another certificate's, nothing is sent
+    to it; with a pin, no plain HTTP address is asked, and a media service named over plain HTTP is refused;
+  - over IPv6 at `::1`, and at a link-local address found through [FF02::C]:3702, whose zone the device's own URLs lack;
+    `LivePlayer` plays from such an address, and the zone isn't in its requests. These need a machine with IPv6: they
+    check nothing in the cloud sandbox, which has none, and fail in CI if the runner has none;
+  - the zone's rules without a network.
+  Six mutation entries, each caught.
 - **`tools/onvif-discovery-check.py`** publishes a camera through Python's `WSDiscovery` 2.1.2 (an independent
   WS-Discovery implementation, in the 2005/04 namespaces ONVIF names) and needs `mcdec --onvif` to find it once, with
   its name, hardware, endpoint and address: with both types, and with `dn:NetworkVideoTransmitter` alone. Both passed
   (2026-11-27, the cloud sandbox, over its multicast).
-- **Not tried:** a real camera (with Media or Media2), IPv6 discovery, an HTTPS device service.
+- **Not tried:** a real camera (with Media or Media2, over HTTPS or IPv6); HTTPS with a pinned certificate on Unity's
+  Mono; RTP over UDP from a link-local address.
 
 ### RTSPS
 

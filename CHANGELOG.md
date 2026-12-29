@@ -21,10 +21,15 @@ run time.
   `PlaybackOptions.DecoderThreads` sets this decoder's threads too.
 - `OnvifDevice.GetStreamsAsync` lists the streams of cameras that have ONVIF's Media2 service and not the older Media
   (issue #527). Their H.265 profiles are listed too, but don't play. Checked against a simulated camera, not a real one.
+- `OnvifDevice.CertificateHash` pins a camera's certificate by its SHA-256, so `GetStreamsAsync` reaches cameras whose HTTPS
+  certificate is self-signed. With it, no plain HTTP address is asked (issue #527).
+- `OnvifDiscovery.FindAsync` finds cameras over IPv6 too. Link-local addresses get the zone of the interface the camera
+  answered through, so they can be connected to.
 
 ### Fixed
 
 - `OnvifDevice.GetStreamsAsync` leaves out a profile the camera says is not set up for streaming, instead of throwing.
+- `RtspSource` connects to a link-local IPv6 address with a zone (`rtsp://[fe80::1%3]/...`), which it lost before.
 
 ### Changed
 

@@ -4,18 +4,22 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Xml.Linq;
 using ManagedCodecs.Playback.Onvif;
+using ManagedCodecs.Playback.Rtsp;
 
 namespace ManagedCodecs.Playback;
 
 /// <summary>
 /// Finds the ONVIF cameras on the machine's networks: WS-Discovery's probe (ONVIF Core 7), multicast to
-/// 239.255.255.250:3702 from every IPv4 interface that is up, answered by each camera with its ONVIF device service's
-/// addresses. docs/decisions/2026-11-27-live-onvif.md.
+/// 239.255.255.250:3702 and [FF02::C]:3702 from every interface that is up, answered by each camera with its ONVIF
+/// device service's addresses. docs/decisions/2026-11-27-live-onvif.md.
 /// </summary>
 public static class OnvifDiscovery
 {
     /// <summary>WS-Discovery's IPv4 multicast group and port (WS-Discovery 3.1.1).</summary>
     internal static readonly IPEndPoint Group = new(IPAddress.Parse("239.255.255.250"), 3702);
+
+    /// <summary>WS-Discovery's IPv6 multicast group, of link-local scope, and port (WS-Discovery 3.1.1).</summary>
+    internal static readonly IPEndPoint GroupV6 = new(IPAddress.Parse("FF02::C"), 3702);
 
     // SOAP over UDP's repetition (its Appendix I): two more copies after the first, the first wait random in 50 to 250 ms,
     // then doubled, at most 500 ms.
@@ -40,11 +44,14 @@ public static class OnvifDiscovery
             throw new ArgumentOutOfRangeException(nameof(wait), "The wait is negative.");
         }
 
-        return ProbeAsync(wait, Group, LocalAddresses(), cancellationToken);
+        return ProbeAsync(wait, null, LocalAddresses(), cancellationToken);
     }
 
-    /// <summary>The probe to <paramref name="target"/> (the group, or in tests a responder's own port) from each of <paramref name="locals"/>.</summary>
-    internal static async Task<IReadOnlyList<OnvifDevice>> ProbeAsync(TimeSpan wait, IPEndPoint target, IReadOnlyList<IPAddress> locals, CancellationToken cancellationToken)
+    /// <summary>
+    /// The probe from each of <paramref name="locals"/>, an IPv6 one with its interface's index as its zone, to the group
+    /// of its address family, or in tests to a responder's own port (<paramref name="target"/>).
+    /// </summary>
+    internal static async Task<IReadOnlyList<OnvifDevice>> ProbeAsync(TimeSpan wait, IPEndPoint? target, IReadOnlyList<IPAddress> locals, CancellationToken cancellationToken)
     {
         // One probe a type: a device matches a probe only if it lists every type the probe names (WS-Discovery 5.1), and
         // devices list tds:Device (ONVIF Core 7.3.2.1) or, older ones, only dn:NetworkVideoTransmitter.
@@ -56,7 +63,7 @@ public static class OnvifDiscovery
         var messages = probes.Select(p => OnvifSoap.Probe(p.Id, p.Namespace, p.Type)).ToArray();
         var ids = new HashSet<string>(probes.Select(p => p.Id), StringComparer.Ordinal);
 
-        var sockets = new List<Socket>();
+        var sockets = new List<(Socket Socket, IPEndPoint Target)>();
         foreach (var local in locals)
         {
             try
@@ -65,13 +72,21 @@ public static class OnvifDiscovery
                 try
                 {
                     socket.Bind(new IPEndPoint(local, 0));
-                    if (IsMulticast(target.Address))
+                    var to = target;
+                    if (to is null && local.AddressFamily == AddressFamily.InterNetworkV6)
+                    {
+                        socket.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastInterface, (int)local.ScopeId);
+                        socket.SetSocketOption(SocketOptionLevel.IPv6, SocketOptionName.MulticastTimeToLive, 1);
+                        to = new IPEndPoint(new IPAddress(GroupV6.Address.GetAddressBytes(), local.ScopeId), GroupV6.Port);
+                    }
+                    else if (to is null)
                     {
                         socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastInterface, local.GetAddressBytes());
                         socket.SetSocketOption(SocketOptionLevel.IP, SocketOptionName.MulticastTimeToLive, 1);
+                        to = Group;
                     }
 
-                    sockets.Add(socket);
+                    sockets.Add((socket, to));
                 }
                 catch (SocketException)
                 {
@@ -89,8 +104,8 @@ public static class OnvifDiscovery
         stop.CancelAfter(wait);
         try
         {
-            var receivers = sockets.Select(s => ReceiveAsync(s, ids, found)).ToList();
-            await SendAsync(sockets, messages, target, stop.Token).ConfigureAwait(false);
+            var receivers = sockets.Select(s => ReceiveAsync(s.Socket, ids, found)).ToList();
+            await SendAsync(sockets, messages, stop.Token).ConfigureAwait(false);
             try
             {
                 await Task.Delay(Timeout.Infinite, stop.Token).ConfigureAwait(false);
@@ -100,7 +115,7 @@ public static class OnvifDiscovery
                 // The wait is over, or the caller ended it: what has answered.
             }
 
-            foreach (var socket in sockets)
+            foreach (var (socket, _) in sockets)
             {
                 socket.Dispose(); // ends the receive loops
             }
@@ -109,7 +124,7 @@ public static class OnvifDiscovery
         }
         finally
         {
-            foreach (var socket in sockets)
+            foreach (var (socket, _) in sockets)
             {
                 socket.Dispose();
             }
@@ -118,7 +133,7 @@ public static class OnvifDiscovery
         return found.Devices();
     }
 
-    /// <summary>The IPv4 addresses of the interfaces that are up and take multicast, loopback included.</summary>
+    /// <summary>The addresses to probe from: <see cref="ProbeFrom"/> of the interfaces that are up and take multicast, loopback included.</summary>
     internal static IReadOnlyList<IPAddress> LocalAddresses()
     {
         var addresses = new List<IPAddress>();
@@ -129,28 +144,76 @@ public static class OnvifDiscovery
                 continue;
             }
 
-            foreach (var unicast in nic.GetIPProperties().UnicastAddresses)
-            {
-                if (unicast.Address.AddressFamily == AddressFamily.InterNetwork)
-                {
-                    addresses.Add(unicast.Address);
-                }
-            }
+            var properties = nic.GetIPProperties();
+            addresses.AddRange(ProbeFrom(properties.UnicastAddresses.Select(u => u.Address).ToList(), () => Index(properties)));
         }
 
         return addresses.Count > 0 ? addresses : [IPAddress.Any];
     }
 
-    private static bool IsMulticast(IPAddress address) =>
-        address.AddressFamily == AddressFamily.InterNetwork && (address.GetAddressBytes()[0] & 0xF0) == 0xE0;
+    /// <summary>
+    /// Which of one interface's addresses to probe from: each IPv4 one, and one IPv6 one, as the group is link-local: its
+    /// link-local address (loopback's ::1), with the interface's index as its zone.
+    /// </summary>
+    internal static List<IPAddress> ProbeFrom(List<IPAddress> addresses, Func<long> index)
+    {
+        var from = addresses.Where(a => a.AddressFamily == AddressFamily.InterNetwork).ToList();
+        if (addresses.Find(a => a.IsIPv6LinkLocal || a.Equals(IPAddress.IPv6Loopback)) is { } v6)
+        {
+            long zone = v6.ScopeId != 0 ? v6.ScopeId : index();
+            if (zone != 0)
+            {
+                from.Add(new IPAddress(v6.GetAddressBytes(), zone));
+            }
+        }
+
+        return from;
+    }
+
+    /// <summary>The interface's IPv6 index; 0 where the platform doesn't say.</summary>
+    private static long Index(IPInterfaceProperties properties)
+    {
+        try
+        {
+            return properties.GetIPv6Properties()?.Index ?? 0;
+        }
+        catch (NetworkInformationException)
+        {
+            return 0; // no IPv6 on it
+        }
+        catch (NotImplementedException)
+        {
+            return 0; // some of Mono's platforms
+        }
+    }
+
+    /// <summary>
+    /// Adds the addresses of another answer of a device's, each once. <see cref="Uri"/>'s equality ignores the zone: a
+    /// link-local address that came without it (in an answer over IPv4) gives way to the same one with it.
+    /// </summary>
+    internal static void AddAddresses(List<Uri> known, IEnumerable<Uri> more)
+    {
+        foreach (var address in more)
+        {
+            int same = known.IndexOf(address);
+            if (same < 0)
+            {
+                known.Add(address);
+            }
+            else if (IPv6Zone.Of(known[same]) == 0)
+            {
+                known[same] = address;
+            }
+        }
+    }
 
     /// <summary>Each probe from each socket, then the two repetitions at growing random delays, the same message IDs.</summary>
-    private static async Task SendAsync(List<Socket> sockets, byte[][] messages, IPEndPoint target, CancellationToken cancellationToken)
+    private static async Task SendAsync(List<(Socket Socket, IPEndPoint Target)> sockets, byte[][] messages, CancellationToken cancellationToken)
     {
         int delay = RandomNumberGenerator.GetInt32(MinDelayMs, MaxDelayMs + 1);
         for (int copy = 0; copy <= Repeats; copy++)
         {
-            foreach (var socket in sockets)
+            foreach (var (socket, target) in sockets)
             {
                 foreach (var message in messages)
                 {
@@ -245,6 +308,7 @@ public static class OnvifDiscovery
                 var addresses = OnvifSoap.List(match.Element(OnvifSoap.Discovery + "XAddrs"))
                     .Select(a => Uri.TryCreate(a, UriKind.Absolute, out var uri) && OnvifDevice.IsHttp(uri) ? uri : null)
                     .OfType<Uri>()
+                    .Select(a => IPv6Zone.Add(a, from.AddressFamily == AddressFamily.InterNetworkV6 ? from.Address.ScopeId : 0))
                     .ToList();
                 if (addresses.Count == 0)
                 {
@@ -263,7 +327,7 @@ public static class OnvifDiscovery
                     }
 
                     var device = _devices[index];
-                    device.Addresses.AddRange(addresses.Where(a => !device.Addresses.Contains(a)));
+                    AddAddresses(device.Addresses, addresses);
                     device.Scopes.AddRange(scopes.Where(s => !device.Scopes.Contains(s)));
                 }
             }
@@ -284,6 +348,6 @@ public static class OnvifDiscovery
         }
 
         private static bool SameHost(Uri uri, IPAddress address) =>
-            IPAddress.TryParse(uri.Host.Trim('[', ']'), out var host) && host.Equals(address);
+            IPAddress.TryParse(uri.Host.Trim('[', ']'), out var host) && host.GetAddressBytes().AsSpan().SequenceEqual(address.GetAddressBytes());
     }
 }

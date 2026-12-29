@@ -115,6 +115,26 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
          find='if (OnvifSoap.HasFaultCode(e.Fault, "IncompleteConfiguration"))', replace="if (e.Fault is not null)",
          tests="FullyQualifiedName~OnvifTests.ThrowsOnAnotherFaultForAProfilesStream"),
+    # HTTPS with a pinned certificate: that certificate only, and nothing over plain HTTP.
+    dict(file="src/ManagedCodecs.Playback/Onvif/OnvifClient.cs",
+         find="RtspConnection.Accepts(certificate, errors, pinned)", replace="true",
+         tests="FullyQualifiedName~OnvifNetworkTests.RefusesACertificateItWasNotGiven"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find="if (pinned is not null && address.Scheme != Uri.UriSchemeHttps)", replace="if (false)",
+         tests="FullyQualifiedName~OnvifNetworkTests.AsksNoPlainHttpAddressWithAPinnedCertificate"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDevice.cs",
+         find="if (pinned is not null && media.Scheme != Uri.UriSchemeHttps)", replace="if (false)",
+         tests="FullyQualifiedName~OnvifNetworkTests.RefusesAMediaServiceOverPlainHttpWithAPinnedCertificate"),
+    # IPv6's zones, on machines without IPv6 too: only link-local addresses get one, and it isn't sent.
+    dict(file="src/ManagedCodecs.Playback/Rtsp/IPv6Zone.cs",
+         find="if (zone == 0 || Host(uri) is not { IsIPv6LinkLocal: true, ScopeId: 0 } address)", replace="if (zone == 0 || Host(uri) is not { ScopeId: 0 } address)",
+         tests="FullyQualifiedName~OnvifNetworkTests.GivesALinkLocalAddressItsZone"),
+    dict(file="src/ManagedCodecs.Playback/Rtsp/RtspConnection.cs",
+         find="(zone < 0 ? host : host.Substring(0, zone))", replace="host",
+         tests="FullyQualifiedName~OnvifNetworkTests.ConnectsWithTheZoneAndSendsItNowhere"),
+    dict(file="src/ManagedCodecs.Playback/OnvifDiscovery.cs",
+         find="else if (IPv6Zone.Of(known[same]) == 0)", replace="else if (false)",
+         tests="FullyQualifiedName~OnvifNetworkTests.KeepsTheLinkLocalAddressThatHasItsZone"),
     # Answers from the network are parsed without DTDs (no entity expansion).
     dict(file="src/ManagedCodecs.Playback/Onvif/OnvifSoap.cs",
          find="DtdProcessing = DtdProcessing.Prohibit,", replace="DtdProcessing = DtdProcessing.Parse,",
@@ -1487,7 +1507,7 @@ MUTATIONS = [
     # ... whose packets may come from any of the camera's addresses (mediamtx's from the machine's, not the RTSP
     # connection's): the SSRC alone tells its stream, unless the answer names a source.
     dict(file="src/ManagedCodecs.Playback/LivePlayer.cs",
-         find="transport.Source is { } source ? Plain(source) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address)",
+         find="transport.Source is { } source ? IPv6Zone.Add(Plain(source), ScopeOf(rtsp.RemoteEndPoint.Address)) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address)",
          replace="transport.Source is { } source ? Plain(source) : Plain(rtsp.RemoteEndPoint.Address)",
          tests="FullyQualifiedName~LiveRtspMulticastTests"),
     # ---- RTCP receiver reports (docs/decisions/2026-11-15-live-rtcp.md), which no recording carries: duplicates

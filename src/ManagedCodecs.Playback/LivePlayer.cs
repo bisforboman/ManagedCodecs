@@ -445,7 +445,7 @@ public sealed class LivePlayer : IDisposable
         {
             try
             {
-                rtsp = await RtspConnection.ConnectAsync(source.Uri.Host, source.Port, source.Credential, source.Secure, source.PinnedCertificate, source.TunnelPath, cancel.Token).ConfigureAwait(false);
+                rtsp = await RtspConnection.ConnectAsync(source.ConnectHost, source.Port, source.Credential, source.Secure, source.PinnedCertificate, source.TunnelPath, cancel.Token).ConfigureAwait(false);
             }
             catch (HttpTunnelException e)
             {
@@ -698,7 +698,9 @@ public sealed class LivePlayer : IDisposable
     // Where a track's packets over UDP must come from: the answer's source, else the camera's address; from a group,
     // only a source the answer names (null: any).
     private static IPAddress? Server(RtspTransport transport, RtspConnection rtsp, bool multicast) =>
-        transport.Source is { } source ? Plain(source) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address);
+        transport.Source is { } source ? IPv6Zone.Add(Plain(source), ScopeOf(rtsp.RemoteEndPoint.Address)) : multicast ? null : Plain(rtsp.RemoteEndPoint.Address);
+
+    private static long ScopeOf(IPAddress address) => address.AddressFamily == System.Net.Sockets.AddressFamily.InterNetworkV6 ? address.ScopeId : 0;
 
     // The ports of the multicast group a SETUP answer names (destination, port), joined.
     private static RtpUdpPorts JoinGroup(RtspTransport transport, RtspConnection rtsp)

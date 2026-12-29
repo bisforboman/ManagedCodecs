@@ -68,8 +68,7 @@ docs/conformance.md, ONVIF. No IP camera is in reach of the sandbox (#527, Not t
   and with UsernameToken only, and its clock hours off.
 - An independent WS-Discovery responder: Python's `wsdiscovery` package publishing a service with ONVIF's types and
   scopes, which mcdec finds.
-- What is not tried: a real camera, IPv6 discovery and HTTPS device services with
-  self-signed certificates (`GetStreamsAsync` uses the platform's certificate checks).
+- What is not tried: a real camera. IPv6 discovery and HTTPS with self-signed certificates came later (below).
 
 ## Media2 (2026-12-29)
 
@@ -84,3 +83,28 @@ Implemented from ONVIF Media2 Service Specification 26.06 (5.1.2 GetProfiles, 5.
 - **A profile not set up for streaming** (the `IncompleteConfiguration` fault) is left out, from Media too. Before, one
   such profile made `GetStreamsAsync` throw. Any other fault still does.
 - No public API change. Checked against the simulated device only; no real camera.
+
+## HTTPS and IPv6 (2026-12-29)
+
+The owner chose these from #527's list.
+
+**HTTPS.** Cameras' certificates are nearly always self-signed, and the platform refuses them.
+
+- **`OnvifDevice.CertificateHash`** pins one certificate by its SHA-256, as `RtspSource.CertificateHash` does for RTSPS
+  (docs/decisions/2026-11-15-live-rtsps.md, decision 1). It has a setter, not only `init`, because the devices
+  `OnvifDiscovery` finds are already made. An overload of `GetStreamsAsync` would have made `(credential, default)`
+  ambiguous in code that compiles today.
+- **With a pin, nothing goes over plain HTTP.** The device's `http://` addresses are skipped. A media service named at
+  `http://` is an error rather than asked: ONVIF Core has a device give its services' addresses in the request's scheme.
+  Without a pin, both work as before.
+- The stream URLs the camera gives may still be `rtsp://`; the pin says nothing about them.
+
+**IPv6.**
+
+- **The probe** also goes to WS-Discovery's IPv6 group, [FF02::C]:3702, from every interface that is up. The group has
+  link-local scope, so one probe an interface is enough, from its link-local address.
+- **Zones.** A link-local address (`fe80::...`) can be reached only with the interface it is on (its zone, `%3`), which
+  the camera can't know. The library adds it: to the device's addresses from the interface the answer came through, and
+  to the media service's and the streams' URLs from the device's address. `Uri` keeps the zone for connecting and leaves
+  it out of what is sent, but also out of `AbsoluteUri`: an application that stores such a URL needs `OriginalString`.
+- **`RtspSource`** takes a link-local address with a zone. It lost the zone before, so it couldn't connect.

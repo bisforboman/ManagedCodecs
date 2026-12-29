@@ -34,6 +34,52 @@ public class OnvifPtzTests
     }
 
     [Fact]
+    public async Task SavesOverwritesAndRemovesPresets()
+    {
+        using var device = new OnvifTestDevice { Moves = OnvifMoves.PanTiltZoom };
+        using var ptz = await PtzOf(device);
+        Assert.NotNull(ptz);
+        var saved = await ptz.SavePresetAsync("Yard <north> & åker");
+        Assert.Equal(("new2", "Yard <north> & åker"), (saved.Token, saved.Name));
+        await ptz.OverwritePresetAsync(saved); // its own token: no new preset, and the name stays
+        Assert.Equal([("1", "Gate & road"), ("2", "2"), ("new2", saved.Name)], (await ptz.GetPresetsAsync()).Select(p => (p.Token, p.Name)));
+
+        await ptz.RemovePresetAsync(saved);
+        Assert.Equal(["1", "2"], (await ptz.GetPresetsAsync()).Select(p => p.Token));
+        Assert.Equal(["SetPreset new2", "SetPreset new2", "RemovePreset new2"], device.Movements);
+
+        // Removed: none of the three finds it, and saving doesn't make it anew.
+        foreach (var call in new Func<Task>[] { () => ptz.OverwritePresetAsync(saved), () => ptz.RemovePresetAsync(saved), () => ptz.GoToPresetAsync(saved) })
+        {
+            Assert.Contains("NoToken", (await Assert.ThrowsAnyAsync<HttpRequestException>(call)).Message, StringComparison.Ordinal);
+        }
+
+        Assert.Equal(2, device.Presets.Count);
+    }
+
+    [Fact]
+    public async Task SaysWhyACameraRefusesToSaveAPreset()
+    {
+        using var device = new OnvifTestDevice { Moves = OnvifMoves.PanTiltZoom };
+        using var ptz = await PtzOf(device);
+        Assert.NotNull(ptz);
+        Assert.Contains("PresetExist", (await Assert.ThrowsAnyAsync<HttpRequestException>(() => ptz.SavePresetAsync("Gate & road"))).Message, StringComparison.Ordinal);
+        await ptz.MoveAsync(1, 0, 0);
+        Assert.Contains("MovingPTZ", (await Assert.ThrowsAnyAsync<HttpRequestException>(() => ptz.SavePresetAsync("Yard"))).Message, StringComparison.Ordinal);
+        Assert.Throws<ArgumentException>(() => { _ = ptz.SavePresetAsync(" "); });
+        Assert.Equal(2, device.Presets.Count);
+    }
+
+    [Fact]
+    public async Task ASavedPresetNeedsItsToken()
+    {
+        using var device = new OnvifTestDevice { Moves = OnvifMoves.PanTiltZoom, NoPresetToken = true };
+        using var ptz = await PtzOf(device);
+        Assert.NotNull(ptz);
+        await Assert.ThrowsAsync<InvalidDataException>(() => ptz.SavePresetAsync("Yard"));
+    }
+
+    [Fact]
     public async Task LeavesOutWhatTheCameraCannotMove()
     {
         using var device = new OnvifTestDevice { Moves = OnvifMoves.Zoom };

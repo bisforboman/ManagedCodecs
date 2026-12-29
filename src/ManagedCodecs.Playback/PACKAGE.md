@@ -75,7 +75,8 @@ foreach (var camera in await OnvifDiscovery.FindAsync(TimeSpan.FromSeconds(3)))
     var streams = await camera.GetStreamsAsync(credential);
     // camera.Name, camera.Hardware; each stream's Name, Encoding (H264, JPEG, H265), Width, Height and Uri for RtspSource
     using var ptz = await camera.GetPtzAsync(streams[0], credential); // null when it doesn't pan, tilt or zoom
-    // ptz.MoveAsync(pan, tilt, zoom), StopAsync(), GetPresetsAsync(), GoToPresetAsync(preset), GoHomeAsync()
+    // ptz.MoveAsync(pan, tilt, zoom), StopAsync(), GetPresetsAsync(), GoToPresetAsync(preset), GoHomeAsync(),
+    // SavePresetAsync(name), OverwritePresetAsync(preset), RemovePresetAsync(preset)
 }
 ```
 

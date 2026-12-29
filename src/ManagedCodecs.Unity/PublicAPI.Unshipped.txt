@@ -13,5 +13,8 @@ ManagedCodecs.Playback.OnvifPtz.GetPresetsAsync(System.Threading.CancellationTok
 ManagedCodecs.Playback.OnvifPtz.GoHomeAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 ManagedCodecs.Playback.OnvifPtz.GoToPresetAsync(ManagedCodecs.Playback.OnvifPreset! preset, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 ManagedCodecs.Playback.OnvifPtz.MoveAsync(float pan, float tilt, float zoom, System.TimeSpan? timeout = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+ManagedCodecs.Playback.OnvifPtz.OverwritePresetAsync(ManagedCodecs.Playback.OnvifPreset! preset, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+ManagedCodecs.Playback.OnvifPtz.RemovePresetAsync(ManagedCodecs.Playback.OnvifPreset! preset, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+ManagedCodecs.Playback.OnvifPtz.SavePresetAsync(string! name, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<ManagedCodecs.Playback.OnvifPreset!>!
 ManagedCodecs.Playback.OnvifPtz.StopAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 override ManagedCodecs.Playback.OnvifPreset.ToString() -> string!

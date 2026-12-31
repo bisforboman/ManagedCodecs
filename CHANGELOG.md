@@ -30,6 +30,13 @@ MPEG-2 video: a new decoder package, and MPEG-2 in the thumbnails and the player
 - `Mp4Demuxer` marks QuickTime's partial sync samples ('stps', the I pictures of open groups) as keyframes, as FFmpeg
   does, so that a seek starts at them.
 
+### Fixed
+
+- `MxfDemuxer` gives MPEG-2 pictures their presentation times in a file cut before its index, or still being written: they were the
+  decoding times, out of order with B pictures.
+- `VideoProbe` and `VideoThumbnail` start a Matroska file, and an MP4 or MOV without an edit list, at its first keyframe, as FFmpeg
+  does, where B pictures shown before that keyframe follow it (HDV recordings, cuts): the default thumbnail was up to two frames early.
+
 ## 0.22.0 – 2026-12-29
 
 ONVIF cameras can be moved, reached over HTTPS and found over IPv6; thumbnails and the players take SMPTE RDD 36 video; and

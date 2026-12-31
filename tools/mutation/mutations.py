@@ -1889,4 +1889,12 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
          find="if (_stps is not null)", replace="if (false)",
          tests="FullyQualifiedName~Mp4ConformanceTests"),
+    # A packet to discard is a reference for later MPEG-2 pictures (mpeg2-mp4-edit's thumbnail).
+    dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",
+         find="is not (CodecIds.H264 or CodecIds.Mpeg2)", replace="is not CodecIds.H264",
+         tests="FullyQualifiedName~VideoThumbnailTests"),
+    # MPEG-2's size before it is decoded, in Matroska's CodecPrivate too.
+    dict(file="src/ManagedCodecs.Thumbnails/VideoThumbnail.cs",
+         find="CheckDeclaredSize(video.CodecPrivate.Span, isPacket: false);", replace="",
+         tests="FullyQualifiedName~VideoThumbnailTests"),
 ]

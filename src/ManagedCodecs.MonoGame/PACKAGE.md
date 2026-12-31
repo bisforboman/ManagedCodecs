@@ -1,7 +1,7 @@
 # ManagedCodecs.MonoGame
 
 Video for MonoGame games, in pure managed C#: `VideoTexture` plays an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264,
-MJPEG or SMPTE RDD 36 video, AAC, MP3, Opus or PCM audio) into a `Texture2D` and a `DynamicSoundEffectInstance`. No native binaries and no codec of the
+MPEG-2, MJPEG or SMPTE RDD 36 video, AAC, MP3, Opus or PCM audio) into a `Texture2D` and a `DynamicSoundEffectInstance`. No native binaries and no codec of the
 platform's, so it plays the same everywhere. The decoding runs on a thread of its own (`ManagedCodecs.Playback`).
 
 ```csharp

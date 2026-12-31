@@ -37,7 +37,7 @@ public class Mpeg2ConformanceTests
         // The theories above pass with no rows: with samples generated, the MPEG-2 ones must be among them.
         if (TestSamples.Directory is not null && File.Exists(TestSamples.PathOf("testsrc-420.avi")))
         {
-            Assert.True(Samples().Count >= 33, $"{Samples().Count} MPEG-2 samples with references; tools/make-samples.sh makes 33.");
+            Assert.True(Samples().Count >= 34, $"{Samples().Count} MPEG-2 samples with references; tools/make-samples.sh makes 34.");
         }
     }
 
@@ -58,7 +58,7 @@ public class Mpeg2ConformanceTests
         Assert.NotNull(colors);
         if (sampleName.StartsWith("mxf-d10-", StringComparison.Ordinal))
         {
-            // The one place the frames' properties are not FFmpeg's: its D-10 muxer describes a 4:3 picture and its
+            // The one place the frames' properties are not FFmpeg's: its D-10 muxer describes a picture that isn't square-sampled and its
             // demuxer doesn't say so, while the stream inside claims square samples. The container's is the frames', as for H.264.
             Assert.True(video.SampleAspectRatio.Numerator > 0);
             colors.Frames.ForEach(f => f["sample_aspect_ratio"] = $"{video.SampleAspectRatio.Numerator}:{video.SampleAspectRatio.Denominator}");

@@ -42,7 +42,7 @@ public class VideoProbeTests
         foreach (var file in Directory.EnumerateFiles(directory).Order())
         {
             if (Path.GetExtension(file) is ".avi" or ".mp4" or ".mov" or ".mkv" or ".mxf" && File.Exists(Path.ChangeExtension(file, ".probe.json"))
-                && TestSamples.CodecOf(Path.GetRelativePath(directory, file)) is CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36)
+                && TestSamples.CodecOf(Path.GetRelativePath(directory, file)) is CodecIds.H264 or CodecIds.Mjpeg or CodecIds.Rdd36 or CodecIds.Mpeg2)
             {
                 files.Add(Path.GetRelativePath(directory, file));
             }
@@ -70,8 +70,19 @@ public class VideoProbeTests
             : PacketSpan(name);
         Assert.True(Math.Abs(info.Duration.TotalSeconds - duration) < 1.5e-6, $"Duration {info.Duration.TotalSeconds:F6} s, ffprobe's {duration:F6} s.");
         Assert.Equal(video.GetProperty("width").GetInt32(), info.Width);
-        Assert.Equal(video.GetProperty("height").GetInt32(), info.Height);
-        Assert.Equal(Ratio(video, "sample_aspect_ratio") is { Numerator: > 0 } sar ? sar : new Rational(1, 1), info.SampleAspectRatio);
+
+        // D-10, where ffprobe has the decoder's say and the probe the container's: QuickTime's 576 lines to show of the
+        // stream's 608, and MXF's ratio, that of the stored lines over the displayed ones (docs/conformance.md, MPEG-2).
+        Assert.Equal(name == "mpeg2-mov-d10.mov" ? 576 : video.GetProperty("height").GetInt32(), info.Height);
+        if (name.StartsWith("mxf-d10-", StringComparison.Ordinal))
+        {
+            Assert.Equal(info.Height == 608 ? new Rational(18, 19) : new Rational(243, 256), info.SampleAspectRatio);
+        }
+        else
+        {
+            Assert.Equal(Ratio(video, "sample_aspect_ratio") is { Numerator: > 0 } sar ? sar : new Rational(1, 1), info.SampleAspectRatio);
+        }
+
         Assert.Equal(Rotation(video), info.Rotation);
 
         // ffprobe gives no average for RDD 36 in MXF (0/0), only r_frame_rate.

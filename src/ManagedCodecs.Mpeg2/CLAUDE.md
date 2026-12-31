@@ -33,5 +33,6 @@ https://www.itu.int/rec/T-REC-H.262); FFmpeg is the oracle for output only, its 
 - AVI has decoding times only (`VideoStreamInfo.HasDecodingTimesOnly`): `Show` then gives a frame the time of the picture it
   is shown with. FFmpeg's muxer writes MPEG-2 at two ticks a frame there, with an empty chunk between the pictures.
 - FFmpeg's MOV muxer gives a D-10 stream a timecode track of its own unless told `-write_tmcd 0`.
-- D-10 from FFmpeg's muxer: the descriptor says 4:3, the stream square samples. FFmpeg's demuxer shows the stream's; here the
+- D-10 from FFmpeg's muxer: the stream says square samples, the descriptor 45:38 (all 608 lines' shape) over a displayed
+  576, so samples of 18:19. FFmpeg's demuxer shows the stream's; here the
   container's wins, as for the other codecs.

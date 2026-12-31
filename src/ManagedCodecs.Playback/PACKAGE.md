@@ -1,6 +1,6 @@
 # ManagedCodecs.Playback
 
-Video in a game, in pure managed C#: an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264, MJPEG or SMPTE RDD 36 video,
+Video in a game, in pure managed C#: an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264, MPEG-2, MJPEG or SMPTE RDD 36 video,
 AAC, MP3, Opus or PCM audio) decoded on a thread of its own into RGBA frames for a texture and float stereo for a streaming sound. No native binaries and no
 engine's API, so it plays the same in MonoGame, FNA, Godot .NET and Stride, on every platform .NET 10 runs on. For
 Unity, `ManagedCodecs.Unity` holds the same `MediaPlayer`.

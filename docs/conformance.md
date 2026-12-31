@@ -717,14 +717,15 @@ references take `-idct simple`.
 | `mxf-mpeg2`, `mxf-mpeg2-b` | FFmpeg | MXF, without and with B pictures |
 | `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
 | `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
+| `mpeg2-mp4-edit` | a cut copy | an edit list from between keyframes: discarded packets that later pictures are predicted from |
 | `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
 | `mxf-d10-pcm24`, `mxf-d10-525` | FFmpeg | D-10 in MXF: intra 4:2:2, interlaced, at 625 and 525 lines |
 
 The code tables' check is FFmpeg's: the generator reads the decoder's own tables, so a wrong code would be written and read
 alike, and FFmpeg's decoder would read something else.
 
-Where the frames' properties are not FFmpeg's: D-10's aspect ratio is the MXF descriptor's (4:3), which FFmpeg's demuxer leaves
-out. Without a reference, in `Mpeg2DecoderTests` on pictures written by hand: 7.4.3's saturation, which FFmpeg's decoder leaves
+Where the frames' properties are not FFmpeg's: D-10's aspect ratio is the MXF descriptor's, which FFmpeg's demuxer leaves
+out (its muxer writes the shape of all 608 lines, 45:38, over a display height of 576: samples of 18:19). Without a reference, in `Mpeg2DecoderTests` on pictures written by hand: 7.4.3's saturation, which FFmpeg's decoder leaves
 out, vectors out of the picture, which it ignores, what is shown after a seek or an error, and what is refused.
 `SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, and the fuzz target `mpeg2`
 takes elementary streams.
@@ -807,7 +808,7 @@ Decoding straight into the output frame: opt-in, `MjpegDecoder.ZeroCopy` (6% few
 
 ## MP4 demuxing
 
-`VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MJPEG or
+`VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MPEG-2, MJPEG or
 RDD 36 video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
 rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average) and the audio stream's rate and channels. The duration is the streams' container
 durations as FFmpeg reads them: MP4's edits' length, but no longer than the samples they take (JM's field-picture
@@ -854,9 +855,11 @@ reference on x64 only: the fast path there is NEON code that doesn't take the wi
 
 `VideoThumbnail.Create` is checked end to end against the same FFmpeg chain and band: at `At` zero on every sample
 whose pixels are square (FFmpeg's chain scales the coded size, `Create` the size as shown; but not
-rdd36-ks-4444-alpha-opaque, whose 3/8 is not quite its shape), and at times into seven
+rdd36-ks-4444-alpha-opaque, whose 3/8 is not quite its shape), and at times into nine
 (name.atNNNN.thumb.rgba, `ffmpeg -ss <t> -i`: between keyframes, on one, a fragmented file that starts late, past an
-empty edit, MJPEG, RDD 36, a fade-in). FFmpeg rescales the time into the stream's time base to the nearest unit and takes the
+empty edit, MJPEG, RDD 36, MPEG-2, a fade-in). Not MPEG-2 in MP4 just before an open group's I picture: FFmpeg seeks by decoding
+times there and gives that I picture (mpeg2-mp4 at 0.4 s: the frame at 0.48), `Create` the frame asked for, as FFmpeg does from
+Matroska. MPEG-2's 4:4:4 random streams have no reference, their colours being beyond what FFmpeg's scaler takes. FFmpeg rescales the time into the stream's time base to the nearest unit and takes the
 first frame at or after that, which `Create` does too: where the time base is a frame's that is the frame nearest the
 time, not the next (testsrc-420.at610, a quarter frame past 600 ms in AVI's 1/25: the frame at 600; Sintel's trailer
 at 5.2208 s in 1/24, below: the frame at 5.2083). `SkipDark` is checked on

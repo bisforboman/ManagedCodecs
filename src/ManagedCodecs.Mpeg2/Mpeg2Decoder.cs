@@ -115,6 +115,42 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     /// <inheritdoc/>
     public ValueTask<IReadOnlyList<VideoFrame>> FlushAsync(CancellationToken cancellationToken = default) => new(Flush());
 
+    /// <summary>
+    /// The largest frame that a packet's sequence headers (6.2.2.1, with 6.2.2.3's extension) declare, read without decoding; null
+    /// without one: for a caller that refuses large frames before the decoder allocates them (the Thumbnails package).
+    /// </summary>
+    internal static (int Width, int Height)? LargestFrameSize(ReadOnlySpan<byte> packet)
+    {
+        (int Width, int Height)? largest = null;
+        int width = 0;
+        int height = 0;
+        for (int at = packet.IndexOf(StartCodePrefix); at >= 0; at = packet.IndexOf(StartCodePrefix))
+        {
+            packet = packet[(at + 3)..];
+            if (packet.Length > 3 && packet[0] == SequenceHeader)
+            {
+                (width, height) = ((packet[1] << 4) | (packet[2] >> 4), ((packet[2] & 15) << 8) | packet[3]);
+            }
+            else if (packet.Length > 3 && packet[0] == Extension && packet[1] >> 4 == 1)
+            {
+                // Two more bits of each, after eight of profile and level, one flag and two of chroma format.
+                width = (width & 0xFFF) | ((packet[2] & 1) << 13) | ((packet[3] & 0x80) << 5);
+                height = (height & 0xFFF) | ((packet[3] & 0x60) << 7);
+            }
+            else
+            {
+                continue;
+            }
+
+            if (largest is not { } size || (long)width * height > (long)size.Width * size.Height)
+            {
+                largest = (width, height);
+            }
+        }
+
+        return largest;
+    }
+
     private List<VideoFrame> TakeReady()
     {
         var ready = _ready;

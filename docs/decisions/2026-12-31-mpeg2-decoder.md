@@ -68,6 +68,5 @@ prefix-free there. The current edition (02/2012) asks for a login; the corrigend
 
 ## Left
 
-- Thumbnails and `MediaPlayer`.
 - Speed: this is the scalar decoder, written to be read. Vector prediction first.
 - Files from real broadcast equipment: none was at hand.

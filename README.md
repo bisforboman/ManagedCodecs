@@ -175,7 +175,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
-- MPEG-2: in thumbnails and `MediaPlayer`; its speed (no vector code but the transform's); files from
+- MPEG-2: its speed (no vector code but the transform's); files from
   broadcast equipment (the samples are FFmpeg's encoder's and random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
@@ -474,7 +474,7 @@ Console.WriteLine($"{info.Duration} {info.DisplayWidth}x{info.DisplayHeight} {in
 
 ### Thumbnails
 
-`VideoThumbnail.Create(stream, options)` takes one frame of an MP4, MOV, Matroska, AVI or MXF file (H.264, MJPEG or RDD 36) and gives a
+`VideoThumbnail.Create(stream, options)` takes one frame of an MP4, MOV, Matroska, AVI or MXF file (H.264, MPEG-2, MJPEG or RDD 36) and gives a
 `Thumbnail`: its RGBA pixels upright, `Width`, `Height`, the frame's `Time`, `SavePng`/`ToPng` (a PNG written here,
 deflated by the BCL: no image library, native code or FFmpeg) and `SaveJpeg`/`ToJpeg` (a baseline JPEG written here,
 4:2:0, `quality` 1 to 100 as libjpeg's, 85 by default; docs/decisions/2026-11-01-thumbnails-jpeg.md). For WebP, hand
@@ -496,7 +496,7 @@ deflated by the BCL: no image library, native code or FFmpeg) and `SaveJpeg`/`To
   primaries and transfer are not converted: HDR comes out dim and flat. Within 0 to 3 levels of
   `ffmpeg -vf format=rgba,scale=w:h:flags=area` on every sample (docs/conformance.md).
 - **Uploads nobody vetted:** a file declaring frames over `MaxPixels` (16,777,216 by default; in its container, its
-  SPS or a JPEG's or RDD 36 frame's header) is refused with `NotSupportedException` before they are decoded, and `CancellationToken`
+  SPS, or the header of a JPEG, an RDD 36 frame or an MPEG-2 sequence) is refused with `NotSupportedException` before they are decoded, and `CancellationToken`
   stops the decoding. Managed code rules out the memory corruption FFmpeg's parsers keep yielding; it doesn't rule out
   a hostile file being slow, which is what the limits are for (the `thumbnail` fuzz target, tools/fuzz.sh, covers this
   path).
@@ -512,7 +512,7 @@ thumbnail.SavePng(response.Body); // or thumbnail.SaveJpeg(response.Body, qualit
 
 ### In-game video
 
-`ManagedCodecs.Playback`'s `MediaPlayer` plays an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264, MJPEG or RDD 36, with AAC, MP3, Opus or PCM audio) for a
+`ManagedCodecs.Playback`'s `MediaPlayer` plays an MP4, MOV, Matroska, WebM, AVI or MXF file (H.264, MPEG-2, MJPEG or RDD 36, with AAC, MP3, Opus or PCM audio) for a
 game engine, with no engine's API in it: after `Start()`, a thread of its own demuxes and decodes ahead (H.264 with
 frame threading, by default one thread fewer than the processors, up to 4), converts each frame to RGBA and the audio
 to interleaved float stereo, into bounded queues. Each frame of the game, `TakeFrame(clock)` gives the newest frame due

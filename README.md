@@ -84,7 +84,7 @@ Every decoder is checked against FFmpeg, on samples generated to isolate one fea
 writes a feature, unit tests and hand-built or rewritten streams cover it. [docs/conformance.md](docs/conformance.md)
 says feature by feature which encoder made the samples (libx264, OpenH264, JM) and what is not checked. Every night
 the [real-world check](https://github.com/bisforboman/ManagedCodecs/actions/workflows/realworld.yml)
-(`tools/realworld.py`) decodes six of Blender's open movies, real H.264 and AAC from real encoders, and four cameras' MJPEG against FFmpeg:
+(`tools/realworld.py`) decodes six of Blender's open movies, real H.264 and AAC from real encoders, four cameras' MJPEG and two HDV files (MPEG-2) against FFmpeg:
 every frame identical, the audio within 2^-17. It also reads four MXF files from writers other than FFmpeg (two of
 archive.org's `mxfburger`, MPEG-2 and PCM, and the first megabytes of two NASA broadcast files, MPEG-2 and 4K H.264)
 and compares them with FFmpeg's demuxer packet by packet: size, MD5, times, keyframes and durations. On every pull request (docs-only ones skip its steps) the
@@ -175,8 +175,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
-- MPEG-2: files from
-  broadcast equipment (the samples are FFmpeg's encoder's and random ones).
+- MPEG-2: field pictures from a real encoder (the real files checked have none; the samples with them are random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
 - H.264: luma and chroma bit depths that differ are rejected on purpose (no mainstream

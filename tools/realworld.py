@@ -86,6 +86,15 @@ FILMS = {
         "https://archive.org/download/CassandraDuganOurLazyCats/DSCN0520.MOV",
         "9705257be90dc1ad8b185609b90575f54d7a57a379567c1d97f1a419f7b07f57",
         "A Nikon Coolpix's QuickTime file (CC BY-NC-SA 2.0): 320x240 MJPEG 4:2:2 ('jpeg') at 15 frames a second, 33 s, no audio, a 'pnot' preview box first"),
+    # MPEG-2 not from FFmpeg's encoder (docs/conformance.md, MPEG-2).
+    "canon_hv30_hdv_1080p.mov": (
+        "https://archive.org/download/testHD1080p_archive/haight_sanfrancisco24fps1080p.mov",
+        "e9cb7cec302a40f1038c1708f67d94aa2b11c51ff1116873ed3c9d708a737669",
+        "A Canon HV30's HDV in a MOV (CC BY-NC-SA 3.0): 1440x1080 MPEG-2 ('hdv6') at 23.976, 42 s, open groups, stereo 16-bit PCM"),
+    "copying_is_not_theft_hdv_720p.mov": (
+        "https://archive.org/download/CopyingIsNotTheft-ScratchTrack1280X720Hdv/Copying_Is_Not_Theft_720HDV.mov",
+        "ffbca27d3e08244dbbd2a4c523f6cdb57a9e3bf97c0d02aa2b6c4e23ad200b0a",
+        "Nina Paley's animation as HDV in a MOV (CC BY-SA 3.0): 1280x720 MPEG-2 ('hdv4') at 23.976, 60 s, mono 16-bit PCM"),
 }
 
 # name: (url, pin, bytes, what it is). MXF files not written by FFmpeg, compared packet by packet (compare_packets).
@@ -353,7 +362,7 @@ def compare_packets(path):
         if theirs_stream is None:
             problems.append(f"{kind} stream {codec}, FFmpeg has none")
             continue
-        if {"rdd36": "prores"}.get(codec.lower(), codec.lower()) != theirs_stream["codec_name"]:
+        if {"rdd36": "prores", "mpeg2": "mpeg2video"}.get(codec.lower(), codec.lower()) != theirs_stream["codec_name"]:
             problems.append(f"{kind} codec {codec}, FFmpeg's {theirs_stream['codec_name']}")
         if kind == "audio" and facts != [theirs_stream["sample_rate"], str(theirs_stream["channels"])]:
             problems.append(f"audio {' '.join(facts)}, FFmpeg's {theirs_stream['sample_rate']} {theirs_stream['channels']}")

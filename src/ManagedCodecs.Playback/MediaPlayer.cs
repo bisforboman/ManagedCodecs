@@ -308,7 +308,7 @@ public sealed class MediaPlayer : IDisposable
         {
             CodecIds.H264 => new H264Decoder(video) { Threads = threads },
             CodecIds.Rdd36 => new Rdd36Decoder(video) { Threads = threads },
-            CodecIds.Mpeg2 => new Mpeg2Decoder(video),
+            CodecIds.Mpeg2 => new Mpeg2Decoder(video) { Threads = threads },
             _ => new MjpegDecoder(video),
         };
         var audio = _played?.Decode();

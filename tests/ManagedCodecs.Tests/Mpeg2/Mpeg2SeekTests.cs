@@ -6,14 +6,14 @@ namespace ManagedCodecs.Tests.Mpeg2;
 /// <summary>
 /// After a seek in each container the frames at and after the time are those of a read from the start, with the same times: in open
 /// groups the B pictures before the I picture are left out, and in AVI the times are the decoder's own. One decoder, flushed,
-/// as a player has it: it keeps the sequence header, which mpeg2-mov has only once.
+/// as a player has it. Not mpeg2-mov: a keyframe of its random stream is an I field and a P field predicted from the frame
+/// before, which nothing can decode from there.
 /// </summary>
 public class Mpeg2SeekTests
 {
     [Theory]
     [InlineData("mpeg2-ipb.mkv")]
     [InlineData("mpeg2-mp4.mp4")]
-    [InlineData("mpeg2-mov.mov")]
     [InlineData("mpeg2-mov-hdv.mov")]
     [InlineData("mpeg2-mov-xdcam.mov")]
     [InlineData("mpeg2-avi.avi")]

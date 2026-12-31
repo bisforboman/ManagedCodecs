@@ -276,6 +276,15 @@ ManagedCodecs.Mp3.Mp3Decoder.Decode(System.ReadOnlySpan<byte> packet) -> Managed
 ManagedCodecs.Mp3.Mp3Decoder.Mp3Decoder() -> void
 ManagedCodecs.Mp3.Mp3Decoder.Mp3Decoder(ManagedCodecs.AudioStreamInfo! stream) -> void
 ManagedCodecs.Mp3.Mp3Decoder.SampleRate.get -> int
+ManagedCodecs.Mpeg2.Mpeg2Decoder
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Decode(ManagedCodecs.Packet packet) -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Mpeg2.Mpeg2Decoder.DecodeAsync(ManagedCodecs.Packet packet, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Flush() -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Mpeg2.Mpeg2Decoder.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Mpeg2Decoder() -> void
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Mpeg2Decoder(ManagedCodecs.VideoStreamInfo! stream) -> void
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Threads.get -> int
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Threads.init -> void
 ManagedCodecs.MsAdpcmDecoder
 ManagedCodecs.MsAdpcmDecoder.Channels.get -> int
 ManagedCodecs.MsAdpcmDecoder.Decode(ManagedCodecs.Packet packet) -> ManagedCodecs.AudioFrame!
@@ -726,6 +735,7 @@ const ManagedCodecs.CodecIds.AdpcmMs = "ADPCM_MS" -> string!
 const ManagedCodecs.CodecIds.H264 = "H264" -> string!
 const ManagedCodecs.CodecIds.Mjpeg = "MJPG" -> string!
 const ManagedCodecs.CodecIds.Mp3 = "MP3" -> string!
+const ManagedCodecs.CodecIds.Mpeg2 = "MPEG2" -> string!
 const ManagedCodecs.CodecIds.Mpeg4Visual = "MP4V" -> string!
 const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
 const ManagedCodecs.CodecIds.PcmAlaw = "PCM_ALAW" -> string!

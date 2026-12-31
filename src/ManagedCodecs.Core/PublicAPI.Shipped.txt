@@ -328,6 +328,7 @@ const ManagedCodecs.CodecIds.AdpcmMs = "ADPCM_MS" -> string!
 const ManagedCodecs.CodecIds.H264 = "H264" -> string!
 const ManagedCodecs.CodecIds.Mjpeg = "MJPG" -> string!
 const ManagedCodecs.CodecIds.Mp3 = "MP3" -> string!
+const ManagedCodecs.CodecIds.Mpeg2 = "MPEG2" -> string!
 const ManagedCodecs.CodecIds.Mpeg4Visual = "MP4V" -> string!
 const ManagedCodecs.CodecIds.Opus = "OPUS" -> string!
 const ManagedCodecs.CodecIds.PcmAlaw = "PCM_ALAW" -> string!

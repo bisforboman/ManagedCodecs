@@ -49,6 +49,50 @@ public class Mpeg2DecoderTests
         Assert.Empty(decoder.Flush());
     }
 
+    // A container with decoding times only, AVI's, at two ticks a frame.
+    private static Mpeg2Decoder WithDecodingTimes() =>
+        new(new VideoStreamInfo(CodecIds.Mpeg2, 32, 16, 25, 0, new Rational(1, 50), default, 0) { HasDecodingTimesOnly = true });
+
+    [Fact]
+    public void WithDecodingTimesAFrameHasTheTimeOfThePictureItIsShownWith()
+    {
+        var decoder = WithDecodingTimes();
+
+        Assert.Empty(decoder.Decode(Packet(0, Sequence(32, 16), Group(true), I(40))));
+        Assert.Equal([(2, 40)], Values(decoder.Decode(Packet(2, P(80)))));
+        Assert.Equal([(4, 60)], Values(decoder.Decode(Packet(4, MeanB()))));
+        Assert.Equal([(6, 90)], Values(decoder.Decode(Packet(6, B(90)))));
+        Assert.Equal([(8, 80)], Values(decoder.Decode(Packet(8, CopyP()))));
+        Assert.Equal([(10, 80)], Values(decoder.Flush()));
+
+        // After a seek, the B pictures left out take their time.
+        Assert.Empty(decoder.Decode(Packet(100, Sequence(32, 16), Group(false), I(50))));
+        Assert.Empty(decoder.Decode(Packet(102, MeanB())));
+        Assert.Equal([(104, 50)], Values(decoder.Decode(Packet(104, P(51)))));
+        Assert.Equal([(106, 51)], Values(decoder.Flush()));
+    }
+
+    [Fact]
+    public void WithDecodingTimesLowDelayKeepsThePacketsTimes()
+    {
+        var decoder = WithDecodingTimes();
+
+        Assert.Equal([(0, 40)], Values(decoder.Decode(Packet(0, Sequence(32, 16, lowDelay: true), I(40)))));
+        Assert.Equal([(2, 41)], Values(decoder.Decode(Packet(2, P(41)))));
+    }
+
+    [Fact]
+    public void WithDecodingTimesAFrameBeforeADamagedHeaderIsAnIntervalOn()
+    {
+        var decoder = WithDecodingTimes();
+        decoder.Decode(Packet(0, Sequence(32, 16), Group(true), I(40)));
+        decoder.Decode(Packet(2, P(80)));
+        decoder.Decode(Packet(4, B(90)));
+
+        Assert.Throws<InvalidDataException>(() => decoder.Decode(Packet(6, FlatSlice(0, 2, 50))));
+        Assert.Equal([(6, 80)], Values(decoder.Flush()));
+    }
+
     [Fact]
     public void AFrameTheCallerWritesToIsNotAReference()
     {

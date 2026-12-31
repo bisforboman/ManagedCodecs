@@ -812,6 +812,7 @@ public sealed class Mp4Demuxer : IDemuxer
         private readonly byte[] _stts = [];
         private readonly byte[] _ctts = [];
         private readonly byte[]? _stss;
+        private readonly byte[]? _stps;
         private readonly byte[]? _elst;
 
         private readonly bool _isAudio;
@@ -873,6 +874,7 @@ public sealed class Mp4Demuxer : IDemuxer
                     case Box.Stts: _stts = payload.ToArray(); break;
                     case Box.Ctts: _ctts = payload.ToArray(); break;
                     case Box.Stss: _stss = payload.ToArray(); break;
+                    case Box.Stps: _stps = payload.ToArray(); break;
                 }
             }
 
@@ -1517,17 +1519,28 @@ public sealed class Mp4Demuxer : IDemuxer
 
         private void ReadKeyframes(Span<byte> flags)
         {
-            int count = flags.Length;
             if (_stss is null)
             {
                 flags.Fill(SampleTable.Keyframe); // no sync sample table: every sample is a sync sample
                 return;
             }
 
-            var stss = Entries(_stss, 4, "stss");
-            for (int e = 0; e < stss.Length / 4; e++)
+            MarkKeyframes(flags, Entries(_stss, 4, "stss"));
+
+            // QuickTime's partial sync samples: the I pictures of open groups (HDV's), whose first B pictures lean on the
+            // group before. FFmpeg gives them as keyframes, too.
+            if (_stps is not null)
             {
-                uint number = ReadUInt32(stss, e * 4);
+                MarkKeyframes(flags, Entries(_stps, 4, "stps"));
+            }
+        }
+
+        private static void MarkKeyframes(Span<byte> flags, ReadOnlySpan<byte> samples)
+        {
+            int count = flags.Length;
+            for (int e = 0; e < samples.Length / 4; e++)
+            {
+                uint number = ReadUInt32(samples, e * 4);
                 if (number >= 1 && number <= count)
                 {
                     flags[(int)number - 1] = SampleTable.Keyframe;
@@ -1639,6 +1652,16 @@ public sealed class Mp4Demuxer : IDemuxer
                     // decoder needs (RDD 36 leaves the file format out), so nothing of the entry's extensions is read
                     // but the colour and aspect ratio boxes above.
                     Codec = CodecIds.Rdd36;
+                    break;
+
+                default:
+                    if (Mpeg2Names.Contains(Codec))
+                    {
+                        // The stream's sequence header says all the decoder needs; the entry's extensions but the above are
+                        // not read, as with RDD 36.
+                        Codec = CodecIds.Mpeg2;
+                    }
+
                     break;
             }
         }
@@ -1824,6 +1847,7 @@ public sealed class Mp4Demuxer : IDemuxer
                     0x6C => CodecIds.Mjpeg,       // ISO/IEC 10918-1 (JPEG)
                     0x20 => CodecIds.Mpeg4Visual, // ISO/IEC 14496-2
                     0x21 => CodecIds.H264,
+                    >= 0x60 and <= 0x65 => CodecIds.Mpeg2, // ISO/IEC 13818-2: Simple, Main, SNR, Spatial, High, 4:2:2 profiles
                     0x40 => CodecIds.Aac,             // ISO/IEC 14496-3 (MPEG-4 audio)
                     0x66 or 0x67 or 0x68 => CodecIds.Aac, // ISO/IEC 13818-7 (MPEG-2 AAC) Main, LC, SSR
                     0x69 or 0x6B => CodecIds.Mp3,         // ISO/IEC 13818-3 and 11172-3 (MPEG-2 and MPEG-1 audio)
@@ -1940,6 +1964,7 @@ public sealed class Mp4Demuxer : IDemuxer
         public const uint Stts = 0x73747473;
         public const uint Ctts = 0x63747473;
         public const uint Stss = 0x73747373;
+        public const uint Stps = 0x73747073;
         public const uint Vide = 0x76696465;
         public const uint Soun = 0x736F756E;
         public const uint Mp4a = 0x6D703461;

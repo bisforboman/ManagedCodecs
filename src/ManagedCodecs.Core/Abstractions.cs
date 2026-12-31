@@ -265,6 +265,12 @@ public sealed record VideoStreamInfo(
     /// numbers them), not the reorder delay after its packets' decoding-order times (AVI's, as FFmpeg's frames are).
     /// </summary>
     internal bool FramesFromZero { get; init; }
+
+    /// <summary>
+    /// The packets' times are decoding times, the container having no others (AVI): a decoder that puts frames in another
+    /// order has to give them the times they are shown at itself. H.264's goes by its Annex B packets instead.
+    /// </summary>
+    internal bool HasDecodingTimesOnly { get; init; }
 }
 
 /// <summary>Basic facts about a container's audio stream.</summary>

@@ -1873,4 +1873,20 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
          find="if (dataLeft < (rows * 6) - 4)", replace="if (false)",
          tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # AVI's decoding times: a frame takes the time of the picture it is shown with (mpeg2-avi) ...
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="_stream is { HasDecodingTimesOnly: true } && _time", replace="_stream is null && _time",
+         tests="FullyQualifiedName~Mpeg2"),
+    # ... the last frame an interval more ...
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="_interval = pts - _time.Value;", replace="_interval = 1;",
+         tests="FullyQualifiedName~Mpeg2"),
+    # ... and one before a picture lost with its header.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="            if (!_started)\n            {\n                // Lost", replace="            if (false)\n            {\n                // Lost",
+         tests="FullyQualifiedName~Mpeg2"),
+    # QuickTime's partial sync samples are keyframes (mpeg2-mov-hdv).
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="if (_stps is not null)", replace="if (false)",
+         tests="FullyQualifiedName~Mp4ConformanceTests"),
 ]

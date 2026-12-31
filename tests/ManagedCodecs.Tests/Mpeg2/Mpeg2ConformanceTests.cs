@@ -5,7 +5,7 @@ namespace ManagedCodecs.Tests.Mpeg2;
 
 /// <summary>
 /// Decodes every MPEG-2 sample (FFmpeg's encoder's streams, and tools/mpeg2-random.py's for what it never writes; in
-/// Matroska and MXF) and compares each frame's MD5 and pts, its picture type, interlacing, colour properties and aspect
+/// Matroska, MXF, MP4, MOV and AVI) and compares each frame's MD5 and pts, its picture type, interlacing, colour properties and aspect
 /// ratio with what FFmpeg's decoder gives (tools/make-samples.sh; docs/conformance.md).
 /// </summary>
 public class Mpeg2ConformanceTests
@@ -37,7 +37,7 @@ public class Mpeg2ConformanceTests
         // The theories above pass with no rows: with samples generated, the MPEG-2 ones must be among them.
         if (TestSamples.Directory is not null && File.Exists(TestSamples.PathOf("testsrc-420.avi")))
         {
-            Assert.True(Samples().Count >= 26, $"{Samples().Count} MPEG-2 samples with references; tools/make-samples.sh makes 26.");
+            Assert.True(Samples().Count >= 33, $"{Samples().Count} MPEG-2 samples with references; tools/make-samples.sh makes 33.");
         }
     }
 
@@ -64,6 +64,15 @@ public class Mpeg2ConformanceTests
             colors.Frames.ForEach(f => f["sample_aspect_ratio"] = $"{video.SampleAspectRatio.Numerator}:{video.SampleAspectRatio.Denominator}");
         }
 
+        // QuickTime's sample entry for D-10 has the 576 lines to show, the stream 608: 32 more at the top (the blanking's),
+        // which FFmpeg's decoder gives too.
+        int shownHeight = video.Height;
+        if (sampleName == "mpeg2-mov-d10.mov")
+        {
+            Assert.Equal(576, video.Height);
+            shownHeight = 608;
+        }
+
         int index = 0;
         foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex))
         {
@@ -88,7 +97,7 @@ public class Mpeg2ConformanceTests
                 Assert.True(types[index] == frame.PictureType, $"Frame {index}: picture type {frame.PictureType} is not FFmpeg's {types[index]}.");
                 interlacing.Check(index, frame);
                 colors.Check(index, frame);
-                Assert.Equal((video.Width, video.Height), (frame.Width, frame.Height));
+                Assert.Equal((video.Width, shownHeight), (frame.Width, frame.Height));
                 index++;
                 if (dispose)
                 {

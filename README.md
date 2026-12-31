@@ -102,8 +102,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   docs/conformance.md). Alpha beside 4:2:2, which no encoder at hand writes, is refused. Vector transforms (AVX2 and
   `Vector128`), and a frame's rows on several threads (`Threads`).
 - **MPEG-2** (`ManagedCodecs.Mpeg2`): everything in ITU-T H.262 but its scalable extensions: I, P and B pictures, frames and
-  fields, every kind of prediction (16x8 and dual prime too), 4:2:0, 4:2:2 and 4:4:4 at 8 bits, from MXF (D-10 too) and
-  Matroska; bit-exact with FFmpeg on its encoder's streams and on random ones that have the rest. MPEG-1 video is refused.
+  fields, every kind of prediction (16x8 and dual prime too), 4:2:0, 4:2:2 and 4:4:4 at 8 bits, from MXF (D-10 too), MP4,
+  MOV (HDV and XDCAM by their names), AVI and Matroska; bit-exact with FFmpeg on its encoder's streams and on random ones that have the rest. MPEG-1 video is refused.
   Patents: the MPEG-2 pool's licensor lists all of its patents as expired but two in Malaysia (January 2026); see
   docs/decisions/2026-12-31-mpeg2-decoder.md, which is no legal advice.
 - **H.264**: Constrained Baseline to High 4:4:4 Predictive. CAVLC and CABAC; I, P and B pictures; weighted
@@ -175,7 +175,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
-- MPEG-2: from MP4, MOV and AVI, in thumbnails and `MediaPlayer`; its speed (no vector code but the transform's); files from
+- MPEG-2: in thumbnails and `MediaPlayer`; its speed (no vector code but the transform's); files from
   broadcast equipment (the samples are FFmpeg's encoder's and random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
@@ -314,7 +314,7 @@ long bytes = demuxer.ReadPacketInfo().Sum(p => (long)p.Size);
 base), the other stream at the same instant. The packets are those a read from the start gives from there, so decode
 them with a new decoder (or one flushed) and drop the frames shown before the time, as FFmpeg's `-ss` does. MP4 seeks
 in every file, fragmented and edited ones too, by its sample tables; Matroska in every file, with Cues or without,
-by the blocks it found on opening; AVI in MJPEG, every frame of which is a keyframe, and H.264 by the keyframes of its
+by the blocks it found on opening; AVI in MJPEG, every frame of which is a keyframe, and H.264 and MPEG-2 by the keyframes of its
 'idx1' index, from at least 16 frames before the time (its packets carry decoding times, and a frame is shown up to
 its reorder delay later); a file without the index throws `NotSupportedException`, as raw AAC and MP3 do.
 

@@ -136,6 +136,7 @@ public sealed class AviDemuxer : IDemuxer
             {
                 SampleAspectRatio = header.AspectRatio,
                 Duration = header.Length,
+                HasDecodingTimesOnly = true,
             };
             _tracks = [.. header.AudioStreams.Select(AudioOf).OfType<AudioTrack>()];
             AudioTracks = [.. _tracks.Select(t => t.Info)];
@@ -729,7 +730,7 @@ public sealed class AviDemuxer : IDemuxer
         "MJPG" or "AVI1" or "DMB1" or "JPGL" or "LJPG" or "IJPG" or "ACDV" or "QIVG" or "SLMJ" or "CJPG" or "JPEG" or "MMJP"
             or "MVJP" or "MJPA" => CodecIds.Mjpeg,
         "H264" or "X264" or "AVC1" => CodecIds.H264,
-        _ => fourCC,
+        _ => Mpeg2Names.Contains(fourCC) ? CodecIds.Mpeg2 : fourCC,
     };
 
     // RIFF chunks are padded to an even number of bytes.

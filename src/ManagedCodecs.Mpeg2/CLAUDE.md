@@ -28,5 +28,10 @@ https://www.itu.int/rec/T-REC-H.262); FFmpeg is the oracle for output only, its 
   (`Mpeg2ConformanceTests.MatchesFfmpegWithAPacketAPicture`), and pairs them by temporal_reference: after an error in one
   field the other must not pair up with the next frame's.
 - A P frame's second field is predicted from this frame's first field for the opposite parity (7.6.2.1), a B frame's never.
+- A keyframe can be an I field and a P field (7.6.2.1: predicted from the frame before, too). The random streams' are, so
+  after a seek to one the decoder throws; an encoder that means it as an entry point predicts from the I field alone.
+- AVI has decoding times only (`VideoStreamInfo.HasDecodingTimesOnly`): `Show` then gives a frame the time of the picture it
+  is shown with. FFmpeg's muxer writes MPEG-2 at two ticks a frame there, with an empty chunk between the pictures.
+- FFmpeg's MOV muxer gives a D-10 stream a timecode track of its own unless told `-write_tmcd 0`.
 - D-10 from FFmpeg's muxer: the descriptor says 4:3, the stream square samples. FFmpeg's demuxer shows the stream's; here the
   container's wins, as for the other codecs.

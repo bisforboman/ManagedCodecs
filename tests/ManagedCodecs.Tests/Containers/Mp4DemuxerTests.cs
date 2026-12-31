@@ -40,6 +40,31 @@ public class Mp4DemuxerTests
         Assert.Equal([45_000L, 48_000, 48_000], packets.Select(p => p.Pts));
     }
 
+    /// <summary>MPEG-2 by the 'esds' object type (ISO/IEC 13818-2's profiles) or by QuickTime's sample entry; MPEG-1's stay as they are.</summary>
+    [Theory]
+    [InlineData("mp4v", 0x60, CodecIds.Mpeg2)]
+    [InlineData("mp4v", 0x61, CodecIds.Mpeg2)]
+    [InlineData("mp4v", 0x65, CodecIds.Mpeg2)]
+    [InlineData("mp4v", 0x6A, "mp4v")]
+    [InlineData("m2v1", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("hdv3", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("xdvb", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("xd5c", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("mx5n", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("AVmp", 0x6C, CodecIds.Mpeg2)]
+    [InlineData("m1v1", 0x6C, "m1v1")]
+    public void NamesMpeg2(string format, int objectType, string codec)
+    {
+        byte[] file = TinyMp4();
+        int entry = file.AsSpan().IndexOf("mp4v"u8);
+        int decoderConfig = entry + file.AsSpan(entry).IndexOf(new byte[] { 0x04, 17, 0x6C });
+        Ascii(format).CopyTo(file, entry);
+        file[decoderConfig + 2] = (byte)objectType;
+
+        using var demuxer = new Mp4Demuxer(new MemoryStream(file));
+        Assert.Equal(codec, demuxer.Video!.Codec);
+    }
+
     [Fact]
     public void NegativeCompositionOffsets_MoveTheDtsBackByTheLargestButTheLastTwoEntries()
     {

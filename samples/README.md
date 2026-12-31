@@ -82,5 +82,5 @@ Huffman tables (DHT) and use restart markers.
 `tools/rdd36-rewrite.py` on one of them, for what the encoders never write (docs/conformance.md, SMPTE RDD 36);
 `mxf-rdd36-*.mxf` are the same encoders' in MXF.
 
-`mpeg2-*.mkv` come from FFmpeg's MPEG-2 encoder, and `mpeg2-random-*.mkv` from `tools/mpeg2-random.py`, for what it never writes
+`mpeg2-*` come from FFmpeg's MPEG-2 encoder (those in MP4, MOV and AVI are copies of the Matroska ones), and `mpeg2-random-*.mkv` from `tools/mpeg2-random.py`, for what it never writes
 (docs/conformance.md, MPEG-2).

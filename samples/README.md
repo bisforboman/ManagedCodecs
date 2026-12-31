@@ -81,3 +81,6 @@ Huffman tables (DHT) and use restart markers.
 `rdd36-*.mov` (SMPTE RDD 36 in MOV) come from FFmpeg's prores_ks and prores_aw encoders, and `rdd36-rw-*.mov` from
 `tools/rdd36-rewrite.py` on one of them, for what the encoders never write (docs/conformance.md, SMPTE RDD 36);
 `mxf-rdd36-*.mxf` are the same encoders' in MXF.
+
+`mpeg2-*.mkv` come from FFmpeg's MPEG-2 encoder, and `mpeg2-random-*.mkv` from `tools/mpeg2-random.py`, for what it never writes
+(docs/conformance.md, MPEG-2).

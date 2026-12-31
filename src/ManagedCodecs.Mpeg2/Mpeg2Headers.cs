@@ -218,6 +218,9 @@ internal sealed class Mpeg2PictureHeader
     /// <summary>f_code[s][t], by s * 2 + t.</summary>
     public int[] FCode { get; } = new int[4];
 
+    /// <summary>temporal_reference: the picture's place in its group, the same for both fields of a frame.</summary>
+    public int TemporalReference { get; private set; }
+
     /// <summary>I, P or B (picture_coding_type 1, 2 and 3).</summary>
     public PictureType Type { get; private set; }
 
@@ -253,7 +256,7 @@ internal sealed class Mpeg2PictureHeader
     public static Mpeg2PictureHeader Read(ReadOnlySpan<byte> data)
     {
         var reader = new Mpeg2BitReader(data);
-        reader.Read(10); // temporal_reference
+        int temporalReference = reader.Read(10);
         int type = reader.Read(3);
         if (reader.PastEnd || type is < 1 or > 3)
         {
@@ -261,7 +264,7 @@ internal sealed class Mpeg2PictureHeader
         }
 
         // The rest (vbv_delay, and MPEG-1's vectors' ranges) isn't needed.
-        return new Mpeg2PictureHeader { Type = type switch { 1 => PictureType.I, 2 => PictureType.P, _ => PictureType.B } };
+        return new Mpeg2PictureHeader { TemporalReference = temporalReference, Type = type switch { 1 => PictureType.I, 2 => PictureType.P, _ => PictureType.B } };
     }
 
     /// <summary>Reads the picture coding extension, after its identifier.</summary>

@@ -2,6 +2,7 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.Fuzz;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
+using ManagedCodecs.Mpeg2;
 using ManagedCodecs.Rdd36;
 
 namespace ManagedCodecs.Tests.Fuzz;
@@ -89,11 +90,12 @@ public class MalformedInputTests
 
     // One sample per container and codec path: AVI MJPEG, MP4 with H.264 (CAVLC, CABAC with B frames, field
     // pictures), AAC and MP3, fragmented MP4, MOV with SMPTE RDD 36 video (whole macroblocks and a picture that ends
-    // inside its last ones), Ogg Opus (stereo, and 5.1's streams a packet).
+    // inside its last ones), Matroska and MXF with MPEG-2 (field pictures, every prediction), Ogg Opus (stereo, and 5.1's streams a packet).
     public static TheoryData<string> SweepSamples() => new(new[]
     {
         "testsrc-420.avi", "h264-with-audio.mp4", "h264-main-p-refs.mp4", "h264-high-b.mp4", "jm-paff-b.mp4",
         "aac-stereo-48k.mp4", "mp3-joint.mp4", "fmp4-base-moof.mp4", "rdd36-ks-proxy.mov", "rdd36-aw-edges.mov",
+        "mpeg2-random-420-field-96x64.mkv", "mpeg2-random-422-mixed-354x290.mkv", "mxf-mpeg2-b.mxf",
         "opus-ogg-stereo.opus", "opus-ogg-5_1.opus",
     }.Where(name => TestSamples.Directory is not null && File.Exists(TestSamples.PathOf(name))));
 
@@ -150,6 +152,7 @@ public class MalformedInputTests
                 CodecIds.H264 => new H264Decoder(video) { Threads = 3 },
                 CodecIds.Mjpeg => new MjpegDecoder(video),
                 CodecIds.Rdd36 => new Rdd36Decoder(video),
+                CodecIds.Mpeg2 => new Mpeg2Decoder(video),
                 _ => null,
             };
             await foreach (var packet in demuxer.ReadPacketsAsync())

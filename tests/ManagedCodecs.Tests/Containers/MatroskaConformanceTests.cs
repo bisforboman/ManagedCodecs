@@ -63,6 +63,12 @@ public class MatroskaConformanceTests
             {
                 Assert.True(codecPrivate.IsEmpty, $"Stream {index}: FFmpeg reports no extradata but we found some.");
             }
+            else if (codecPrivate.IsEmpty && index == demuxer.Video?.StreamIndex && demuxer.Video.Codec == CodecIds.Mpeg2)
+            {
+                // The file has none; libavformat's parser takes the headers from the first packet.
+                var first = packets.First(p => p.StreamIndex == index);
+                Assert.Equal(extradata.Value.Md5, FrameMd5.Hash(first.Data.Span[..extradata.Value.Size]));
+            }
             else
             {
                 Assert.Equal(extradata.Value, (codecPrivate.Length, FrameMd5.Hash(codecPrivate.Span)));

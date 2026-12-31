@@ -1,6 +1,6 @@
 # ManagedCodecs
 
-Pure managed C# media decoders (MJPEG, H.264, SMPTE RDD 36, AAC LC and HE-AAC, MP3, Opus; AVI, MP4, Matroska/WebM, ADTS and Ogg demuxing; thumbnails), no native
+Pure managed C# media decoders (MJPEG, H.264, SMPTE RDD 36, MPEG-2, AAC LC and HE-AAC, MP3, Opus; AVI, MP4, Matroska/WebM, ADTS and Ogg demuxing; thumbnails), no native
 binaries: Native AOT, WebAssembly and Unity too. What each decodes and what is open: README.md, not copied here.
 
 | Topic | Where |
@@ -17,7 +17,7 @@ Correct first, then fast. Every decoder is checked against FFmpeg sample by samp
 timestamps and MD5, audio by value), and every fast path (SIMD, FFT, direct reads) keeps a scalar or by-the-definition
 reference that a test compares it with on random input. Implement from the specs (ITU-T T.81, ITU-T H.264,
 ISO/IEC 14496-3 and -12), never by porting FFmpeg's LGPL code; README's License section lists the exceptions (the MJPEG
-IDCT's arithmetic, tables cross-checked against Apache-2.0 decoders). One decoder follows the spec where FFmpeg doesn't:
+and MPEG-2 IDCT's arithmetic, tables cross-checked against Apache-2.0 decoders). One decoder follows the spec where FFmpeg doesn't:
 G.726, checked against tools/g726-reference.py, which passes ITU-T's test sequences (docs/decisions/2026-11-15-g726.md).
 
 ## Working on this repository
@@ -106,6 +106,8 @@ Read the CLAUDE.md beside the code you work on, also for a codec's samples or to
 - src/ManagedCodecs.Rdd36: the rules of issue #461 (the RDD 36 PDF only, never its reference decoder or another
   decoder's source; names), the inverse transform measured from FFmpeg, what its encoders never write and its decoder
   refuses, tools/rdd36-rewrite.py.
+- src/ManagedCodecs.Mpeg2: what FFmpeg's encoder never writes and tools/mpeg2-random.py does, where FFmpeg isn't H.262, how
+  fields pair up.
 - src/ManagedCodecs.Containers: MP4 timestamps and edit lists, fragmented MP4's packet durations, what FFmpeg's
   Matroska muxer never writes and what ffprobe fills in, Ogg Opus timestamps.
 - src/ManagedCodecs.Opus: what RFC 6716's code decides, the test vectors and RFC-encoded bitstreams, libopus's 16-bit

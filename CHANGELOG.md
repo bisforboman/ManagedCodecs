@@ -1,6 +1,6 @@
 # Changelog
 
-Versions are git tags (`vX.Y.Z`); each one publishes every package (ManagedCodecs.Core, .Containers, .Mjpeg, .Rdd36, .H264,
+Versions are git tags (`vX.Y.Z`); each one publishes every package (ManagedCodecs.Core, .Containers, .Mjpeg, .Rdd36, .Mpeg2, .H264,
 .Aac, .Mp3, .Opus, .Thumbnails, .Playback, .MonoGame, .Avalonia, .Wpf, .Unity and the ManagedCodecs meta-package) to nuget.org at that version, and a GitHub release with this file's section
 as its notes. `release.yml` releases on the push to main that brings a version heading not yet tagged, so a release
 is a pull request that turns "Unreleased" into "## X.Y.Z – date" and runs `tools/ship-public-api.py`. From 0.1.0 on, the
@@ -10,6 +10,20 @@ the last baseline release on nuget.org (Directory.Build.props). 1.0 is a later d
 share internals, so each depends on the others at exactly its own version (`[X]`; Directory.Build.targets): NuGet
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
+
+## Unreleased
+
+### Breaking changes
+
+- `MxfDemuxer` and `MatroskaDemuxer` name MPEG-2 video `CodecIds.Mpeg2` (`"MPEG2"`), where they gave `mpeg2video` and
+  `V_MPEG2`.
+
+### Added
+
+- `ManagedCodecs.Mpeg2`, a new package: `Mpeg2Decoder` decodes MPEG-2 video (ITU-T H.262), 4:2:0, 4:2:2 and 4:4:4,
+  progressive and interlaced, frame and field pictures, from MXF (D-10 too) and Matroska; bit-exact with FFmpeg. MPEG-1 video
+  and the scalable extensions are refused. MP4, MOV and AVI, thumbnails and `MediaPlayer` don't take it yet. The README's
+  Status says what is known of MPEG-2's patents.
 
 ## 0.22.0 – 2026-12-29
 

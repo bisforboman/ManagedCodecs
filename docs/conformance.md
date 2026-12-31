@@ -695,6 +695,37 @@ sixteenth row, or one missing elsewhere, is refused; FFmpeg's decoder decodes th
 Alpha beside 4:2:2, which the document allows and neither encoder writes, is refused with `NotSupportedException`. Thumbnails are checked against FFmpeg's scaler (below), and
 `MediaPlayerTests` plays RDD 36 from MOV and MXF against the decoder's own frames; both leave the alpha plane out.
 
+## MPEG-2
+
+`Mpeg2Decoder` against FFmpeg 6.1.1's decoder: every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio
+(`Mpeg2ConformanceTests`: every `samples/mpeg2-*.mkv`, and the MXF samples with MPEG-2), as the packets come, with every returned
+frame overwritten, and with each field in a packet of its own; and the packets as FFmpeg's demuxers give them
+(`MatroskaConformanceTests`, `MxfConformanceTests`). The transform is `SimpleIdct`, FFmpeg's default for MPEG-2 on x64; the
+references take `-idct simple`.
+
+| Sample | Made by | What it isolates |
+| --- | --- | --- |
+| `mpeg2-ipb` | FFmpeg | I, P and B pictures at 354x290, not whole macroblocks |
+| `mpeg2-interlaced`, `mpeg2-bff` | FFmpeg | field prediction and field transforms in frame pictures, top and bottom field first |
+| `mpeg2-422` | FFmpeg | 4:2:2, the nonlinear quantiser scale, the alternate scan, Table B.15, a 10-bit DC |
+| `mpeg2-lowdelay` | FFmpeg | low_delay: each picture shown at once |
+| `mpeg2-closed` | FFmpeg | closed groups; 16:9 and BT.709 in a sequence display extension |
+| `mpeg2-noise` | FFmpeg | noise at a fine quantiser: long codes and escapes |
+| `mpeg2-random-{420,422,444}-{frame,field,mixed}-*` | tools/mpeg2-random.py | random macroblocks: field pictures (I then P among them), 16x8 and dual prime prediction, concealment vectors, 4:4:4, every macroblock type, skipped macroblocks, several slices a row, matrices of the picture's own (the chroma's too), every DC precision, wrapped vectors |
+| `mpeg2-random-*-100x40` | the same | progressive sequences |
+| `mpeg2-random-420-mixed-{640x48,32x2864,101x43}` | the same | address escapes; slice_vertical_position_extension; odd planes |
+| `mxf-mpeg2`, `mxf-mpeg2-b` | FFmpeg | MXF, without and with B pictures |
+| `mxf-d10-pcm24`, `mxf-d10-525` | FFmpeg | D-10 in MXF: intra 4:2:2, interlaced, at 625 and 525 lines |
+
+The code tables' check is FFmpeg's: the generator reads the decoder's own tables, so a wrong code would be written and read
+alike, and FFmpeg's decoder would read something else.
+
+Where the frames' properties are not FFmpeg's: D-10's aspect ratio is the MXF descriptor's (4:3), which FFmpeg's demuxer leaves
+out. Without a reference, in `Mpeg2DecoderTests` on pictures written by hand: 7.4.3's saturation, which FFmpeg's decoder leaves
+out, vectors out of the picture, which it ignores, what is shown after a seek or an error, and what is refused.
+`SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, and the fuzz target `mpeg2`
+takes elementary streams.
+
 ## Real films
 
 Every sample above is a test pattern encoded to isolate a feature. `tools/realworld.py` (nightly, `realworld.yml`, a job

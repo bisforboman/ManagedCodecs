@@ -1808,4 +1808,69 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Containers/Avi/AviDemuxer.cs",
          find="            videoPts -= MaxReorderFrames;\n", replace="",
          tests="DisplayName~avi-h264.seek"),
+    # ---- MPEG-2 (src/ManagedCodecs.Mpeg2/CLAUDE.md).
+    # 7.4.4's mismatch control, which only some blocks need.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
+         find="if ((sum & 1) == 0)", replace="if (false)",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # The saturation of 7.4.3, which FFmpeg's decoder leaves out (so no sample has it).
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
+         find="return negative ? -Math.Min(value, 2048) : Math.Min(value, 2047);", replace="return negative ? -value : value;",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # 4:2:0's chroma has one block, in frame order whatever dct_type says.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
+         find="else if (fieldDct && height == 16)", replace="else if (fieldDct)",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # The DC predictors start again after a macroblock that isn't intra, and after a skipped one.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="        ResetDc();\n        if (moves)", replace="        if (moves)",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="        ResetDc();\n        if (_picture.Type == PictureType.P)", replace="        if (_picture.Type == PictureType.P)",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # Chroma vectors are halved towards zero, not down.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="int y = shiftY == 0 ? vectorY : vectorY / 2;", replace="int y = shiftY == 0 ? vectorY : vectorY >> 1;",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # A P frame's second field reads its first, for the other parity alone.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="if (_secondField && _picture.Type == PictureType.P && parity != _picture.Parity)", replace="if (false)",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # Dual prime: the other parity's distance is 1 or 3 fields by which is shown first.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="int distance = !_picture.IsFrame || shownFirst ? 1 : 3;", replace="int distance = 1;",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="(value + (value > 0 ? 1 : 0)) >> 1", replace="value >> 1",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # A single vector sets both predictors (Tables 7-9 and 7-10).
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="        if (!two)\n", replace="        if (false)\n",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # A concealment vector sets the predictors; without one an intra macroblock resets them.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="                Array.Clear(_predictors, 0, _predictors.Length);\n            }\n\n            DecodeIntraBlocks", replace="            }\n\n            DecodeIntraBlocks",
+         tests="FullyQualifiedName~Mpeg2ConformanceTests"),
+    # A picture with a gap would show what its buffer held before.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="        if (address != _nextAddress)\n", replace="        if (address < _nextAddress)\n",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="if (!_skipped && !_slices.IsComplete)", replace="if (false)",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # A field whose partner was lost doesn't pair up with the next frame's.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="_lost = _picture is { IsFrame: false } picture ? picture.TemporalReference : null;", replace="",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # An open group's B pictures after a seek are left out; a closed one's are not.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="(_older is null && !_closedGroup)", replace="false",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="(_older is null && !_closedGroup)", replace="_older is null",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # A size that a few bytes can't fill, before the frame is made.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="if (dataLeft < (rows * 6) - 4)", replace="if (false)",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
 ]

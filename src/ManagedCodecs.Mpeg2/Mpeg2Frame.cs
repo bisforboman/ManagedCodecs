@@ -5,6 +5,7 @@ internal sealed class Mpeg2Frame
 {
     public Mpeg2Frame(Mpeg2Sequence sequence)
     {
+        Sequence = sequence;
         int width = sequence.MacroblockColumns * 16;
         int height = sequence.MacroblockRows * 16;
         ChromaShiftX = sequence.ChromaFormat == 3 ? 0 : 1;
@@ -40,5 +41,5 @@ internal sealed class Mpeg2Frame
     public bool IsShown { get; set; }
 
     /// <summary>The sequence it was decoded in: its size and colour.</summary>
-    public required Mpeg2Sequence Sequence { get; set; }
+    public Mpeg2Sequence Sequence { get; set; }
 }

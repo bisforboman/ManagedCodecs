@@ -41,6 +41,9 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     // The frame being decoded, and whether it has only one of its fields yet.
     private Mpeg2Frame? _current;
     private Mpeg2PictureHeader? _firstField;
+
+    // The temporal_reference of the last picture lost to an error: its other field, in a packet of its own, is lost too.
+    private int? _lost;
     private bool _started;
     private bool _skipped;
     private bool _closedGroup;
@@ -225,12 +228,19 @@ public sealed class Mpeg2Decoder : IVideoDecoder
         }
 
         _started = true;
-        bool second = _firstField is { } first && !picture.IsFrame && picture.Structure != first.Structure
+        int? lost = _lost;
+        _lost = null;
+        if (lost == picture.TemporalReference && !picture.IsFrame && _firstField is null)
+        {
+            // The error has been told of; paired with another frame's field it would give a wrong picture.
+            _skipped = true;
+            return;
+        }
+
+        bool second = _firstField is { } first && !picture.IsFrame && picture.Structure != first.Structure && picture.TemporalReference == first.TemporalReference
             && (picture.Type == first.Type || (first.Type == PictureType.I && picture.Type == PictureType.P));
         if (_firstField is not null && !second)
         {
-            _current = null;
-            _firstField = null;
             throw new InvalidDataException("MPEG-2: a frame has only one of its two fields.");
         }
 
@@ -287,17 +297,17 @@ public sealed class Mpeg2Decoder : IVideoDecoder
             return;
         }
 
+        if (!_skipped && !_slices.IsComplete)
+        {
+            throw new InvalidDataException("MPEG-2: a picture is cut short.");
+        }
+
         _started = false;
         _picture = null;
         if (_skipped)
         {
             _skipped = false;
             return;
-        }
-
-        if (!_slices.IsComplete)
-        {
-            throw new InvalidDataException("MPEG-2: a picture is cut short.");
         }
 
         if (_firstField is not null)
@@ -331,15 +341,19 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     // After an exception: the picture is lost, and unless it was a B picture, so are those that lean on it.
     private void Abandon()
     {
-        bool lost = _current is null || _current.Type != PictureType.B;
-        if (lost)
+        _lost = _picture is { IsFrame: false } picture ? picture.TemporalReference : null;
+        if (_picture?.Type != PictureType.B || _current is { Type: not PictureType.B })
         {
             Show(_newer);
             Forget();
             return;
         }
 
-        _unused.Add(_current!);
+        if (_current is not null)
+        {
+            _unused.Add(_current);
+        }
+
         _current = null;
         _firstField = null;
         _picture = null;
@@ -376,7 +390,7 @@ public sealed class Mpeg2Decoder : IVideoDecoder
             }
         }
 
-        return new Mpeg2Frame(sequence) { Sequence = sequence };
+        return new Mpeg2Frame(sequence);
     }
 
     // Copies the frame's shown part: later pictures are predicted from the frame itself, whatever becomes of the copy.

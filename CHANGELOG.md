@@ -13,6 +13,11 @@ run time.
 
 ## Unreleased
 
+### Added
+
+- Containers: `Mp4Demuxer.StartTimecode`, the start timecode of an MP4 or QuickTime file's timecode track, as `MxfDemuxer.StartTimecode`
+  gives an MXF file's (ffprobe's `timecode` tag); null without one.
+
 ### Fixed
 
 - `VideoProbe` and `VideoThumbnail` count a QuickTime file's timecode track in its start and duration, as FFmpeg does: where it starts

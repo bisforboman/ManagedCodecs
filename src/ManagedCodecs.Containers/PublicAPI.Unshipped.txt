@@ -1,1 +1,2 @@
 #nullable enable
+ManagedCodecs.Containers.Mp4Demuxer.StartTimecode.get -> ManagedCodecs.Timecode?

@@ -718,6 +718,7 @@ references take `-idct simple`.
 | `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
 | `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
 | `mpeg2-mp4-timecode` | a copy | a timecode track that starts before the picture, and so starts the file |
+| `mpeg2-mp4-timecode-fragmented` | FFmpeg's | a drop-frame timecode, its sample in the first fragment |
 | `mpeg2-mp4-edit` | a cut copy | an edit list from between keyframes: discarded packets that later pictures are predicted from |
 | `mpeg2-leading`, `mpeg2-leading-noedit`, `mpeg2-leading-edit` | cut copies | an open group first, as a camera or a cut starts one: B pictures shown before the I picture, in Matroska, and in MP4 without an edit list and with one that shows them |
 | `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
@@ -966,6 +967,12 @@ the pts (Mp4DemuxerTests checks the shift on such a table, not that dts).
 Elephants Dream (an Apple-made MOV, offsets down to -600 of a second's 600) had its last 24 frames discarded as past
 its edit's end until the first was read that way. QuickTime files (`aac-quicktime`, FFmpeg's `-f mov`) put the AAC
 `esds` in a `wave` box of the sound description.
+
+`Mp4Demuxer.StartTimecode` is compared with ffprobe's `timecode` tag on every MP4 and MOV sample (`Mp4TimecodeTests`; two have one,
+mpeg2-mp4-timecode and, drop-frame and in a fragment, mpeg2-mp4-timecode-fragmented). The rest is measured by changing a file's fields:
+no timecode without a base, a timescale or a frame duration, nor with drop frame at a base that isn't a multiple of 30; the base, not the frame
+duration, counts the frames; an edit list doesn't move it. It differs from ffprobe where the file gives nothing a `Timecode` can say, and is null:
+a negative frame number (ffprobe: -00:00:01:00) and a sample past the end of the file (ffprobe: 00:00:00:00).
 
 ## AVI audio
 

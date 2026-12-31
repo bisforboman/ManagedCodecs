@@ -155,6 +155,9 @@ public class Mpeg2DecoderTests
         Assert.Empty(decoder.Flush());
 
         decoder.Decode(Packet(0, sequence, Picture(1), FlatSlice(0, 2, 40), FlatSlice(1, 2, 40)));
+
+        // In a P picture a lost slice isn't one of skipped macroblocks, which would repeat the reference.
+        Assert.Throws<InvalidDataException>(() => decoder.Decode(Packet(1, Picture(2), CopySlice(1, 2), new byte[32])));
         Assert.Equal([(0, 40)], Values(decoder.Flush()));
     }
 

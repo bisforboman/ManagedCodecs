@@ -728,7 +728,8 @@ Where the frames' properties are not FFmpeg's: D-10's aspect ratio is the MXF de
 out (its muxer writes the shape of all 608 lines, 45:38, over a display height of 576: samples of 18:19). Without a reference, in `Mpeg2DecoderTests` on pictures written by hand: 7.4.3's saturation, which FFmpeg's decoder leaves
 out, vectors out of the picture, which it ignores, what is shown after a seek or an error, and what is refused.
 `SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, `Mpeg2PredictionTests` likewise the vector predictions, for every size and half position, and the
-fuzz target `mpeg2` takes elementary streams.
+fuzz target `mpeg2` takes elementary streams. With `Threads`, every sample again (`MatchesFfmpegWithThreads`), and damaged streams give
+the same frames and exceptions as on one thread, call by call (`WithThreadsDamagedStreamsGiveTheSame`).
 
 Performance notes (2026-12-31; three synthetic 1920x1080 clips at 20 to 25 Mbit/s with B pictures, one of them interlaced; a cloud x64
 VM, medians of three interleaved runs of mcdec's last loop): vector predictions, and a coefficient loop with the bit

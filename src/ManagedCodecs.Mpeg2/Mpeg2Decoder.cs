@@ -1,3 +1,6 @@
+using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
+
 namespace ManagedCodecs.Mpeg2;
 
 /// <summary>
@@ -24,6 +27,12 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     private readonly Mpeg2Matrices _matrices = new();
     private readonly Mpeg2SliceDecoder _slices = new();
     private readonly List<Mpeg2Frame> _unused = [];
+
+    // With Threads above 1: the picture's slices, decoded when all are found, and a decoder for each thread that does.
+    private readonly List<Slice> _waiting = [];
+    private readonly ConcurrentBag<Mpeg2SliceDecoder> _threadSlices = [];
+    private readonly int _threads = 1;
+    private WorkerThreads? _sliceThreads;
 
     // The container's colour properties and aspect ratio, for what the stream leaves unspecified; null without one.
     private readonly VideoStreamInfo? _stream;
@@ -67,8 +76,23 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     public Mpeg2Decoder(VideoStreamInfo stream)
     {
         _stream = stream;
-        Read(stream.CodecPrivate.Span, 0, false);
+        Read(stream.CodecPrivate, 0, false);
     }
+
+    /// <summary>
+    /// How many threads decode a picture's slices at once, the calling one among them; the others are the decoder's own, and
+    /// end at <see cref="Flush"/> or after two seconds without a picture. A picture's slices don't depend on each other, so more
+    /// threads decode it faster on more cores and give the same samples; it is whole when <see cref="Decode(Packet)"/> returns,
+    /// so there is no more delay than with one. 1, the default, decodes on the calling thread, as WebAssembly in a browser needs.
+    /// </summary>
+    public int Threads
+    {
+        get => _threads;
+        init => _threads = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "At least one thread is needed.");
+    }
+
+    /// <summary>The threads the decoder has beside its caller's, at work or waiting for a picture.</summary>
+    internal int LiveThreads => _sliceThreads?.Alive ?? 0;
 
     /// <summary>
     /// Decodes one packet: a frame, or a field of one, with the headers before it. Returns the frames that can be shown
@@ -80,7 +104,7 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     {
         try
         {
-            Read(packet.Data.Span, packet.Pts, packet.Discard);
+            Read(packet.Data, packet.Pts, packet.Discard);
             FinishPicture();
         }
         catch
@@ -95,9 +119,11 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     /// <summary>
     /// Ends the stream: returns the frame held back for B pictures, and forgets the pictures decoded, so that the next
     /// packet may be from anywhere, as after a seek. Pictures that lean on earlier ones are then left out up to the first I picture.
+    /// Its threads end (<see cref="Threads"/>); a later packet starts new ones.
     /// </summary>
     public IReadOnlyList<VideoFrame> Flush()
     {
+        _sliceThreads?.Stop();
         _time += _interval;
         Show(_newer);
         Forget();
@@ -159,8 +185,9 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     }
 
     // The data between start codes (6.2.1), one after another.
-    private void Read(ReadOnlySpan<byte> data, long pts, bool discard)
+    private void Read(ReadOnlyMemory<byte> packet, long pts, bool discard)
     {
+        var data = packet.Span;
         int at = data.IndexOf(StartCodePrefix);
         while (at >= 0 && at + 3 < data.Length)
         {
@@ -180,9 +207,18 @@ public sealed class Mpeg2Decoder : IVideoDecoder
                         StartPicture(pts, discard, data.Length);
                     }
 
-                    if (!_skipped)
+                    if (_skipped)
+                    {
+                        break;
+                    }
+
+                    if (_threads == 1)
                     {
                         _slices.DecodeSlice(unit, code);
+                    }
+                    else
+                    {
+                        _waiting.Add(new Slice(packet.Slice(packet.Length - data.Length, unit.Length), code));
                     }
 
                     break;
@@ -332,9 +368,67 @@ public sealed class Mpeg2Decoder : IVideoDecoder
             _current.IsShown = false;
         }
 
+        _waiting.Clear();
         _firstField = second || picture.IsFrame ? null : picture;
         bool isB = picture.Type == PictureType.B;
         _slices.Start(sequence, picture, _matrices, _current!, isB ? _older : _newer, isB ? _newer : null, second);
+    }
+
+    // The picture's slices on several threads.
+    private void DecodeWaiting()
+    {
+        int count = _waiting.Count;
+        if (count == 0)
+        {
+            return;
+        }
+
+        var slices = _waiting;
+        _sliceThreads ??= new WorkerThreads("MPEG-2 slices", TimeSpan.FromSeconds(2));
+        var results = new SliceResult[count];
+        int next = -1;
+        _sliceThreads.Run(DecodeSlices, Math.Min(_threads, count) - 1);
+        slices.Clear();
+
+        // In their order: the first that doesn't follow the one before it, or failed, is what one thread would have thrown for.
+        foreach (var result in results)
+        {
+            if (result.First < 0)
+            {
+                result.Failure!.Throw();
+            }
+
+            _slices.Follow(result.First, result.End);
+            result.Failure?.Throw();
+        }
+
+        // On each thread: a slice at a time, whichever is next, so that none is left with several when the others are done.
+        void DecodeSlices()
+        {
+            var decoder = _threadSlices.TryTake(out var used) ? used : new Mpeg2SliceDecoder();
+            decoder.Start(_slices);
+            int i;
+            while ((i = Interlocked.Increment(ref next)) < count)
+            {
+                int first = -1;
+                int end = 0;
+                ExceptionDispatchInfo? failure = null;
+                try
+                {
+                    end = decoder.DecodeSlice(slices[i].Data.Span, slices[i].Position, null, ref first);
+                }
+                catch (Exception e)
+                {
+                    // No more slices; those before this one are done or being decoded.
+                    failure = ExceptionDispatchInfo.Capture(e);
+                    Interlocked.Exchange(ref next, count);
+                }
+
+                results[i] = new SliceResult(first, end, failure);
+            }
+
+            _threadSlices.Add(decoder);
+        }
     }
 
     // At the next header, or the packet's end.
@@ -345,6 +439,7 @@ public sealed class Mpeg2Decoder : IVideoDecoder
             return;
         }
 
+        DecodeWaiting();
         if (!_skipped && !_slices.IsComplete)
         {
             throw new InvalidDataException("MPEG-2: a picture is cut short.");
@@ -486,4 +581,13 @@ public sealed class Mpeg2Decoder : IVideoDecoder
         frame.SampleAspectRatio = _stream is { SampleAspectRatio.Numerator: > 0 } ? _stream.SampleAspectRatio : sequence.SampleAspectRatio;
         _ready.Add(frame);
     }
+
+    /// <param name="Data">What follows its start code.</param>
+    /// <param name="Position">Its start code's last byte.</param>
+    private readonly record struct Slice(ReadOnlyMemory<byte> Data, int Position);
+
+    /// <param name="First">Its first macroblock; -1 if it failed before that was read.</param>
+    /// <param name="End">The macroblock after its last.</param>
+    /// <param name="Failure">What it threw, if it did.</param>
+    private readonly record struct SliceResult(int First, int End, ExceptionDispatchInfo? Failure);
 }

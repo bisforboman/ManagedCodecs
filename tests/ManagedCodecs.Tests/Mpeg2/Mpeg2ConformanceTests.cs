@@ -31,6 +31,11 @@ public class Mpeg2ConformanceTests
     [MemberData(nameof(Samples))]
     public void MatchesFfmpegWithAPacketAPicture(string sampleName) => CompareWithFfmpeg(sampleName, dispose: true, splitFields: true);
 
+    /// <summary>The same with several threads, each picture's slices decoded in no order.</summary>
+    [Theory]
+    [MemberData(nameof(Samples))]
+    public void MatchesFfmpegWithThreads(string sampleName) => CompareWithFfmpeg(sampleName, dispose: true, splitFields: false, threads: 4);
+
     [Fact]
     public void TheSamplesAreThere()
     {
@@ -41,7 +46,7 @@ public class Mpeg2ConformanceTests
         }
     }
 
-    private static void CompareWithFfmpeg(string sampleName, bool dispose, bool splitFields)
+    private static void CompareWithFfmpeg(string sampleName, bool dispose, bool splitFields, int threads = 1)
     {
         var lines = File.ReadAllLines(TestSamples.ReferenceOf(sampleName, ".framemd5"));
         var expected = FrameMd5.Parse(lines).Where(e => e.StreamIndex == 0).ToList();
@@ -49,7 +54,7 @@ public class Mpeg2ConformanceTests
 
         using var demuxer = Demuxer.Open(TestSamples.PathOf(sampleName));
         var video = demuxer.Video!;
-        var decoder = new Mpeg2Decoder(video);
+        var decoder = new Mpeg2Decoder(video) { Threads = threads };
         var types = PictureTypes.Read(sampleName);
         var interlacing = Interlacings.Read(sampleName);
         var colors = ColorReferences.Read(sampleName);

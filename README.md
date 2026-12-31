@@ -16,7 +16,7 @@ planes; HE-AAC with parametric stereo.
 
 What it is not: FFmpeg's speed on one thread. In the steady state (Benchmarking, GitHub's runners) MJPEG is about
 FFmpeg's time (0.9 to 1.25), AAC LC under it in stereo (0.5 to 0.6), HE-AAC 1.2 to 1.9 times and H.264 1.4 to 3 times
-it; FFmpeg's inner loops are hand-written assembly. H.264 and RDD 36 decode on several threads if asked (`Threads`).
+it; FFmpeg's inner loops are hand-written assembly. H.264, RDD 36 and MPEG-2 decode on several threads if asked (`Threads`).
 
 In a browser (WebAssembly, below): the same output, on one thread, about 1.3 to 2.5 times the native time compiled
 ahead of time. For mainstream 8-bit 4:2:0 H.264 and AAC LC a browser's own decoder (WebCodecs, often hardware) will be
@@ -42,7 +42,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Mp3` | `Mp3Decoder`: MPEG audio Layer III at every MPEG-1, MPEG-2 and MPEG-2.5 rate (mono to joint stereo, the bit reservoir), within 2e-6 of FFmpeg's float output |
 | `src/ManagedCodecs.Opus` | `OpusDecoder`: Opus in all three modes, CELT, SILK and hybrid (RFC 6716, from its prose and its normative reference code), the RFC's twelve test vectors' final ranges and output (SILK's bit-exact), and within one 16-bit step of libopus |
 | `src/Shared` | Source files linked into several codec projects (the VLC decoder, powers and cosines with the same bits on every runtime) |
-| `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading, RDD 36's rows and HE-AAC's channels) |
+| `tools/ManagedCodecs.Cli` | `mcdec`: decodes a file and times it, to compare with `ffmpeg -benchmark` (`--threads N` for H.264 frame threading, RDD 36's rows, MPEG-2's slices and HE-AAC's channels) |
 | `tools/ManagedCodecs.Godot` | A Godot 4 (.NET) node that plays a video into an `ImageTexture` and an `AudioStreamGenerator` with `ManagedCodecs.Playback`, as an addon (`addons/managedcodecs/`, a global class) to copy into a game; CI builds it with the Godot .NET SDK, Godot has not run it |
 | `src/ManagedCodecs.Avalonia` | `LiveView`: a `LivePlayer`'s newest frame in an Avalonia control, laid out as an `Image`; the `ManagedCodecs.Avalonia` package (see Live cameras) |
 | `src/ManagedCodecs.Wpf` | `LiveView`: the same in WPF (net10.0-windows); the `ManagedCodecs.Wpf` package, built and packed on Linux, drawn on Windows by `windows.yml` |
@@ -175,7 +175,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
-- MPEG-2: its speed on more than one thread (it uses one); files from
+- MPEG-2: files from
   broadcast equipment (the samples are FFmpeg's encoder's and random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
@@ -412,6 +412,16 @@ against FFmpeg 6.1's whole run with slice threads):
 
 On GitHub's ARM64 runner (4 cores; `compare.yml`, medians of 7), `rdd36-ks-720p.mov` took 0.63 of FFmpeg's time on one thread and
 0.62 on four, `rdd36-ks-4444-alpha16.mov` (320x240) 0.83 and 0.80.
+
+`new Mpeg2Decoder(video) { Threads = 4 }` does the same with a picture's slices, which MPEG-2 has at least one of a macroblock row:
+the same samples, no more delay, and for a damaged picture the same exception. On a 4-core cloud VM, ms a 1080p frame of three synthetic
+clips (medians of 3 interleaved runs, `mcdec`'s last loop against FFmpeg 6.1's whole run with slice threads):
+
+| | 1 thread | FFmpeg | 4 threads | FFmpeg |
+|---|---|---|---|---|
+| Test pattern | 4.4 | 3.1 | 1.7 | 1.3 |
+| Noisy zoom | 5.9 | 3.7 | 2.2 | 1.4 |
+| Interlaced | 4.2 | 3.0 | 1.7 | 1.6 |
 
 An edit list can also leave packets out, repeat them, or need some decoded only to be able to decode others: the MP4
 demuxer gives every packet FFmpeg's does, those to be decoded and not shown marked `Packet.Discard` (the frames from

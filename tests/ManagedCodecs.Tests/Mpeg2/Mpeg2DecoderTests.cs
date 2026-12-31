@@ -1,3 +1,4 @@
+using ManagedCodecs.Containers;
 using ManagedCodecs.Mpeg2;
 using static ManagedCodecs.Tests.Mpeg2.Mpeg2Pictures;
 
@@ -370,5 +371,110 @@ public class Mpeg2DecoderTests
         Assert.Empty(await decoder.DecodeAsync(Packet(0, Sequence(32, 16), I(40))));
         Assert.Equal([(0, 40)], Values(await decoder.FlushAsync()));
         await Assert.ThrowsAsync<OperationCanceledException>(async () => await decoder.DecodeAsync(Packet(0, I(40)), new CancellationToken(true)));
+    }
+
+    [Fact]
+    public void WithThreadsTheFirstSlicesErrorIsThrown()
+    {
+        // The second row is missing, and the third is damaged in another way, which the threads find first or not.
+        byte[] damaged = Unit(3, "2:5 0 1 1 100 000001 1:6 0:12 10 0:200");
+        byte[][] picture = [Sequence(32, 48), Picture(1), FlatSlice(0, 2, 40), damaged, new byte[32]];
+        for (int round = 0; round < 50; round++)
+        {
+            var decoder = new Mpeg2Decoder { Threads = 3 };
+            var exception = Assert.Throws<InvalidDataException>(() => decoder.Decode(Packet(0, picture)));
+            Assert.Contains("doesn't start where", exception.Message, StringComparison.Ordinal);
+
+            // And the next picture is none the worse.
+            decoder.Decode(Packet(1, Sequence(32, 48), Picture(1), FlatSlice(0, 2, 50), FlatSlice(1, 2, 50), FlatSlice(2, 2, 50)));
+            Assert.Equal([(1, 50)], Values(decoder.Flush()));
+        }
+    }
+
+    [Fact]
+    public void WithThreadsAPictureBegunInTheContainersHeadersGoesOn()
+    {
+        byte[] start = [.. Sequence(32, 32), .. Picture(1), .. FlatSlice(0, 2, 40)];
+        var stream = new VideoStreamInfo(CodecIds.Mpeg2, 32, 32, 25, 0, new Rational(1, 25), start, 0);
+        var decoder = new Mpeg2Decoder(stream) { Threads = 2 };
+
+        decoder.Decode(Packet(0, FlatSlice(1, 2, 40)));
+
+        Assert.Equal([(0, 40)], Values(decoder.Flush()));
+    }
+
+    [Theory]
+    [InlineData("mpeg2-ipb.mkv")]
+    [InlineData("mpeg2-interlaced.mkv")]
+    public void WithThreadsDamagedStreamsGiveTheSame(string sampleName)
+    {
+        if (TestSamples.Directory is null)
+        {
+            return;
+        }
+
+        using var demuxer = Demuxer.Open(TestSamples.PathOf(sampleName));
+        var video = demuxer.Video!;
+        var packets = demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex).Select(p => p with { Data = p.Data.ToArray() }).ToList();
+        var random = new Random(638);
+        int failures = 0;
+        for (int round = 0; round < 12; round++)
+        {
+            var one = new Mpeg2Decoder(video);
+            var several = new Mpeg2Decoder(video) { Threads = 3 };
+            foreach (var packet in packets)
+            {
+                var data = packet.Data.ToArray();
+                if (random.Next(3) == 0)
+                {
+                    for (int i = random.Next(1, 4); i > 0; i--)
+                    {
+                        data[random.Next(data.Length)] ^= (byte)(1 << random.Next(8));
+                    }
+                }
+
+                string expected = Outcome(() => one.Decode(packet with { Data = data }));
+                Assert.Equal(expected, Outcome(() => several.Decode(packet with { Data = data })));
+                failures += expected.StartsWith("MPEG-2", StringComparison.Ordinal) ? 1 : 0;
+            }
+
+            Assert.Equal(Outcome(one.Flush), Outcome(several.Flush));
+        }
+
+        Assert.True(failures > 10, $"Only {failures} packets failed.");
+
+        static string Outcome(Func<IReadOnlyList<VideoFrame>> decode)
+        {
+            try
+            {
+                return string.Join(' ', decode().Select(f => $"{f.Pts}:{FrameMd5.Hash(f)}"));
+            }
+            catch (Exception e) when (e is InvalidDataException or NotSupportedException)
+            {
+                return e.Message;
+            }
+        }
+    }
+
+    [Fact]
+    public void FlushEndsItsThreads()
+    {
+        var decoder = new Mpeg2Decoder { Threads = 3 };
+        for (int round = 0; round < 3; round++)
+        {
+            decoder.Decode(Packet(0, Sequence(32, 48), Picture(1), FlatSlice(0, 2, 50), FlatSlice(1, 2, 50), FlatSlice(2, 2, 50)));
+            Assert.Equal(2, decoder.LiveThreads);
+            Assert.Single(decoder.Flush());
+
+            // Well within the two seconds after which they would end by themselves.
+            Assert.True(SpinWait.SpinUntil(() => decoder.LiveThreads == 0, TimeSpan.FromSeconds(1.5)), "The threads did not end.");
+        }
+    }
+
+    [Fact]
+    public void NeedsAThread()
+    {
+        Assert.Equal(1, new Mpeg2Decoder().Threads);
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Mpeg2Decoder { Threads = 0 });
     }
 }

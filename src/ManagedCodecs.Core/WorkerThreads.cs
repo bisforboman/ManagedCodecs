@@ -3,8 +3,8 @@ using System.Diagnostics;
 namespace ManagedCodecs;
 
 /// <summary>
-/// Threads that share a decoder's work on a frame with the calling one (<c>Rdd36Decoder.Threads</c>'s and
-/// <c>AacDecoder.Threads</c>'s). They stay for the next frame, asleep in between: the thread pool's took 0.5 to 1 ms to join in,
+/// Threads that share a decoder's work on a frame with the calling one (<c>Rdd36Decoder.Threads</c>'s,
+/// <c>Mpeg2Decoder.Threads</c>'s and <c>AacDecoder.Threads</c>'s). They stay for the next frame, asleep in between: the thread pool's took 0.5 to 1 ms to join in,
 /// of the 1.5 ms a 1080p RDD 36 frame of the lowest bit rate takes on 4 (docs/decisions/2026-11-15-rdd36-decoder.md, Speed).
 /// </summary>
 /// <remarks>

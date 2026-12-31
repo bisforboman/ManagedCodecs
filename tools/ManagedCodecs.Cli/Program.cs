@@ -21,7 +21,7 @@ if (args.Length == 0 || args.Contains("-h") || args.Contains("--help"))
 {
     Console.WriteLine("usage: mcdec <file> [--loops N] [--threads N] [--borrow-frames] [--zero-copy] [--conceal] [--rgba] | mcdec --hash [--loops N] <file>... | mcdec --dump <file> <prefix> | mcdec --packets <file> | mcdec --thumbnail-hash <file>... | mcdec --thumbnail <file> <out.rgba> | mcdec --live <url> <file> [--frames N] [--audio] [--certificate-hash SHA256] [--lossy] [--http-tunnel] [--reconnects N] | mcdec --onvif [seconds] [--user NAME]");
     Console.WriteLine("  Demuxes and decodes the file's video and audio N times (default 1), like ffmpeg -stream_loop N-1.");
-    Console.WriteLine("  --threads N: decode up to N H.264 pictures, rows of an RDD 36 picture or HE-AAC channels at once, each on a thread of its own (default 1).");
+    Console.WriteLine("  --threads N: decode up to N H.264 pictures, rows of an RDD 36 picture, slices of an MPEG-2 picture or HE-AAC channels at once, each on a thread of its own (default 1).");
     Console.WriteLine("  --rgba: also convert each video frame to RGBA as MediaPlayer does (on this thread, or on the pool's with --threads), and give the last loop's time of that alone.");
     Console.WriteLine("  --borrow-frames: H.264 frames point into the decoder's pictures instead of being copied out.");
     Console.WriteLine("  --zero-copy: MJPEG images are decoded straight into their frames' (MCU-padded) planes.");
@@ -198,7 +198,7 @@ for (int loop = 0; loop < loops; loop++)
     {
         CodecIds.Mjpeg => new MjpegDecoder(video) { ZeroCopy = zeroCopy },
         CodecIds.Rdd36 => new Rdd36Decoder(video) { Threads = threads },
-        CodecIds.Mpeg2 => new Mpeg2Decoder(video),
+        CodecIds.Mpeg2 => new Mpeg2Decoder(video) { Threads = threads },
         CodecIds.H264 => new H264Decoder(video) { BorrowFrames = borrowFrames, Threads = threads, ConcealErrors = conceal },
         _ => null,
     };

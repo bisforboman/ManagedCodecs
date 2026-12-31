@@ -66,8 +66,14 @@ the decoder was written; fifteen are samples.
 The code tables were generated from the text of the ITU's own PDF of H.262 (02/2000) and are checked to be complete and
 prefix-free there. The current edition (02/2012) asks for a login; the corrigenda and amendments between them were read.
 
+## Threads
+
+`Mpeg2Decoder.Threads` (the owner's choice: the name, default and rules of `Rdd36Decoder`'s) decodes a picture's slices at once.
+A slice lies in one row of macroblocks, starts its predictors anew (6.1.2, 7.2.1, 7.6.3.4) and is predicted from pictures already
+whole, so any order gives the same samples. The slices are gathered until the picture's end; what one thread checks as it goes, that each
+starts where the one before it ended, is checked afterwards in their order, so that a damaged picture throws what it does on one
+thread. Decoding whole pictures at once, as H.264's threads do, would add delay and wait for references; it was not tried.
+
 ## Left
 
-- Speed: predictions are vectors and the coefficient loop is tuned (docs/conformance.md, MPEG-2). It decodes on one thread;
-  a picture's slices don't depend on each other.
 - Files from real broadcast equipment: none was at hand.

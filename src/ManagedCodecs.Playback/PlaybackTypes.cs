@@ -4,8 +4,9 @@ namespace ManagedCodecs.Playback;
 public sealed record PlaybackOptions
 {
     /// <summary>
-    /// The H.264 decoder's threads (frame threading) or the RDD 36 decoder's (a frame's rows); 0, the default, for one
-    /// fewer than the processors, from 1 to 4, which leaves a core to the game. MJPEG decodes on one thread.
+    /// The threads of the H.264 decoder (frame threading), the RDD 36 decoder (a frame's rows) or the MPEG-2 decoder (a
+    /// picture's slices); 0, the default, for one fewer than the processors, from 1 to 4, which leaves a core to the game.
+    /// MJPEG decodes on one thread.
     /// </summary>
     public int DecoderThreads { get; init; }
 

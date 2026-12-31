@@ -1821,6 +1821,13 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Prediction.cs",
          find=" - ((odd | oddBelow) & (mean ^ below) & Vector128<byte>.One)", replace="",
          tests="FullyQualifiedName~Mpeg2PredictionTests"),
+    # With threads, a slice missing between two others, or the picture's first error, is found once all are decoded.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
+         find="        CheckFollows(first, _nextAddress);\n", replace="",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
+         find="            result.Failure?.Throw();\n", replace="",
+         tests="FullyQualifiedName~Mpeg2DecoderTests"),
     # 4:2:0's chroma has one block, in frame order whatever dct_type says.
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
          find="else if (fieldDct && height == 16)", replace="else if (fieldDct)",
@@ -1857,7 +1864,7 @@ MUTATIONS = [
          tests="FullyQualifiedName~Mpeg2ConformanceTests"),
     # A picture with a gap would show what its buffer held before.
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.cs",
-         find="        if (address != _nextAddress)\n", replace="        if (address < _nextAddress)\n",
+         find="        if (address != expected)\n", replace="        if (address < expected)\n",
          tests="FullyQualifiedName~Mpeg2DecoderTests"),
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Decoder.cs",
          find="if (!_skipped && !_slices.IsComplete)", replace="if (false)",

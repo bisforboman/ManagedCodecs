@@ -56,12 +56,44 @@ internal sealed partial class Mpeg2SliceDecoder
         StartCoefficients();
     }
 
+    /// <summary>Starts the picture that <paramref name="other"/> has, to decode some of its slices on another thread.</summary>
+    public void Start(Mpeg2SliceDecoder other) =>
+        Start(other._sequence, other._picture, other._matrices, other._frame, other._forward, other._backward, other._secondField);
+
     /// <summary>
     /// Decodes a slice: <paramref name="data"/> is what follows its start code, whose last byte is <paramref name="position"/>.
     /// Slices must follow each other without a gap (6.1.2's restricted slice structure, which every profile's levels have).
     /// </summary>
     /// <exception cref="InvalidDataException">The slice is damaged, or is not the next one of the picture.</exception>
     public void DecodeSlice(ReadOnlySpan<byte> data, int position)
+    {
+        int first = -1;
+        _nextAddress = DecodeSlice(data, position, _nextAddress, ref first);
+    }
+
+    /// <summary>
+    /// Takes in a slice that another decoder has decoded: like <see cref="DecodeSlice(ReadOnlySpan{byte}, int)"/>, it must
+    /// start where the one before it ended.
+    /// </summary>
+    /// <param name="first">Its first macroblock.</param>
+    /// <param name="end">The macroblock after its last.</param>
+    /// <exception cref="InvalidDataException">It is not the next one of the picture.</exception>
+    public void Follow(int first, int end)
+    {
+        CheckFollows(first, _nextAddress);
+        _nextAddress = end;
+    }
+
+    /// <summary>
+    /// <see cref="DecodeSlice(ReadOnlySpan{byte}, int)"/> wherever in the picture it is: slices share nothing but the pictures
+    /// they are predicted from, so they can be decoded in any order.
+    /// </summary>
+    /// <param name="data">What follows its start code.</param>
+    /// <param name="position">Its start code's last byte.</param>
+    /// <param name="expected">The macroblock it must start at; null for any.</param>
+    /// <param name="first">Set to its first macroblock as soon as that is known, before anything that throws for one after it.</param>
+    /// <returns>The macroblock after its last.</returns>
+    public int DecodeSlice(ReadOnlySpan<byte> data, int position, int? expected, ref int first)
     {
         var reader = new Mpeg2BitReader(data);
         int row = position - 1;
@@ -90,10 +122,13 @@ internal sealed partial class Mpeg2SliceDecoder
         Array.Clear(_predictors, 0, _predictors.Length);
         int end = (row + 1) * _columns;
         int address = (row * _columns) + ReadIncrement(ref reader) - 1;
-        if (address != _nextAddress)
+        if (expected is { } start)
         {
-            throw new InvalidDataException("MPEG-2: a slice doesn't start where the one before it ended.");
+            CheckFollows(address, start);
         }
+
+        first = address;
+        int next = address;
 
         var previous = Mpeg2MacroblockType.None;
         while (true)
@@ -103,13 +138,13 @@ internal sealed partial class Mpeg2SliceDecoder
                 throw new InvalidDataException("MPEG-2: a slice goes on past its row's end.");
             }
 
-            for (; _nextAddress < address; _nextAddress++)
+            for (; next < address; next++)
             {
-                Skip(_nextAddress, previous);
+                Skip(next, previous);
             }
 
             previous = DecodeMacroblock(ref reader, address);
-            _nextAddress = address + 1;
+            next = address + 1;
             if (reader.PastEnd)
             {
                 throw new InvalidDataException("MPEG-2: a slice is cut short.");
@@ -118,10 +153,18 @@ internal sealed partial class Mpeg2SliceDecoder
             // The slice ends at 23 zero bits, which no macroblock starts with.
             if (reader.Peek(23) == 0)
             {
-                return;
+                return next;
             }
 
             address += ReadIncrement(ref reader);
+        }
+    }
+
+    private static void CheckFollows(int address, int expected)
+    {
+        if (address != expected)
+        {
+            throw new InvalidDataException("MPEG-2: a slice doesn't start where the one before it ended.");
         }
     }
 

@@ -5,6 +5,7 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
+using ManagedCodecs.Mpeg2;
 using ManagedCodecs.Opus;
 using ManagedCodecs.Rdd36;
 
@@ -29,6 +30,7 @@ public static class OutputDump
         {
             CodecIds.Mjpeg => new MjpegDecoder(video),
             CodecIds.Rdd36 => new Rdd36Decoder(video),
+            CodecIds.Mpeg2 => new Mpeg2Decoder(video),
             CodecIds.H264 => new H264Decoder(video),
             _ => null,
         };

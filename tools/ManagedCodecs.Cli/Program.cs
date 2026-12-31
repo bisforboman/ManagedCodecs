@@ -7,6 +7,7 @@ using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
 using ManagedCodecs.Opus;
+using ManagedCodecs.Mpeg2;
 using ManagedCodecs.Rdd36;
 #if LIVE
 using ManagedCodecs.Playback;
@@ -197,6 +198,7 @@ for (int loop = 0; loop < loops; loop++)
     {
         CodecIds.Mjpeg => new MjpegDecoder(video) { ZeroCopy = zeroCopy },
         CodecIds.Rdd36 => new Rdd36Decoder(video) { Threads = threads },
+        CodecIds.Mpeg2 => new Mpeg2Decoder(video),
         CodecIds.H264 => new H264Decoder(video) { BorrowFrames = borrowFrames, Threads = threads, ConcealErrors = conceal },
         _ => null,
     };

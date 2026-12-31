@@ -10,17 +10,17 @@ using System.Runtime.Intrinsics.Arm;
 using System.Runtime.Intrinsics.X86;
 #endif
 
-namespace ManagedCodecs.Mjpeg;
+namespace ManagedCodecs;
 
 /// <summary>
 /// Separable integer 8x8 inverse DCT whose arithmetic reproduces FFmpeg's default "simple"
-/// IDCT for 8-bit video (the one its MJPEG decoder uses unless <c>-idct</c> says otherwise),
+/// IDCT for 8-bit video (the one its MJPEG and MPEG-2 decoders use unless <c>-idct</c> says otherwise),
 /// so decoded pixels are bit-exact with FFmpeg.
 /// </summary>
 /// <remarks>
 /// Coefficients are cos(k*pi/16) * sqrt(2) * 2^14, rounded (W4 is 2^14 - 1). Rows are
 /// transformed with 11 fractional bits kept and stored back as 16-bit values; columns then
-/// drop the remaining 20 bits. Rounding is folded into the DC term of each pass. The input
+/// drop the remaining 20 bits. Rounding is folded into the DC term of each pass. MJPEG's input
 /// carries the JPEG level shift: the DC predictor starts at 128 * 8 instead of 0.
 /// <para>
 /// The AVX2 path transforms all eight rows at once (one row per 32-bit lane), transposes, then
@@ -75,6 +75,28 @@ internal static class SimpleIdct
     }
 
     /// <summary>
+    /// Transforms <paramref name="block"/> as <see cref="Put"/> does and adds the result to the 8x8 samples in
+    /// <paramref name="dest"/>, clamped: a block predicted from another picture. The block's contents are clobbered.
+    /// </summary>
+    public static void Add(Span<short> block, Span<byte> dest, int stride)
+    {
+#if NET
+        if (Avx2.IsSupported)
+        {
+            AddAvx2(block, dest, stride);
+        }
+        else if (Ssse3.IsSupported || AdvSimd.Arm64.IsSupported)
+        {
+            AddVector128(block, dest, stride);
+        }
+        else
+#endif
+        {
+            AddScalar(block, dest, stride);
+        }
+    }
+
+    /// <summary>
     /// Same as <see cref="Put"/> for a block whose only non-zero coefficient is the DC:
     /// every output sample is the same.
     /// </summary>
@@ -98,7 +120,11 @@ internal static class SimpleIdct
         }
     }
 
-    public static void PutScalar(Span<short> block, Span<byte> dest, int stride)
+    public static void PutScalar(Span<short> block, Span<byte> dest, int stride) => Scalar(block, dest, stride, add: false);
+
+    public static void AddScalar(Span<short> block, Span<byte> dest, int stride) => Scalar(block, dest, stride, add: true);
+
+    private static void Scalar(Span<short> block, Span<byte> dest, int stride, bool add)
     {
         if (block.Length < 64)
         {
@@ -116,7 +142,7 @@ internal static class SimpleIdct
 
         for (int i = 0; i < 8; i++)
         {
-            Column(block, i, dest, stride);
+            Column(block, i, dest, stride, add);
         }
     }
 
@@ -169,8 +195,8 @@ internal static class SimpleIdct
         block[at + 4] = (short)((a3 - b3) >> RowShift);
     }
 
-    /// <summary>Column <paramref name="x"/> of <paramref name="block"/>, clamped into column <paramref name="x"/> of <paramref name="dest"/>.</summary>
-    private static void Column(Span<short> block, int x, Span<byte> dest, int stride)
+    /// <summary>Column <paramref name="x"/> of <paramref name="block"/>, clamped into column <paramref name="x"/> of <paramref name="dest"/>, or added to it.</summary>
+    private static void Column(Span<short> block, int x, Span<byte> dest, int stride, bool add)
     {
         int c0 = block[x];
         int c1 = block[8 + x];
@@ -196,6 +222,19 @@ internal static class SimpleIdct
         int b2 = (W5 * c1) - (W1 * c3) + (W7 * c5) + (W3 * c7);
         int b3 = (W7 * c1) - (W5 * c3) + (W3 * c5) - (W1 * c7);
 
+        if (add)
+        {
+            AddTo(ref dest[x], a0 + b0);
+            AddTo(ref dest[x + stride], a1 + b1);
+            AddTo(ref dest[x + (2 * stride)], a2 + b2);
+            AddTo(ref dest[x + (3 * stride)], a3 + b3);
+            AddTo(ref dest[x + (4 * stride)], a3 - b3);
+            AddTo(ref dest[x + (5 * stride)], a2 - b2);
+            AddTo(ref dest[x + (6 * stride)], a1 - b1);
+            AddTo(ref dest[x + (7 * stride)], a0 - b0);
+            return;
+        }
+
         dest[x] = Clamp((a0 + b0) >> ColShift);
         dest[x + stride] = Clamp((a1 + b1) >> ColShift);
         dest[x + (2 * stride)] = Clamp((a2 + b2) >> ColShift);
@@ -207,7 +246,13 @@ internal static class SimpleIdct
     }
 
 #if NET
-    internal static void PutAvx2(Span<short> block, Span<byte> dest, int stride)
+    internal static void PutAvx2(Span<short> block, Span<byte> dest, int stride) => Avx2Path(block, dest, stride, add: false);
+
+    internal static void AddAvx2(Span<short> block, Span<byte> dest, int stride) => Avx2Path(block, dest, stride, add: true);
+
+    // Inlined into both, so that neither tests which it is.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Avx2Path(Span<short> block, Span<byte> dest, int stride, bool add)
     {
         if (block.Length < 64)
         {
@@ -281,10 +326,10 @@ internal static class SimpleIdct
             out var y7);
 
         ref byte output = ref MemoryMarshal.GetReference(dest);
-        StoreRows(ref output, stride, 0, y0, y1);
-        StoreRows(ref output, stride, 2, y2, y3);
-        StoreRows(ref output, stride, 4, y4, y5);
-        StoreRows(ref output, stride, 6, y6, y7);
+        StoreRows(ref output, stride, 0, y0, y1, add);
+        StoreRows(ref output, stride, 2, y2, y3, add);
+        StoreRows(ref output, stride, 4, y4, y5, add);
+        StoreRows(ref output, stride, 6, y6, y7, add);
     }
 #endif
 
@@ -356,17 +401,24 @@ internal static class SimpleIdct
 #endif
 
 #if NET
-    /// <summary>Shifts two column-pass rows down, clamps them to 0..255 and stores them.</summary>
+    /// <summary>Shifts two column-pass rows down, adds what is there if asked, clamps them to 0..255 and stores them.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreRows(ref byte dest, int stride, int y, Vector256<int> upper, Vector256<int> lower)
+    private static void StoreRows(ref byte dest, int stride, int y, Vector256<int> upper, Vector256<int> lower, bool add)
     {
         upper = Avx2.ShiftRightArithmetic(upper, ColShift);
         lower = Avx2.ShiftRightArithmetic(lower, ColShift);
 
-        // Saturating to int16 and then to uint8 is the same as clamping to 0..255.
-        var bytes = Sse2.PackUnsignedSaturate(
-            Sse2.PackSignedSaturate(upper.GetLower(), upper.GetUpper()),
-            Sse2.PackSignedSaturate(lower.GetLower(), lower.GetUpper())).AsUInt64();
+        // Saturating to int16 and then to uint8 is the same as clamping to 0..255. (The shift left 12 bits, so the first
+        // changes nothing, nor can a sample's sum with one overflow.)
+        var upperRow = Sse2.PackSignedSaturate(upper.GetLower(), upper.GetUpper());
+        var lowerRow = Sse2.PackSignedSaturate(lower.GetLower(), lower.GetUpper());
+        if (add)
+        {
+            upperRow += Load8(ref Unsafe.Add(ref dest, y * stride));
+            lowerRow += Load8(ref Unsafe.Add(ref dest, (y + 1) * stride));
+        }
+
+        var bytes = Sse2.PackUnsignedSaturate(upperRow, lowerRow).AsUInt64();
 
         Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, y * stride), bytes.GetElement(0));
         Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, (y + 1) * stride), bytes.GetElement(1));
@@ -420,7 +472,13 @@ internal static class SimpleIdct
     /// <see cref="PutAvx2"/> in 128-bit vectors with <see cref="Vector128"/> operations only:
     /// each 32-bit butterfly runs on the low and the high four rows (or columns) in turn.
     /// </summary>
-    internal static void PutVector128(Span<short> block, Span<byte> dest, int stride)
+    internal static void PutVector128(Span<short> block, Span<byte> dest, int stride) => Vector128Path(block, dest, stride, add: false);
+
+    internal static void AddVector128(Span<short> block, Span<byte> dest, int stride) => Vector128Path(block, dest, stride, add: true);
+
+    // Inlined into both, so that neither tests which it is.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static void Vector128Path(Span<short> block, Span<byte> dest, int stride, bool add)
     {
         if (block.Length < 64)
         {
@@ -485,14 +543,14 @@ internal static class SimpleIdct
         HalfButterfly((c0High + columnRounding) * W4, c1High, c2High, c3High, c4High, c5High, c6High, c7High, out h0, out h1, out h2, out h3, out h4, out h5, out h6, out h7);
 
         ref byte output = ref MemoryMarshal.GetReference(dest);
-        StoreRow128(ref output, 0, l0, h0);
-        StoreRow128(ref output, stride, l1, h1);
-        StoreRow128(ref output, 2 * stride, l2, h2);
-        StoreRow128(ref output, 3 * stride, l3, h3);
-        StoreRow128(ref output, 4 * stride, l4, h4);
-        StoreRow128(ref output, 5 * stride, l5, h5);
-        StoreRow128(ref output, 6 * stride, l6, h6);
-        StoreRow128(ref output, 7 * stride, l7, h7);
+        StoreRow128(ref output, 0, l0, h0, add);
+        StoreRow128(ref output, stride, l1, h1, add);
+        StoreRow128(ref output, 2 * stride, l2, h2, add);
+        StoreRow128(ref output, 3 * stride, l3, h3, add);
+        StoreRow128(ref output, 4 * stride, l4, h4, add);
+        StoreRow128(ref output, 5 * stride, l5, h5, add);
+        StoreRow128(ref output, 6 * stride, l6, h6, add);
+        StoreRow128(ref output, 7 * stride, l7, h7, add);
     }
 #endif
 
@@ -542,13 +600,22 @@ internal static class SimpleIdct
 #endif
 
 #if NET
-    /// <summary>Shifts a column-pass row down, clamps it to 0..255 and stores its eight bytes.</summary>
+    /// <summary>Shifts a column-pass row down, adds what is there if asked, clamps it to 0..255 and stores its eight bytes.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void StoreRow128(ref byte dest, int offset, Vector128<int> rowLow, Vector128<int> rowHigh)
+    private static void StoreRow128(ref byte dest, int offset, Vector128<int> rowLow, Vector128<int> rowHigh, bool add)
     {
         var max = Vector128.Create(255);
-        var low = Vector128.Clamp(rowLow >> ColShift, Vector128<int>.Zero, max);
-        var high = Vector128.Clamp(rowHigh >> ColShift, Vector128<int>.Zero, max);
+        rowLow >>= ColShift;
+        rowHigh >>= ColShift;
+        if (add)
+        {
+            var (low4, high4) = Vector128.Widen(Load8(ref Unsafe.Add(ref dest, offset)));
+            rowLow += low4;
+            rowHigh += high4;
+        }
+
+        var low = Vector128.Clamp(rowLow, Vector128<int>.Zero, max);
+        var high = Vector128.Clamp(rowHigh, Vector128<int>.Zero, max);
         var bytes = Vector128.Narrow(Vector128.Narrow(low, high).AsUInt16(), Vector128<ushort>.Zero).AsUInt64();
         Unsafe.WriteUnaligned(ref Unsafe.Add(ref dest, offset), bytes.ToScalar());
     }
@@ -599,6 +666,15 @@ internal static class SimpleIdct
         r7 = Vector128.Create(b3.GetUpper(), b7.GetUpper()).AsInt16();
     }
 #endif
+
+#if NET
+    /// <summary>Eight samples, widened.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static Vector128<short> Load8(ref byte source) =>
+        Vector128.WidenLower(Vector128.CreateScalarUnsafe(Unsafe.ReadUnaligned<ulong>(ref source)).AsByte()).AsInt16();
+#endif
+
+    private static void AddTo(ref byte sample, int value) => sample = Clamp(sample + (value >> ColShift));
 
     private static void CheckDestination(Span<byte> dest, int stride)
     {

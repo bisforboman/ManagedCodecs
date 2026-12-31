@@ -368,6 +368,7 @@ public sealed class MxfDemuxer : IDemuxer
     private static string VideoCodec(string? codec) => codec switch
     {
         "h264" => CodecIds.H264,
+        "mpeg2video" => CodecIds.Mpeg2,
         null => "unknown",
         _ => codec,
     };

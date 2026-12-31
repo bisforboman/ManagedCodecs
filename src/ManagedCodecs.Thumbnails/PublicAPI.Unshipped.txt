@@ -1,1 +1,3 @@
 #nullable enable
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.get -> ManagedCodecs.Timecode?
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.init -> void

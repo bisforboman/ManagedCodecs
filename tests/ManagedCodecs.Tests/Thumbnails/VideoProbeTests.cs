@@ -92,6 +92,9 @@ public class VideoProbeTests
         var (width, height) = VideoProbe.DisplaySize(info.Width, info.Height, info.SampleAspectRatio, info.Rotation);
         Assert.Equal((width, height), (info.DisplayWidth, info.DisplayHeight));
 
+        // The video's tag in MP4 and QuickTime, the file's in MXF.
+        Assert.Equal(Timecode(video) ?? Timecode(root.GetProperty("format")), info.StartTimecode?.ToString());
+
         // The audio stream FFmpeg's command line plays (name.audioplayed; several in mp4-audio-tracks), else the first.
         string played = File.Exists(TestSamples.ReferenceOf(name, ".audioplayed")) ? File.ReadAllText(TestSamples.ReferenceOf(name, ".audioplayed")).Trim() : "";
         var audio = streams.FirstOrDefault(s => s.GetProperty("codec_type").GetString() == "audio"
@@ -225,6 +228,9 @@ public class VideoProbeTests
 
         return 0;
     }
+
+    private static string? Timecode(JsonElement tagged) =>
+        tagged.TryGetProperty("tags", out var tags) && tags.TryGetProperty("timecode", out var timecode) ? timecode.GetString() : null;
 
     private static Rational Ratio(JsonElement stream, string property)
     {

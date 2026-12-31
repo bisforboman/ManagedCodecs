@@ -467,8 +467,8 @@ checks the lists after each. MXF (#469): 30 minutes of `file` seeded with the MX
 
 `ManagedCodecs.Thumbnails`'s `VideoProbe.Read(stream)` gives an MP4, Matroska, AVI or MXF file's facts without decoding a frame:
 `Duration` as ffprobe's `format=duration`, the coded and the displayed size (stretched by the pixels' aspect ratio,
-wider above 1 and taller below, then turned by the rotation), codec, frame rate, rotation and the audio's codec, rate
-and channels. Each is checked against ffprobe on every sample (VideoProbeTests). The stream must be seekable (an MP4
+wider above 1 and taller below, then turned by the rotation), codec, frame rate, rotation, the audio's codec, rate
+and channels, and the `StartTimecode` of an MP4, QuickTime or MXF file. Each is checked against ffprobe on every sample (VideoProbeTests). The stream must be seekable (an MP4
 file's index can follow its data): buffer an upload first. A codec this library does not decode throws
 `NotSupportedException`, a file without video `InvalidDataException`. The duration comes from the streams' `Duration` (`VideoStreamInfo`, `AudioStreamInfo`), which the
 demuxers give as FFmpeg's stream duration: MP4's edits' length, capped at the samples they take, else the track's,

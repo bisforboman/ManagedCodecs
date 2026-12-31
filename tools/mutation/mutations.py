@@ -648,6 +648,10 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
          find="[video, .. audios, .. timecodes]", replace="[video, .. audios]",
          tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~Mp4TimecodeTests"),
+    # An MXF file's start timecode is among the probe's facts too.
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="MxfDemuxer mxf => mxf.StartTimecode", replace="MxfDemuxer => null",
+         tests="FullyQualifiedName~VideoProbeTests"),
     # Of several, the video's own gives the start timecode; not one without a rate, or with drop frame at a rate that has none.
     dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
          find="timecodes.OrderBy(t => t.TrackId != videoTimecode)", replace="timecodes",

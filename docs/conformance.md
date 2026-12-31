@@ -835,7 +835,7 @@ Decoding straight into the output frame: opt-in, `MjpegDecoder.ZeroCopy` (6% few
 
 `VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MPEG-2, MJPEG or
 RDD 36 video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
-rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average) and the audio stream's rate and channels. The duration is the streams' container
+rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average), the audio stream's rate and channels, and the start timecode (MP4's, QuickTime's and MXF's). The duration is the streams' container
 durations as FFmpeg reads them: MP4's edits' length, but no longer than the samples they take (JM's field-picture
 files edit to the last field's pts, their samples lasting half a frame), else the shorter of 'mdhd''s and the samples'
 (mp4-mdhd-duration: no edit list, the video's 'mdhd' shorter, the audio's longer), or the longer in a fragmented file

@@ -44,7 +44,15 @@ public static class VideoProbe
         var (codedWidth, codedHeight) = video.Codec == CodecIds.H264 && H264.H264Decoder.FrameSize(video) is { } size ? size : (video.Width, video.Height);
         var (width, height) = DisplaySize(codedWidth, codedHeight, video.SampleAspectRatio, video.Rotation);
         var audio = demuxer.Audio is { } a ? new AudioInfo(a.Codec, a.SampleRate, a.Channels) : null;
-        return new VideoInfo(Timing(demuxer).Duration, video.Codec, codedWidth, codedHeight, width, height, video.FramesPerSecond, video.Rotation, Ratio(video.SampleAspectRatio), audio);
+        return new VideoInfo(Timing(demuxer).Duration, video.Codec, codedWidth, codedHeight, width, height, video.FramesPerSecond, video.Rotation, Ratio(video.SampleAspectRatio), audio)
+        {
+            StartTimecode = demuxer switch
+            {
+                Mp4Demuxer mp4 => mp4.StartTimecode,
+                MxfDemuxer mxf => mxf.StartTimecode,
+                _ => null,
+            },
+        };
     }
 
     /// <summary>
@@ -230,7 +238,15 @@ public sealed record VideoInfo(
     double FramesPerSecond,
     int Rotation,
     Rational SampleAspectRatio,
-    AudioInfo? Audio);
+    AudioInfo? Audio)
+{
+    /// <summary>
+    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag: an MP4 or QuickTime file's
+    /// (<see cref="Mp4Demuxer.StartTimecode"/>) or an MXF file's (<see cref="MxfDemuxer.StartTimecode"/>). Null where the
+    /// file has none, and for Matroska and AVI, whose timecodes are not read.
+    /// </summary>
+    public Timecode? StartTimecode { get; init; }
+}
 
 /// <summary>The basic facts of a video file's audio stream.</summary>
 /// <param name="Codec">One of <see cref="CodecIds"/> when recognized, otherwise the container's own tag.</param>

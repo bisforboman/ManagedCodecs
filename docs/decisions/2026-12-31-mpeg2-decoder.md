@@ -42,6 +42,20 @@ broadcast. The containers here already read it by name and had no decoder for it
 - **Coefficients no picture gives:** with dozens of near-largest coefficients in a block FFmpeg's scalar and vector
   transforms differ from each other (measured with the first version of the generator below), so nothing is exact with both.
 
+## MP4, MOV and AVI
+
+- **Names.** `Mpeg2Names` has the four-character codes that ffprobe (6.1.1) gives as `mpeg2video` for one MPEG-2 stream put
+  under each, in MOV and in AVI (some 600 were tried, and the answers were the same in both). Left out are those that by
+  their name say MPEG-1 (`m1v `, `m1v1`, `mp1v`, `mpg1`, `PIM1` and AVI's 0x10000001): FFmpeg finds the MPEG-2 in them by
+  looking at the stream, which the demuxers here don't. In MP4 the object types 0x60 to 0x65 say it.
+- **Times in AVI.** The chunks have decoding times only. A frame takes the time of the picture it is shown with: a B
+  picture its own, an I or P picture the next one's, and the last an interval more, one frame after the packets' own, as
+  FFmpeg's frames are. The decoder knows by an internal property of `VideoStreamInfo`; the packets keep the file's times.
+- **Partial sync samples.** QuickTime's 'stps' lists the I pictures of open groups, which 'stss' leaves out: with HDV's groups
+  that is all but the first. They are keyframes for `Mp4Demuxer`, as for FFmpeg, whatever the codec.
+- **D-10 in QuickTime** has 576 lines in the sample entry and 608 in the stream. The frames have the stream's, as FFmpeg's
+  do; `VideoStreamInfo.Height` is the sample entry's.
+
 ## The samples
 
 FFmpeg's encoder never writes field pictures, 16x8 or dual prime prediction, concealment vectors or 4:4:4, and there was no
@@ -54,6 +68,6 @@ prefix-free there. The current edition (02/2012) asks for a login; the corrigend
 
 ## Left
 
-- MP4, MOV and AVI (their names for MPEG-2), then thumbnails and `MediaPlayer`.
+- Thumbnails and `MediaPlayer`.
 - Speed: this is the scalar decoder, written to be read. Vector prediction first.
 - Files from real broadcast equipment: none was at hand.

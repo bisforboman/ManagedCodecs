@@ -44,6 +44,10 @@ public sealed class Mpeg2Decoder : IVideoDecoder
 
     // The temporal_reference of the last picture lost to an error: its other field, in a packet of its own, is lost too.
     private int? _lost;
+
+    // For a container with decoding times only: the last picture's, and the time from the one before it.
+    private long? _time;
+    private long _interval = 1;
     private bool _started;
     private bool _skipped;
     private bool _closedGroup;
@@ -94,8 +98,10 @@ public sealed class Mpeg2Decoder : IVideoDecoder
     /// </summary>
     public IReadOnlyList<VideoFrame> Flush()
     {
+        _time += _interval;
         Show(_newer);
         Forget();
+        _time = null;
         return TakeReady();
     }
 
@@ -246,6 +252,12 @@ public sealed class Mpeg2Decoder : IVideoDecoder
 
         if (!second)
         {
+            if (pts > _time)
+            {
+                _interval = pts - _time.Value;
+            }
+
+            _time = pts;
             if (_newer is not null && !_newer.Sequence.HasSamePictures(sequence))
             {
                 Show(_newer);
@@ -344,6 +356,12 @@ public sealed class Mpeg2Decoder : IVideoDecoder
         _lost = _picture is { IsFrame: false } picture ? picture.TemporalReference : null;
         if (_picture?.Type != PictureType.B || _current is { Type: not PictureType.B })
         {
+            if (!_started)
+            {
+                // Lost before its time was read.
+                _time += _interval;
+            }
+
             Show(_newer);
             Forget();
             return;
@@ -418,7 +436,9 @@ public sealed class Mpeg2Decoder : IVideoDecoder
             }
         }
 
-        frame.Pts = source.Pts;
+        // Decoding times (AVI's): a frame is shown when the picture is decoded that lets it go, a B picture's its own, as
+        // FFmpeg has it. With one picture of delay (H.262 C.3), that is the time a decoder shows it.
+        frame.Pts = _stream is { HasDecodingTimesOnly: true } && _time is { } time ? time : source.Pts;
         frame.PictureType = source.Type;
         frame.IsInterlaced = source.IsInterlaced;
         frame.IsTopFieldFirst = source.IsTopFieldFirst;

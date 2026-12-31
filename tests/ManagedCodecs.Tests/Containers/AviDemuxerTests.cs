@@ -61,6 +61,27 @@ public class AviDemuxerTests
         Assert.Equal(codec, demuxer.Video.Codec);
     }
 
+    /// <summary>The FourCCs ffprobe reads as MPEG-2 (mpeg2-avi decodes one against FFmpeg); those that say MPEG-1 are left alone.</summary>
+    [Theory]
+    [InlineData("mpg2", CodecIds.Mpeg2)]
+    [InlineData("MPG2", CodecIds.Mpeg2)]
+    [InlineData("MPEG", CodecIds.Mpeg2)]
+    [InlineData("hdv2", CodecIds.Mpeg2)]
+    [InlineData("xdva", CodecIds.Mpeg2)]
+    [InlineData("xd5b", CodecIds.Mpeg2)]
+    [InlineData("mx5p", CodecIds.Mpeg2)]
+    [InlineData("AVmp", CodecIds.Mpeg2)]
+    [InlineData("DVR ", CodecIds.Mpeg2)]
+    [InlineData("\u0002\0\0\u0010", CodecIds.Mpeg2)]
+    [InlineData("mpg1", "mpg1")]
+    [InlineData("PIM1", "PIM1")]
+    [InlineData("xdvg", "xdvg")]
+    public void MapsMpeg2FourCCs(string fourCC, string codec)
+    {
+        using var demuxer = new AviDemuxer(new MemoryStream(TinyAvi(fourCC: fourCC)));
+        Assert.Equal(codec, demuxer.Video.Codec);
+    }
+
     /// <summary>
     /// An empty video chunk is a dropped frame: no packet comes out for it, but it takes its tick, as in FFmpeg, so the
     /// packets after it are a frame later.

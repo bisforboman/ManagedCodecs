@@ -698,9 +698,9 @@ Alpha beside 4:2:2, which the document allows and neither encoder writes, is ref
 ## MPEG-2
 
 `Mpeg2Decoder` against FFmpeg 6.1.1's decoder: every frame's MD5 and pts, picture type, interlacing, colour and aspect ratio
-(`Mpeg2ConformanceTests`: every `samples/mpeg2-*.mkv`, and the MXF samples with MPEG-2), as the packets come, with every returned
+(`Mpeg2ConformanceTests`: every `samples/mpeg2-*`, and the MXF samples with MPEG-2), as the packets come, with every returned
 frame overwritten, and with each field in a packet of its own; and the packets as FFmpeg's demuxers give them
-(`MatroskaConformanceTests`, `MxfConformanceTests`). The transform is `SimpleIdct`, FFmpeg's default for MPEG-2 on x64; the
+(`MatroskaConformanceTests`, `MxfConformanceTests`, `Mp4ConformanceTests`). The transform is `SimpleIdct`, FFmpeg's default for MPEG-2 on x64; the
 references take `-idct simple`.
 
 | Sample | Made by | What it isolates |
@@ -715,6 +715,9 @@ references take `-idct simple`.
 | `mpeg2-random-*-100x40` | the same | progressive sequences |
 | `mpeg2-random-420-mixed-{640x48,32x2864,101x43}` | the same | address escapes; slice_vertical_position_extension; odd planes |
 | `mxf-mpeg2`, `mxf-mpeg2-b` | FFmpeg | MXF, without and with B pictures |
+| `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
+| `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
+| `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
 | `mxf-d10-pcm24`, `mxf-d10-525` | FFmpeg | D-10 in MXF: intra 4:2:2, interlaced, at 625 and 525 lines |
 
 The code tables' check is FFmpeg's: the generator reads the decoder's own tables, so a wrong code would be written and read

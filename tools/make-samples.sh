@@ -1200,6 +1200,17 @@ for s in 1:420:frame:96x64 2:420:field:96x64 3:420:mixed:354x290 4:422:frame:96x
   ff -fflags +genpts -f mpegvideo -i samples/mpeg2-random.tmp -c copy "samples/mpeg2-random-$chroma-$structure-$size.mkv"
   rm samples/mpeg2-random.tmp
 done
+# MPEG-2 in MP4, MOV and AVI, stream copies of the above, so that only the container differs:
+# - mpeg2-mp4: 'mp4v' with object type 0x61, B pictures. mpeg2-mov: QuickTime's 'm2v1', field pictures among them.
+# - mpeg2-mov-xdcam, -hdv and -d10: the names cameras' files have (xdvb, hdv3, mx5p), D-10's 4:2:2 stream in the last.
+# - mpeg2-avi: 'mpg2' and decoding times only, with B pictures; mpeg2-avi-lowdelay: the same without a delay.
+ff -i samples/mpeg2-ipb.mkv -c copy samples/mpeg2-mp4.mp4
+ff -i samples/mpeg2-random-420-mixed-354x290.mkv -c copy samples/mpeg2-mov.mov
+ff -i samples/mpeg2-closed.mkv -c copy -tag:v xdvb samples/mpeg2-mov-xdcam.mov
+ff -i samples/mpeg2-interlaced.mkv -c copy -tag:v hdv3 samples/mpeg2-mov-hdv.mov
+ff -i samples/mxf-d10-pcm24.mxf -map 0:v:0 -c copy -tag:v mx5p -write_tmcd 0 samples/mpeg2-mov-d10.mov
+ff -i samples/mpeg2-ipb.mkv -c copy samples/mpeg2-avi.avi
+ff -i samples/mpeg2-lowdelay.mkv -c copy samples/mpeg2-avi-lowdelay.avi
 # mxf-mpeg2-b-cut: mxf-mpeg2-b ends 100 bytes into its 20th picture, so its index (in the footer) is gone: the keyframes
 # are the I pictures, which libavformat's parser finds in the picture headers and MxfDemuxer reads the same way.
 mxf_cut samples/mxf-mpeg2-b.mxf samples/mxf-mpeg2-b-cut.mxf 0 20 100
@@ -1480,9 +1491,9 @@ for f in samples/rdd36-*.mov samples/mxf-rdd36-*.mxf samples/mxf-prores-pcm16.mx
   ffprobe -v error -select_streams v:0 -of compact=p=0 \
     -show_entries frame=color_range,color_space,color_primaries,color_transfer,chroma_location,sample_aspect_ratio "$f" > "${f%.*}.color"
 done
-# The same for the MPEG-2 samples, in Matroska and MXF: -idct simple is FFmpeg's default for MPEG-2 on x64, and ManagedCodecs's.
+# The same for the MPEG-2 samples, in every container: -idct simple is FFmpeg's default for MPEG-2 on x64, and ManagedCodecs's.
 # -copyts: the random streams' first frame is shown at 40 ms, not 0.
-for f in samples/mpeg2-*.mkv samples/mxf-mpeg2.mxf samples/mxf-mpeg2-b.mxf samples/mxf-d10-pcm24.mxf samples/mxf-d10-525.mxf; do
+for f in samples/mpeg2-*.{mkv,mp4,mov,avi} samples/mxf-mpeg2.mxf samples/mxf-mpeg2-b.mxf samples/mxf-d10-pcm24.mxf samples/mxf-d10-525.mxf; do
   ff -copyts -idct simple -i "$f" -map 0:v:0 -f framemd5 "${f%.*}.framemd5"
   ffprobe -v error -select_streams v:0 -show_entries frame=pict_type -of csv=p=0 "$f" | cut -d, -f1 > "${f%.*}.picttypes"
   ffprobe -v error -select_streams v:0 -show_entries stream=field_order:frame=interlaced_frame,top_field_first -of csv "$f" \

@@ -625,12 +625,25 @@ MUTATIONS = [
     # Without an index (a file cut before its footer's), an MPEG-2 picture is a keyframe where its picture header says
     # I, as libavformat's parser reads it (mxf-mpeg2-b-cut) ...
     dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
-         find=": unit == 0 || _intraPictures.Contains(unit));", replace=": unit == 0);",
+         find=": unit == 0 || _codingTypes.GetValueOrDefault(unit) == 1);", replace=": unit == 0);",
          tests="FullyQualifiedName~MxfConformanceTests"),
     # ... I alone (picture coding type 1), not P (2) or B (3).
     dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
-         find="((head[at + 5] >> 3) & 7) == 1", replace="((head[at + 5] >> 3) & 7) != 0",
+         find="_codingTypes.GetValueOrDefault(unit) == 1", replace="_codingTypes.GetValueOrDefault(unit) != 0",
          tests="FullyQualifiedName~MxfConformanceTests"),
+    # ... and its pictures are shown when the index would say: a B picture at once, an I or P picture with the next one.
+    dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
+         find="(type == 3 ? unit : next) - 1", replace="unit - 1",
+         tests="FullyQualifiedName~MxfConformanceTests"),
+    # Pictures shown before the first keyframe don't start a Matroska stream, nor an MP4 one without an edit list
+    # (mpeg2-leading, mpeg2-leading-noedit) ...
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="bool leading = keyframeStarts && isVideo", replace="bool leading = false && isVideo",
+         tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
+    # ... but with one they do (mpeg2-leading-edit).
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="or Mp4Demuxer { VideoHasEditList: false }", replace="or Mp4Demuxer",
+         tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
     dict(file="src/ManagedCodecs.Containers/Mxf/MxfDemuxer.cs",
          find="(mpeg2 && (f.Flags & MxfIndex.Predicted) == 0)", replace="((f.Flags & MxfIndex.Predicted) == 0)",
          tests="FullyQualifiedName~MxfConformanceTests"),
@@ -954,7 +967,7 @@ MUTATIONS = [
     # ... and a stream starts past the samples its first packet skips (h264-mp3*: MP3's encoder delay, 1105 samples into
     # a packet the edit list starts inside).
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
-         find="Start = Math.Min(s.Start, packet.Pts + skip)", replace="Start = Math.Min(s.Start, packet.Pts)",
+         find="Math.Min(s.Start, packet.Pts + skip)", replace="Math.Min(s.Start, packet.Pts)",
          tests="FullyQualifiedName~VideoProbeTests"),
     # ... and in AVI a stream without a duration (PCM, by dwSampleSize) ends nothing: avi-mjpeg-pcm-u8's audio runs past
     # its video, and ffprobe's duration is the video's (the camera AVIs in realworld.py too).

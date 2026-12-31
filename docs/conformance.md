@@ -718,6 +718,7 @@ references take `-idct simple`.
 | `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
 | `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
 | `mpeg2-mp4-edit` | a cut copy | an edit list from between keyframes: discarded packets that later pictures are predicted from |
+| `mpeg2-leading`, `mpeg2-leading-noedit`, `mpeg2-leading-edit` | cut copies | an open group first, as a camera or a cut starts one: B pictures shown before the I picture, in Matroska, and in MP4 without an edit list and with one that shows them |
 | `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
 | `mxf-d10-pcm24`, `mxf-d10-525` | FFmpeg | D-10 in MXF: intra 4:2:2, interlaced, at 625 and 525 lines |
 
@@ -730,6 +731,20 @@ out, vectors out of the picture, which it ignores, what is shown after a seek or
 `SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, `Mpeg2PredictionTests` likewise the vector predictions, for every size and half position, and the
 fuzz target `mpeg2` takes elementary streams. With `Threads`, every sample again (`MatchesFfmpegWithThreads`), and damaged streams give
 the same frames and exceptions as on one thread, call by call (`WithThreadsDamagedStreamsGiveTheSame`).
+
+Real files (2026-12-31, by hand but for the two under Real films; downloaded from archive.org, none kept here): every frame's MD5 as
+FFmpeg's, with one and four threads, and after a seek to each of up to ten keyframes.
+
+- Sony's XDCAM, an MXF and FFmpeg's MOV of it: 1440x1080 interlaced, 519 pictures, with PCM.
+- HDV: JVC's GY-HD101E (720p, 312 pictures), a Canon HV30 (1440x1080, 1005), and two more at 720p (426, 1430).
+- NASA's broadcast MXF from Dalet's server: 4:2:2 at 1280x720 and 59.94, its first 64 MiB, 542 pictures.
+- DVD-like streams at 720x480: two progressive (605, 889) and an interlaced one (501).
+
+The transport and program streams among them were copied into Matroska first, there being no demuxer for either. The decoder had nothing
+wrong; two things around it did. A file cut before its index gave I and P pictures their decoding times (MXF demuxing, below),
+and a file that opens in an open group started, for the probe and the thumbnail, at its first B picture. One difference is left: in the XDCAM MOV a
+timecode track starts two frames before the picture, and ffprobe counts it in the file's duration and start. No demuxer here reads that track, so
+the default thumbnail is two frames later than FFmpeg's.
 
 Performance notes (2026-12-31; three synthetic 1920x1080 clips at 20 to 25 Mbit/s with B pictures, one of them interlaced; a cloud x64
 VM, medians of three interleaved runs of mcdec's last loop): vector predictions, and a coefficient loop with the bit
@@ -772,19 +787,21 @@ The first run found the three differences those sections describe; the H.264 vid
 the three films added later, two matched at once; the third's frames were FFmpeg's but for its last row, which FFmpeg
 crops by the container's size.
 
+And two HDV files, MPEG-2 from other encoders than FFmpeg's (MPEG-2, above), each in a MOV with PCM: a Canon HV30's at 1440x1080
+and an animation at 1280x720.
+
 ### MXF from other writers
 
 Every MXF sample is FFmpeg's own muxers' (or GStreamer's, which adds nothing to them). `tools/realworld.py` also reads
-four files from other writers (its PACKET_FILES; a job each), whose codec this library only names, so they are
-compared packet by packet: `mcdec --packets` against FFmpeg's demuxer's own packets (`ffprobe -fflags
+four files from other writers (its PACKET_FILES; a job each), compared packet by packet: `mcdec --packets` against FFmpeg's demuxer's own packets (`ffprobe -fflags
 +nofillin+noparse -show_data_hash MD5`), for the video and the first sound track: the codec's name, the sound's rate
 and channels, the number of packets, each one's size and MD5, and its presentation and decode times where FFmpeg
 gives any; each stream's duration against the header's as ffprobe reads it (`-nofind_stream_info`'s `duration_ts`);
 and each packet's keyframe flag and duration against ffprobe's default listing, where libavformat adds them (its
 parsers and its intra-only rule: FFmpeg's demuxer itself gives none), wherever that listing holds the same packets
 (a parser can cut a file's last partial packet otherwise). Every samples/mxf-*.mxf passes the same comparison
-(`tools/realworld.py --packets`). The cloud sessions can't download the files (archive.org's data hosts are refused
-there), so the comparison was first run in CI, on the branch.
+(`tools/realworld.py --packets`). A cloud session can download the files only where its network
+settings allow archive.org's data hosts; the comparison was first run in CI, on the branch.
 
 - Two of archive.org's `mxfburger` files (Public Domain Mark, pinned by the SHA-1 archive.org lists), a 9-second
   advertisement: MPEG-2 at 29.97 with B pictures and temporal offsets, 280 pictures, with 16-bit mono and with 24-bit
@@ -1305,7 +1322,9 @@ what the file says, the file is followed and the test says so:
   AES3 element: a sample counts where its kept channels' words are there, the words after them may be missing; checked
   by hand at cuts 8, 16 and 24 bytes into a sample as well) and mxf-opatom-pcm-cut (its one sound clip, which FFmpeg's
   demuxer still cuts into 1920-sample pieces without the index, the track's edit unit being a sample; the last piece
-  keeps a partial sample's bytes), and mxf-mpeg2-b-cut (MPEG-2 with B pictures, 100 bytes into its 20th picture).
+  keeps a partial sample's bytes), and mxf-mpeg2-b-cut (MPEG-2 with B pictures, 100 bytes into its 20th picture). FFmpeg gives the last
+  one's B pictures their decoding times and its I and P pictures none; `MxfDemuxer` works the times out from the pictures' types, and they
+  are the whole file's (`GivesACutFilesMpeg2PicturesTheWholeFilesTimes`), but for the last I or P picture's, which the next would give.
   Without the index, which went with the footer, the keyframes are the I pictures, which libavformat's MPEG-2 parser
   finds by their picture headers' coding type (ISO/IEC 13818-2 6.2.3) and `MxfDemuxer` reads the same way, at open,
   for each MPEG-2 picture found while no index is known; the times are the edit units, which libavformat's are too

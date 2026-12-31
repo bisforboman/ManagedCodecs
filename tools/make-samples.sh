@@ -1200,6 +1200,12 @@ for s in 1:420:frame:96x64 2:420:field:96x64 3:420:mixed:354x290 4:422:frame:96x
   ff -fflags +genpts -f mpegvideo -i samples/mpeg2-random.tmp -c copy "samples/mpeg2-random-$chroma-$structure-$size.mkv"
   rm samples/mpeg2-random.tmp
 done
+# mpeg2-leading: mpeg2-ipb from its second group on, as a camera or a cut starts a recording: the first I picture's B
+# pictures are shown before it, and the stream starts at the I picture (ffprobe's start_time).
+ff -i samples/mpeg2-ipb.mkv -c copy -f mpeg2video samples/mpeg2-leading.tmp
+python3 -I -c 'import sys; d = open(sys.argv[1], "rb").read(); open(sys.argv[1], "wb").write(d[d.index(b"\0\0\1\xb3", 4):])' samples/mpeg2-leading.tmp
+ff -fflags +genpts -f mpegvideo -i samples/mpeg2-leading.tmp -c copy samples/mpeg2-leading.mkv
+rm samples/mpeg2-leading.tmp
 # MPEG-2 in MP4, MOV and AVI, stream copies of the above, so that only the container differs:
 # - mpeg2-mp4: 'mp4v' with object type 0x61, B pictures. mpeg2-mov: QuickTime's 'm2v1', field pictures among them.
 # - mpeg2-mov-xdcam, -hdv and -d10: the names cameras' files have (xdvb, hdv3, mx5p), D-10's 4:2:2 stream in the last.
@@ -1211,6 +1217,11 @@ ff -i samples/mpeg2-interlaced.mkv -c copy -tag:v hdv3 samples/mpeg2-mov-hdv.mov
 ff -i samples/mxf-d10-pcm24.mxf -map 0:v:0 -c copy -tag:v mx5p -write_tmcd 0 samples/mpeg2-mov-d10.mov
 # - mpeg2-mp4-edit: cut between keyframes: an edit list, the pictures before it decoded and not shown.
 ff -ss 0.7 -i samples/mpeg2-mp4.mp4 -c copy samples/mpeg2-mp4-edit.mp4
+# - mpeg2-leading-noedit: mpeg2-leading's order without an edit list, which would say where the stream starts.
+ff -i samples/mpeg2-leading.mkv -c copy -use_editlist 0 samples/mpeg2-leading-noedit.mp4
+# - mpeg2-leading-edit: with one that shows the first B pictures too, as HDV cameras' MOVs have: the stream starts at them.
+ff -i samples/mpeg2-leading.mkv -c copy samples/mpeg2-leading-edit.mp4
+python3 -I tools/mp4-edit-list.py samples/mpeg2-leading-edit.mp4 0 520:0
 ff -i samples/mpeg2-ipb.mkv -c copy samples/mpeg2-avi.avi
 ff -i samples/mpeg2-lowdelay.mkv -c copy samples/mpeg2-avi-lowdelay.avi
 # mxf-mpeg2-b-cut: mxf-mpeg2-b ends 100 bytes into its 20th picture, so its index (in the footer) is gone: the keyframes
@@ -1463,13 +1474,13 @@ for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf; 
 done
 # name.atNNNN.thumb.rgba: as name.thumb.rgba, the first frame shown at NNNN ms from the file's start (ffmpeg's -ss
 # before -i, counted from the start time as ThumbnailOptions.At is), for VideoThumbnail.Create: between keyframes, on
-# one, in a fragmented file that starts late, past an empty edit, MJPEG, RDD 36, MPEG-2 (B pictures, open groups), in the fade-in, and in Matroska (whose audio
+# one, in a fragmented file that starts late, past an empty edit, MJPEG, RDD 36, MPEG-2 (B pictures, open groups, one that opens the file), in the fade-in, and in Matroska (whose audio
 # starts before the video, at AAC's CodecDelay). Not MPEG-2 just before an open group's I picture (mpeg2-mp4 at 400): in MP4
 # FFmpeg seeks by decoding times, so it starts at that picture and gives it, two frames late (in Matroska it doesn't). testsrc-420.avi:610 is a
 # quarter frame past 600 in a 1/25 time base: FFmpeg rescales -ss to the nearest unit, so the frame at 600 ms.
 for s in h264-bframes.mp4:1200 h264-bframes.mp4:960 fmp4-base-moof.mp4:200 h264-edit-gap.mp4:500 testsrc-420.avi:600 \
   testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200 \
-  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600; do
+  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600 mpeg2-leading.mkv:240 mpeg2-leading-noedit.mp4:240 mpeg2-leading-edit.mp4:240; do
   f=samples/${s%%:*}; ms=${s##*:}
   case $f in *rdd36*) eight="format=yuv422p," ;; *) eight="" ;; esac # through 8 bits, as above
   ff -ss "$(printf '%d.%03d' $((ms / 1000)) $((ms % 1000)))" -idct simple -i "$f" -map 0:v:0 -frames:v 1 \

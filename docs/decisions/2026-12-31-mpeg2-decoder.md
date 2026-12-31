@@ -68,5 +68,6 @@ prefix-free there. The current edition (02/2012) asks for a login; the corrigend
 
 ## Left
 
-- Speed: this is the scalar decoder, written to be read. Vector prediction first.
+- Speed: predictions are vectors and the coefficient loop is tuned (docs/conformance.md, MPEG-2). It decodes on one thread;
+  a picture's slices don't depend on each other.
 - Files from real broadcast equipment: none was at hand.

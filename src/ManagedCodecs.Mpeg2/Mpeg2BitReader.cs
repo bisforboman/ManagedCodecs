@@ -39,6 +39,31 @@ internal ref struct Mpeg2BitReader
         return (uint)(_window >> (64 - count));
     }
 
+    /// <summary>The next bits, from the top of <paramref name="window"/>, and how many: for a loop that reads them itself.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public readonly void Save(out ulong window, out int count)
+    {
+        window = _window;
+        count = _bits;
+    }
+
+    /// <summary>Goes on from where such a loop has come to.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Restore(ulong window, int count)
+    {
+        _window = window;
+        _bits = count;
+    }
+
+    /// <summary>Fills such a loop's window, to 32 bits at least.</summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    public void Refill(ref ulong window, ref int count)
+    {
+        Restore(window, count);
+        Fill();
+        Save(out window, out count);
+    }
+
     /// <summary>Passes over <paramref name="count"/> bits, no more than were last peeked.</summary>
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
     public void Skip(int count)

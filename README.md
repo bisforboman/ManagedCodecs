@@ -175,7 +175,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
-- MPEG-2: its speed (no vector code but the transform's); files from
+- MPEG-2: its speed on more than one thread (it uses one); files from
   broadcast equipment (the samples are FFmpeg's encoder's and random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).

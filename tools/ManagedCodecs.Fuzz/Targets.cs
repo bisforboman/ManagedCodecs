@@ -4,8 +4,8 @@ using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
 using ManagedCodecs.Mp3;
-using ManagedCodecs.Opus;
 using ManagedCodecs.Mpeg2;
+using ManagedCodecs.Opus;
 using ManagedCodecs.Rdd36;
 using ManagedCodecs.Thumbnails;
 

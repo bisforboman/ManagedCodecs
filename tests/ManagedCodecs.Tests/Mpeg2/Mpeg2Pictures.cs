@@ -90,7 +90,7 @@ internal static class Mpeg2Pictures
         int delta = value - 128;
         string Dc(string[] sizes)
         {
-            int size = 32 - System.Numerics.BitOperations.LeadingZeroCount((uint)Math.Abs(delta));
+            int size = delta == 0 ? 0 : Convert.ToString(Math.Abs(delta), 2).Length;
             return $"{sizes[size]} {(size == 0 ? "" : $"{(delta > 0 ? delta : delta + (1 << size) - 1)}:{size}")} 10";
         }
 

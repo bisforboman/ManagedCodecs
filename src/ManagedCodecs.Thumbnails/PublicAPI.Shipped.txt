@@ -59,6 +59,8 @@ ManagedCodecs.Thumbnails.VideoInfo.Rotation.get -> int
 ManagedCodecs.Thumbnails.VideoInfo.Rotation.init -> void
 ManagedCodecs.Thumbnails.VideoInfo.SampleAspectRatio.get -> ManagedCodecs.Rational
 ManagedCodecs.Thumbnails.VideoInfo.SampleAspectRatio.init -> void
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.get -> ManagedCodecs.Timecode?
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.init -> void
 ManagedCodecs.Thumbnails.VideoInfo.VideoInfo(System.TimeSpan Duration, string! Codec, int Width, int Height, int DisplayWidth, int DisplayHeight, double FramesPerSecond, int Rotation, ManagedCodecs.Rational SampleAspectRatio, ManagedCodecs.Thumbnails.AudioInfo? Audio) -> void
 ManagedCodecs.Thumbnails.VideoInfo.Width.get -> int
 ManagedCodecs.Thumbnails.VideoInfo.Width.init -> void

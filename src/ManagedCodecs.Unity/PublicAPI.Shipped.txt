@@ -127,6 +127,7 @@ ManagedCodecs.Containers.AviDemuxer.ReadPackets() -> System.Collections.Generic.
 ManagedCodecs.Containers.AviDemuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
 ManagedCodecs.Containers.AviDemuxer.Seek(long pts, int streamIndex) -> void
 ManagedCodecs.Containers.AviDemuxer.SelectAudio(params int[]! streamIndexes) -> void
+ManagedCodecs.Containers.AviDemuxer.StartTimecode.get -> ManagedCodecs.Timecode?
 ManagedCodecs.Containers.AviDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo!
 ManagedCodecs.Containers.Demuxer
 ManagedCodecs.Containers.H264Demuxer
@@ -148,6 +149,7 @@ ManagedCodecs.Containers.MatroskaDemuxer.ReadPackets() -> System.Collections.Gen
 ManagedCodecs.Containers.MatroskaDemuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
 ManagedCodecs.Containers.MatroskaDemuxer.Seek(long pts, int streamIndex) -> void
 ManagedCodecs.Containers.MatroskaDemuxer.SelectAudio(params int[]! streamIndexes) -> void
+ManagedCodecs.Containers.MatroskaDemuxer.StartTimecode.get -> ManagedCodecs.Timecode?
 ManagedCodecs.Containers.MatroskaDemuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
 ManagedCodecs.Containers.Mp3Demuxer
 ManagedCodecs.Containers.Mp3Demuxer.Audio.get -> ManagedCodecs.AudioStreamInfo!
@@ -170,6 +172,7 @@ ManagedCodecs.Containers.Mp4Demuxer.ReadPackets() -> System.Collections.Generic.
 ManagedCodecs.Containers.Mp4Demuxer.ReadPacketsAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Collections.Generic.IAsyncEnumerable<ManagedCodecs.Packet>!
 ManagedCodecs.Containers.Mp4Demuxer.Seek(long pts, int streamIndex) -> void
 ManagedCodecs.Containers.Mp4Demuxer.SelectAudio(params int[]! streamIndexes) -> void
+ManagedCodecs.Containers.Mp4Demuxer.StartTimecode.get -> ManagedCodecs.Timecode?
 ManagedCodecs.Containers.Mp4Demuxer.Video.get -> ManagedCodecs.VideoStreamInfo?
 ManagedCodecs.Containers.MxfDemuxer
 ManagedCodecs.Containers.MxfDemuxer.Audio.get -> ManagedCodecs.AudioStreamInfo?
@@ -650,6 +653,8 @@ ManagedCodecs.Thumbnails.VideoInfo.Rotation.get -> int
 ManagedCodecs.Thumbnails.VideoInfo.Rotation.init -> void
 ManagedCodecs.Thumbnails.VideoInfo.SampleAspectRatio.get -> ManagedCodecs.Rational
 ManagedCodecs.Thumbnails.VideoInfo.SampleAspectRatio.init -> void
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.get -> ManagedCodecs.Timecode?
+ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.init -> void
 ManagedCodecs.Thumbnails.VideoInfo.VideoInfo(System.TimeSpan Duration, string! Codec, int Width, int Height, int DisplayWidth, int DisplayHeight, double FramesPerSecond, int Rotation, ManagedCodecs.Rational SampleAspectRatio, ManagedCodecs.Thumbnails.AudioInfo? Audio) -> void
 ManagedCodecs.Thumbnails.VideoInfo.Width.get -> int
 ManagedCodecs.Thumbnails.VideoInfo.Width.init -> void

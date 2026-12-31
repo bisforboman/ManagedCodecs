@@ -1,6 +1,1 @@
 #nullable enable
-ManagedCodecs.Containers.AviDemuxer.StartTimecode.get -> ManagedCodecs.Timecode?
-ManagedCodecs.Containers.MatroskaDemuxer.StartTimecode.get -> ManagedCodecs.Timecode?
-ManagedCodecs.Containers.Mp4Demuxer.StartTimecode.get -> ManagedCodecs.Timecode?
-ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.get -> ManagedCodecs.Timecode?
-ManagedCodecs.Thumbnails.VideoInfo.StartTimecode.init -> void

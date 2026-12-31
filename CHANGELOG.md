@@ -11,7 +11,9 @@ share internals, so each depends on the others at exactly its own version (`[X]`
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
 
-## Unreleased
+## 0.24.0 – 2026-12-31
+
+Start timecodes: from MP4, QuickTime, Matroska and AVI files, as from MXF before, and in `VideoProbe`.
 
 ### Added
 

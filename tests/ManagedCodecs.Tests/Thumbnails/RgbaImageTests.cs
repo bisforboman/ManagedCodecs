@@ -230,6 +230,7 @@ public class RgbaImageTests
         {
             CodecIds.H264 => new H264Decoder(video),
             CodecIds.Rdd36 => new ManagedCodecs.Rdd36.Rdd36Decoder(video),
+            CodecIds.Mpeg2 => new ManagedCodecs.Mpeg2.Mpeg2Decoder(video),
             _ => new MjpegDecoder(video),
         };
         foreach (var packet in demuxer.ReadPackets().Where(p => p.StreamIndex == video.StreamIndex))

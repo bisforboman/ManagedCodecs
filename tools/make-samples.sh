@@ -1209,6 +1209,8 @@ ff -i samples/mpeg2-random-420-mixed-354x290.mkv -c copy samples/mpeg2-mov.mov
 ff -i samples/mpeg2-closed.mkv -c copy -tag:v xdvb samples/mpeg2-mov-xdcam.mov
 ff -i samples/mpeg2-interlaced.mkv -c copy -tag:v hdv3 samples/mpeg2-mov-hdv.mov
 ff -i samples/mxf-d10-pcm24.mxf -map 0:v:0 -c copy -tag:v mx5p -write_tmcd 0 samples/mpeg2-mov-d10.mov
+# - mpeg2-mp4-edit: cut between keyframes: an edit list, the pictures before it decoded and not shown.
+ff -ss 0.7 -i samples/mpeg2-mp4.mp4 -c copy samples/mpeg2-mp4-edit.mp4
 ff -i samples/mpeg2-ipb.mkv -c copy samples/mpeg2-avi.avi
 ff -i samples/mpeg2-lowdelay.mkv -c copy samples/mpeg2-avi-lowdelay.avi
 # mxf-mpeg2-b-cut: mxf-mpeg2-b ends 100 bytes into its 20th picture, so its index (in the footer) is gone: the keyframes
@@ -1432,7 +1434,7 @@ done
 # name.thumb.rgba: the first video frame as FFmpeg's scaler turns it into a thumbnail (RGBA, 3/8 of the size as shown,
 # by area), for the Thumbnails package's conversion, scaling and rotation: autorotate on (not -noautorotate as above),
 # converted to RGB at full size first and scaled after (format=rgba before scale, the order RgbaImage follows), only
-# where the video is H.264, MJPEG or RDD 36 (not the separate colour planes, jm-planes*, which FFmpeg doesn't decode;
+# where the video is H.264, MPEG-2, MJPEG or RDD 36 (not the separate colour planes, jm-planes*, which FFmpeg doesn't decode;
 # MXF only with RDD 36). An alpha plane is left out (yuva444p12le to yuv444p), as thumbnails are opaque.
 # - The scaler's flags: without accurate_rnd and full chroma, swscale takes RGB through 4:2:0 YUV of its own to scale
 #   it, which put it up to 10 levels from the exact area mean at colour edges; with them, 1.
@@ -1446,10 +1448,11 @@ done
 #   path for 4:2:2 is vector code only, NEON's doesn't take that width, and its C code interpolates (on x64,
 #   -cpuflags 0 gives the same pixels as ARM64). x64's reference stays.
 for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf; do
-  case $f in samples/jm-planes*) continue ;; esac
+  # mpeg2-random-444*: colours no picture has, where swscale's 4:4:4 path overflows (255 levels off; 0.5 for real colours).
+  case $f in samples/jm-planes* | samples/mpeg2-random-444*) continue ;; esac
   IFS=, read -r codec width height pix <<< \
     "$(ffprobe -v error -select_streams v:0 -of csv=p=0 -show_entries stream=codec_name,width,height,pix_fmt "$f")"
-  case $codec:$f in h264:*.mxf | mjpeg:*.mxf) continue ;; h264:* | mjpeg:* | prores:*) ;; *) continue ;; esac
+  case $codec:$f in h264:*.mxf | mjpeg:*.mxf | mpeg2video:*.mxf) continue ;; h264:* | mjpeg:* | prores:* | mpeg2video:*) ;; *) continue ;; esac
   if (( width % 2 || height % 2 )); then continue; fi
   case $(uname -m):$pix in aarch64:yuv*422p* | arm64:yuv*422p*) if (( width % 16 )); then continue; fi ;; esac
   case $pix in yuvj411p | yuvj440p) continue ;; esac
@@ -1460,11 +1463,13 @@ for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf; 
 done
 # name.atNNNN.thumb.rgba: as name.thumb.rgba, the first frame shown at NNNN ms from the file's start (ffmpeg's -ss
 # before -i, counted from the start time as ThumbnailOptions.At is), for VideoThumbnail.Create: between keyframes, on
-# one, in a fragmented file that starts late, past an empty edit, MJPEG, RDD 36, in the fade-in, and in Matroska (whose audio
-# starts before the video, at AAC's CodecDelay). testsrc-420.avi:610 is a
+# one, in a fragmented file that starts late, past an empty edit, MJPEG, RDD 36, MPEG-2 (B pictures, open groups), in the fade-in, and in Matroska (whose audio
+# starts before the video, at AAC's CodecDelay). Not MPEG-2 just before an open group's I picture (mpeg2-mp4 at 400): in MP4
+# FFmpeg seeks by decoding times, so it starts at that picture and gives it, two frames late (in Matroska it doesn't). testsrc-420.avi:610 is a
 # quarter frame past 600 in a 1/25 time base: FFmpeg rescales -ss to the nearest unit, so the frame at 600 ms.
 for s in h264-bframes.mp4:1200 h264-bframes.mp4:960 fmp4-base-moof.mp4:200 h264-edit-gap.mp4:500 testsrc-420.avi:600 \
-  testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200; do
+  testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200 \
+  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600; do
   f=samples/${s%%:*}; ms=${s##*:}
   case $f in *rdd36*) eight="format=yuv422p," ;; *) eight="" ;; esac # through 8 bits, as above
   ff -ss "$(printf '%d.%03d' $((ms / 1000)) $((ms % 1000)))" -idct simple -i "$f" -map 0:v:0 -frames:v 1 \

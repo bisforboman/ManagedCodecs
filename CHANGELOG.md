@@ -22,7 +22,7 @@ run time.
 
 - `ManagedCodecs.Mpeg2`, a new package: `Mpeg2Decoder` decodes MPEG-2 video (ITU-T H.262), 4:2:0, 4:2:2 and 4:4:4,
   progressive and interlaced, frame and field pictures, from MXF (D-10 too), MP4, MOV (HDV, XDCAM), AVI and
-  Matroska; bit-exact with FFmpeg. MPEG-1 video and the scalable extensions are refused. Thumbnails and `MediaPlayer` don't take it yet. The README's
+  Matroska; bit-exact with FFmpeg. MPEG-1 video and the scalable extensions are refused. `VideoProbe`, `VideoThumbnail` and `MediaPlayer` take it. The README's
   Status says what is known of MPEG-2's patents.
 - `Mp4Demuxer` marks QuickTime's partial sync samples ('stps', the I pictures of open groups) as keyframes, as FFmpeg
   does, so that a seek starts at them.

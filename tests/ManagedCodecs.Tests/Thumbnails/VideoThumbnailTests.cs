@@ -44,6 +44,11 @@ public class VideoThumbnailTests
     public void AtTheStartMatchesFfmpeg(string file)
     {
         var info = VideoProbe.Read(TestSamples.PathOf(file));
+        if (file == "mpeg2-mov-d10.mov")
+        {
+            return; // the sample entry has 576 lines, the stream 608 (Mpeg2ConformanceTests; RgbaImageTests compares it)
+        }
+
         if (info.SampleAspectRatio != new Rational(1, 1) || file == "rdd36-ks-4444-alpha-opaque.mov")
         {
             return; // FFmpeg's reference scales the coded size, not the size as shown; and 320x250's 120x93 isn't its shape (RgbaImageTests compares it)
@@ -161,6 +166,51 @@ public class VideoThumbnailTests
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(file.AsSpan(frame + 18), 20000);
         var refused = Assert.Throws<NotSupportedException>(() => VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { At = TimeSpan.Zero }));
         Assert.StartsWith("An RDD 36 frame in the video declares 20000x20000", refused.Message);
+    }
+
+    [Theory]
+    [InlineData("mpeg2-mp4.mp4")] // in the packet
+    [InlineData("mpeg2-random-420-mixed-354x290.mkv")] // in Matroska's CodecPrivate
+    public void ReadsAnMpeg2SequencesSizeBeforeDecodingIt(string name)
+    {
+        if (TestSamples.Directory is null)
+        {
+            return;
+        }
+
+        // The container's 354 x 290 is allowed; the first sequence header and its extension say 16383 x 16383, or the header alone 4095.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf(name));
+        int header = file.AsSpan().IndexOf(new byte[] { 0, 0, 1, 0xB3 });
+        file.AsSpan(header + 4, 3).Fill(0xFF);
+        var refused = Assert.Throws<NotSupportedException>(() => VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { MaxPixels = 4_000_000 }));
+        Assert.StartsWith("An MPEG-2 sequence header in the video declares 4095x4095", refused.Message);
+
+        int extension = header + file.AsSpan(header).IndexOf(new byte[] { 0, 0, 1, 0xB5 });
+        file[extension + 5] |= 1;
+        file[extension + 6] |= 0xE0;
+        refused = Assert.Throws<NotSupportedException>(() => VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { At = TimeSpan.Zero }));
+        Assert.StartsWith("An MPEG-2 sequence header in the video declares 16383x16383", refused.Message);
+    }
+
+    [Fact]
+    public void ADamagedMpeg2PictureGivesWayToTheNextIntraPicture()
+    {
+        if (TestSamples.Directory is null)
+        {
+            return;
+        }
+
+        // The first group's I picture lost: nothing up to the second group's can be right. An I picture is every twelfth.
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf("mpeg2-mp4.mp4"));
+        using var demuxer = Demuxer.Open(TestSamples.PathOf("mpeg2-mp4.mp4"));
+        var packets = demuxer.ReadPackets().ToList();
+        int at = file.AsSpan().IndexOf(packets[0].Data.Span);
+        file.AsSpan(at + (packets[0].Data.Length / 2), packets[0].Data.Length / 4).Clear();
+
+        var thumbnail = VideoThumbnail.Create(new MemoryStream(file), new ThumbnailOptions { At = TimeSpan.Zero });
+
+        var next = packets.Skip(1).First(p => p.IsKeyframe);
+        Assert.Equal(next.Pts * demuxer.Video!.TimeBase.ToDouble(), thumbnail.Time.TotalSeconds, 6);
     }
 
     [Theory]

@@ -27,7 +27,7 @@ thumbnail.SavePng(output); // or thumbnail.SaveJpeg(output, quality: 85), or thu
   converted by the frame's own matrix and range. Within 0 to 3 levels of FFmpeg's scaler on every sample tested.
 - **Untrusted input:** frames larger than `MaxPixels` (16,777,216 by default) are refused before decoding, a
   `CancellationToken` stops the work, and damaged streams decode on with concealment.
-- **What it reads:** MP4 (QuickTime, fragmented and edited files too), Matroska, AVI and MXF, with H.264, MJPEG or SMPTE
+- **What it reads:** MP4 (QuickTime, fragmented and edited files too), Matroska, AVI and MXF, with H.264, MPEG-2, MJPEG or SMPTE
   RDD 36 video (its alpha left out). The probe decodes
   nothing; it reads the headers and sample tables only.
 - **As ffprobe reports them:** the duration is `format=duration`'s and the size, aspect ratio, rotation, frame rate

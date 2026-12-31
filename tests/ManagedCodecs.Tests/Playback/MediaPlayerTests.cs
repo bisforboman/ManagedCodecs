@@ -37,6 +37,14 @@ public class MediaPlayerTests
     public void PlaysRdd36(string name, int atLeast) => Play(name, atLeast);
 
     [Theory]
+    [InlineData("mpeg2-ipb.mkv")]
+    [InlineData("mpeg2-mov-hdv.mov")]
+    [InlineData("mpeg2-422.mkv")]
+    [InlineData("mpeg2-avi.avi")]
+    [InlineData("mxf-mpeg2-b.mxf")]
+    public void PlaysMpeg2(string name) => Play(name, 20);
+
+    [Theory]
     [MemberData(nameof(Samples))]
     [MemberData(nameof(AviAudioSamples))]
     [MemberData(nameof(PcmSamples))]
@@ -406,6 +414,7 @@ public class MediaPlayerTests
         {
             CodecIds.H264 => new H264Decoder(video),
             CodecIds.Rdd36 => new ManagedCodecs.Rdd36.Rdd36Decoder(video),
+            CodecIds.Mpeg2 => new ManagedCodecs.Mpeg2.Mpeg2Decoder(video),
             _ => new MjpegDecoder(video),
         };
         IAudioDecoder? aac = demuxer.Audio switch

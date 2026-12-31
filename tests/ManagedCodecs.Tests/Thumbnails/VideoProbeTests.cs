@@ -187,6 +187,26 @@ public class VideoProbeTests
         Assert.Throws<InvalidDataException>(() => VideoProbe.Read(TestSamples.PathOf("aac-stereo-48k.mp4")));
     }
 
+    /// <summary>
+    /// A timecode track that says nothing usable (here a timescale of 0) leaves the file as if it had none: 1 s of video,
+    /// where with the track, which starts 0.2 s before it, the file is 1.2 s (mpeg2-mp4-timecode.probe.json).
+    /// </summary>
+    [Fact]
+    public void AMalformedTimecodeTrackIsLeftOut()
+    {
+        byte[] file = File.ReadAllBytes(TestSamples.PathOf("mpeg2-mp4-timecode.mp4"));
+        using (var whole = new MemoryStream(file))
+        {
+            Assert.Equal(TimeSpan.FromSeconds(1.2), VideoProbe.Read(whole).Duration);
+        }
+
+        // The last 'mdhd' is the timecode track's; its timescale is 12 bytes past the name and FullBox header.
+        int mdhd = file.AsSpan().LastIndexOf("mdhd"u8);
+        file.AsSpan(mdhd + 16, 4).Clear();
+        using var malformed = new MemoryStream(file);
+        Assert.Equal(TimeSpan.FromSeconds(1), VideoProbe.Read(malformed).Duration);
+    }
+
     // ffprobe's display matrix rotation ("-90"), as the library gives it: 0 to 270 (DisplayTests).
     private static int Rotation(JsonElement stream)
     {

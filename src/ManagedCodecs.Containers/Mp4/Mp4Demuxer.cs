@@ -110,6 +110,7 @@ public sealed class Mp4Demuxer : IDemuxer
             var movieMatrix = Matrix.Identity;
             Track? video = null;
             var audios = new List<Track>();
+            var timecodes = new List<byte[]>();
             int trackIndex = 0;
             int priming = 0;
             ReadOnlySpan<byte> mvex = default;
@@ -133,6 +134,10 @@ public sealed class Mp4Demuxer : IDemuxer
                     {
                         audios.Add(new Track(payload, isAudio: true) { StreamIndex = trackIndex });
                     }
+                    else if (handler == Box.Tmcd)
+                    {
+                        timecodes.Add(payload.ToArray());
+                    }
 
                     trackIndex++;
                 }
@@ -146,6 +151,7 @@ public sealed class Mp4Demuxer : IDemuxer
                 }
             }
 
+            TimecodeTracks = [.. timecodes.Select(trak => TimesOf(trak, movieTimescale)).OfType<(Rational, long, long)>()];
             if (video is null && audios.Count == 0)
             {
                 throw new InvalidDataException("MP4 file has no video or audio track.");
@@ -387,6 +393,13 @@ public sealed class Mp4Demuxer : IDemuxer
     internal bool VideoHasEditList { get; }
 
     /// <summary>
+    /// When QuickTime's timecode tracks ('tmcd') start and how long they last, in their own time base. They have no packets here, but
+    /// FFmpeg counts them among the file's streams, so the file can start or end with one. Without the tracks that have no
+    /// sample, or are malformed: nothing else needs them.
+    /// </summary>
+    internal IReadOnlyList<(Rational TimeBase, long Start, long Duration)> TimecodeTracks { get; } = [];
+
+    /// <summary>
     /// The packets <see cref="ReadPackets"/> gives, in its order and with its values, without their data: from the sample
     /// tables alone, with no read of the file and nothing allocated a packet.
     /// </summary>
@@ -616,6 +629,29 @@ public sealed class Mp4Demuxer : IDemuxer
         }
     }
 
+    // A timecode track's times, or null (TimecodeTracks says when).
+    private static (Rational TimeBase, long Start, long Duration)? TimesOf(ReadOnlySpan<byte> trak, uint movieTimescale)
+    {
+        try
+        {
+            var track = new Track(trak, isAudio: false, timesOnly: true);
+            var samples = track.BuildSamples(movieTimescale);
+            return samples.Count > 0
+                ? (new Rational(1, checked((int)track.Timescale)), samples.Pts(0), track.StreamDuration(movieTimescale, samples))
+                : null;
+        }
+        catch (Exception e)
+        {
+            // No filter: ExceptionFilterTests says why.
+            if (e is not (InvalidDataException or NotSupportedException or OverflowException))
+            {
+                throw;
+            }
+
+            return null;
+        }
+    }
+
     /// <summary>The track's handler_type ('vide', 'soun', ...), or 0 when it has none.</summary>
     private static uint HandlerType(ReadOnlySpan<byte> trak) =>
         FindChild(trak, Box.Mdia, out var mdia) && FindChild(mdia, Box.Hdlr, out var hdlr)
@@ -828,7 +864,10 @@ public sealed class Mp4Demuxer : IDemuxer
         // 'trex' defaults for the fragments: sample duration, size and flags.
         private (uint Duration, uint Size, uint Flags) _fragmentDefaults;
 
-        public Track(ReadOnlySpan<byte> trak, bool isAudio)
+        /// <param name="trak">The box's payload.</param>
+        /// <param name="isAudio">Whether its sample entry is a sound one.</param>
+        /// <param name="timesOnly">Leaves the sample entry unread, which is neither a picture's nor a sound's.</param>
+        public Track(ReadOnlySpan<byte> trak, bool isAudio, bool timesOnly = false)
         {
             _isAudio = isAudio;
             if (FindChild(trak, Box.Tkhd, out var tkhd))
@@ -869,7 +908,7 @@ public sealed class Mp4Demuxer : IDemuxer
             {
                 switch (type)
                 {
-                    case Box.Stsd: ParseSampleDescription(payload); break;
+                    case Box.Stsd when !timesOnly: ParseSampleDescription(payload); break;
                     case Box.Stsz: _stsz = payload.ToArray(); break;
                     case Box.Stz2: _stz2 = payload.ToArray(); break;
                     case Box.Stco: _stco = payload.ToArray(); break;
@@ -1971,6 +2010,7 @@ public sealed class Mp4Demuxer : IDemuxer
         public const uint Stps = 0x73747073;
         public const uint Vide = 0x76696465;
         public const uint Soun = 0x736F756E;
+        public const uint Tmcd = 0x746D6364;
         public const uint Mp4a = 0x6D703461;
         public const uint DotMp3 = 0x2E6D7033;
         public const uint MsU = 0x6D730055;

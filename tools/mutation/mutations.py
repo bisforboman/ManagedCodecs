@@ -640,7 +640,15 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
          find="bool leading = keyframeStarts && isVideo", replace="bool leading = false && isVideo",
          tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
-    # ... but with one they do (mpeg2-leading-edit).
+    # A timecode track before the picture starts the file (mpeg2-mp4-timecode) ...
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="demuxer is Mp4Demuxer { TimecodeTracks: var timecodes } ? timecodes : []", replace="Array.Empty<(Rational, long, long)>()",
+         tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
+    # ... but one that is malformed doesn't keep the file from opening.
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="if (e is not (InvalidDataException or NotSupportedException or OverflowException))", replace="if (e is not OutOfMemoryException)",
+         tests="FullyQualifiedName~VideoProbeTests"),
+    # With an edit list, pictures before the first keyframe do start it (mpeg2-leading-edit).
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
          find="or Mp4Demuxer { VideoHasEditList: false }", replace="or Mp4Demuxer",
          tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),

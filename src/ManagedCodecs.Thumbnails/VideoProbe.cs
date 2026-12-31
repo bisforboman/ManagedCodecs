@@ -175,6 +175,13 @@ public static class VideoProbe
             end = Math.Max(end, (duration > 0 && !segmentDuration ? first + duration : last) * timeBase.ToDouble());
         }
 
+        // A timecode track is one of the file's streams too: a camera's can start before the picture.
+        foreach (var (timeBase, first, duration) in demuxer is Mp4Demuxer { TimecodeTracks: var timecodes } ? timecodes : [])
+        {
+            start = Math.Min(start, first * timeBase.ToDouble());
+            end = Math.Max(end, (first + duration) * timeBase.ToDouble());
+        }
+
         if (segmentDuration && streams.Values.FirstOrDefault().Duration is > 0 and var segment && double.IsFinite(start))
         {
             return (Time(segment * streams.Values.First().TimeBase.ToDouble()), start);

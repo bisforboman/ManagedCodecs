@@ -1215,6 +1215,8 @@ ff -i samples/mpeg2-random-420-mixed-354x290.mkv -c copy samples/mpeg2-mov.mov
 ff -i samples/mpeg2-closed.mkv -c copy -tag:v xdvb samples/mpeg2-mov-xdcam.mov
 ff -i samples/mpeg2-interlaced.mkv -c copy -tag:v hdv3 samples/mpeg2-mov-hdv.mov
 ff -i samples/mxf-d10-pcm24.mxf -map 0:v:0 -c copy -tag:v mx5p -write_tmcd 0 samples/mpeg2-mov-d10.mov
+# - mpeg2-mp4-timecode: a timecode track that starts 200 ms before the picture, as in an XDCAM recording's MOV.
+ff -itsoffset 0.2 -i samples/mpeg2-ipb.mkv -c copy -timecode 01:00:00:00 samples/mpeg2-mp4-timecode.mp4
 # - mpeg2-mp4-edit: cut between keyframes: an edit list, the pictures before it decoded and not shown.
 ff -ss 0.7 -i samples/mpeg2-mp4.mp4 -c copy samples/mpeg2-mp4-edit.mp4
 # - mpeg2-leading-noedit: mpeg2-leading's order without an edit list, which would say where the stream starts.
@@ -1480,7 +1482,7 @@ done
 # quarter frame past 600 in a 1/25 time base: FFmpeg rescales -ss to the nearest unit, so the frame at 600 ms.
 for s in h264-bframes.mp4:1200 h264-bframes.mp4:960 fmp4-base-moof.mp4:200 h264-edit-gap.mp4:500 testsrc-420.avi:600 \
   testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200 \
-  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600 mpeg2-leading.mkv:240 mpeg2-leading-noedit.mp4:240 mpeg2-leading-edit.mp4:240; do
+  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600 mpeg2-leading.mkv:240 mpeg2-leading-noedit.mp4:240 mpeg2-leading-edit.mp4:240 mpeg2-mp4-timecode.mp4:400; do
   f=samples/${s%%:*}; ms=${s##*:}
   case $f in *rdd36*) eight="format=yuv422p," ;; *) eight="" ;; esac # through 8 bits, as above
   ff -ss "$(printf '%d.%03d' $((ms / 1000)) $((ms % 1000)))" -idct simple -i "$f" -map 0:v:0 -frames:v 1 \

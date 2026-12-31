@@ -717,6 +717,7 @@ references take `-idct simple`.
 | `mxf-mpeg2`, `mxf-mpeg2-b` | FFmpeg | MXF, without and with B pictures |
 | `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
 | `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
+| `mpeg2-mp4-timecode` | a copy | a timecode track that starts before the picture, and so starts the file |
 | `mpeg2-mp4-edit` | a cut copy | an edit list from between keyframes: discarded packets that later pictures are predicted from |
 | `mpeg2-leading`, `mpeg2-leading-noedit`, `mpeg2-leading-edit` | cut copies | an open group first, as a camera or a cut starts one: B pictures shown before the I picture, in Matroska, and in MP4 without an edit list and with one that shows them |
 | `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
@@ -741,10 +742,10 @@ FFmpeg's, with one and four threads, and after a seek to each of up to ten keyfr
 - DVD-like streams at 720x480: two progressive (605, 889) and an interlaced one (501).
 
 The transport and program streams among them were copied into Matroska first, there being no demuxer for either. The decoder had nothing
-wrong; two things around it did. A file cut before its index gave I and P pictures their decoding times (MXF demuxing, below),
-and a file that opens in an open group started, for the probe and the thumbnail, at its first B picture. One difference is left: in the XDCAM MOV a
-timecode track starts two frames before the picture, and ffprobe counts it in the file's duration and start. No demuxer here reads that track, so
-the default thumbnail is two frames later than FFmpeg's.
+wrong; three things around it did. A file cut before its index gave I and P pictures their decoding times (MXF demuxing, below),
+and a file that opens in an open group started, for the probe and the thumbnail, at its first B picture. A third
+was found by the XDCAM MOV: its timecode track starts two frames before the picture, and ffprobe counts it in the file's start and
+duration, as `VideoProbe` does since (mpeg2-mp4-timecode).
 
 Performance notes (2026-12-31; three synthetic 1920x1080 clips at 20 to 25 Mbit/s with B pictures, one of them interlaced; a cloud x64
 VM, medians of three interleaved runs of mcdec's last loop): vector predictions, and a coefficient loop with the bit

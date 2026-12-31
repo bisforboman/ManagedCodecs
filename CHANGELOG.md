@@ -11,6 +11,13 @@ share internals, so each depends on the others at exactly its own version (`[X]`
 then reports a mix of versions (NU1107, or NU1608 for a newer one referenced directly) rather than letting it fail at
 run time.
 
+## Unreleased
+
+### Fixed
+
+- `VideoProbe` and `VideoThumbnail` count a QuickTime file's timecode track in its start and duration, as FFmpeg does: where it starts
+  before the picture (an XDCAM recording's MOV), the default thumbnail was a frame or two late.
+
 ## 0.23.0 – 2026-12-31
 
 MPEG-2 video: a new decoder package, and MPEG-2 in the thumbnails and the player.

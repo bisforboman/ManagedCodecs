@@ -50,7 +50,9 @@ public class Mp4ConformanceTests
 
         var packets = demuxer.ReadPackets().ToList();
 
-        Assert.Equal(expected.Select(e => e.StreamIndex).Distinct().Order(), streams.Select(s => s.Index).Order());
+        // A timecode track's one packet is FFmpeg's alone: only its times are read here (VideoProbeTests).
+        int[] timecode = sampleName.StartsWith("mpeg2-mp4-timecode", StringComparison.Ordinal) ? [1] : [];
+        Assert.Equal(expected.Select(e => e.StreamIndex).Distinct().Except(timecode).Order(), streams.Select(s => s.Index).Order());
         for (int mapped = 0; mapped < streams.Count; mapped++)
         {
             var (index, count, codecPrivate) = streams[mapped];

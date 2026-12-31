@@ -1215,6 +1215,11 @@ ff -i samples/mpeg2-random-420-mixed-354x290.mkv -c copy samples/mpeg2-mov.mov
 ff -i samples/mpeg2-closed.mkv -c copy -tag:v xdvb samples/mpeg2-mov-xdcam.mov
 ff -i samples/mpeg2-interlaced.mkv -c copy -tag:v hdv3 samples/mpeg2-mov-hdv.mov
 ff -i samples/mxf-d10-pcm24.mxf -map 0:v:0 -c copy -tag:v mx5p -write_tmcd 0 samples/mpeg2-mov-d10.mov
+# - mpeg2-mp4-timecode: a timecode track that starts 200 ms before the picture, as in an XDCAM recording's MOV.
+ff -itsoffset 0.2 -i samples/mpeg2-ipb.mkv -c copy -timecode 01:00:00:00 samples/mpeg2-mp4-timecode.mp4
+# - mpeg2-mp4-timecode-fragmented: a drop-frame timecode (29.97), its one sample in the first fragment.
+ff -f lavfi -i testsrc2=size=160x120:rate=30000/1001:duration=1 -c:v mpeg2video -b:v 1M -g 12 -bf 2 -timecode '01:09:59;29' \
+  -movflags frag_keyframe+empty_moov samples/mpeg2-mp4-timecode-fragmented.mp4
 # - mpeg2-mp4-edit: cut between keyframes: an edit list, the pictures before it decoded and not shown.
 ff -ss 0.7 -i samples/mpeg2-mp4.mp4 -c copy samples/mpeg2-mp4-edit.mp4
 # - mpeg2-leading-noedit: mpeg2-leading's order without an edit list, which would say where the stream starts.
@@ -1437,9 +1442,9 @@ for f in samples/*.mp4 samples/*.avi samples/*.mkv; do
   t=$(ffprobe -v error -select_streams v:0 -of default=nw=1 -show_entries stream=sample_aspect_ratio:stream_side_data=rotation "$f")
   if [ -n "$t" ]; then echo "$t" > "${f%.*}.display"; fi
 done
-# name.probe.json: the file's duration and its streams' facts as ffprobe reports them, for VideoProbe (Thumbnails).
+# name.probe.json: the file's duration and its streams' facts as ffprobe reports them, for VideoProbe (Thumbnails) and the start timecodes.
 for f in samples/*.mp4 samples/*.mov samples/*.avi samples/*.mkv samples/*.mxf samples/*.h264 samples/*.264; do
-  ffprobe -v error -of json -show_entries format=duration,start_time:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,r_frame_rate,avg_frame_rate,sample_rate,channels,duration:stream_side_data=rotation \
+  ffprobe -v error -of json -show_entries format=duration,start_time:stream=index,codec_type,codec_name,width,height,sample_aspect_ratio,r_frame_rate,avg_frame_rate,sample_rate,channels,duration:stream_side_data=rotation:stream_tags=timecode:format_tags=timecode \
     "$f" > "${f%.*}.probe.json"
 done
 # name.thumb.rgba: the first video frame as FFmpeg's scaler turns it into a thumbnail (RGBA, 3/8 of the size as shown,
@@ -1480,7 +1485,7 @@ done
 # quarter frame past 600 in a 1/25 time base: FFmpeg rescales -ss to the nearest unit, so the frame at 600 ms.
 for s in h264-bframes.mp4:1200 h264-bframes.mp4:960 fmp4-base-moof.mp4:200 h264-edit-gap.mp4:500 testsrc-420.avi:600 \
   testsrc-420.avi:610 h264-fade-in.mp4:400 mkv-h264-aac.mkv:1200 rdd36-ks-hq.mov:200 \
-  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600 mpeg2-leading.mkv:240 mpeg2-leading-noedit.mp4:240 mpeg2-leading-edit.mp4:240; do
+  mpeg2-mp4.mp4:600 mpeg2-mov-hdv.mov:600 mpeg2-leading.mkv:240 mpeg2-leading-noedit.mp4:240 mpeg2-leading-edit.mp4:240 mpeg2-mp4-timecode.mp4:400; do
   f=samples/${s%%:*}; ms=${s##*:}
   case $f in *rdd36*) eight="format=yuv422p," ;; *) eight="" ;; esac # through 8 bits, as above
   ff -ss "$(printf '%d.%03d' $((ms / 1000)) $((ms % 1000)))" -idct simple -i "$f" -map 0:v:0 -frames:v 1 \

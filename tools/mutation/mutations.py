@@ -640,7 +640,33 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
          find="bool leading = keyframeStarts && isVideo", replace="bool leading = false && isVideo",
          tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
-    # ... but with one they do (mpeg2-leading-edit).
+    # A timecode track before the picture starts the file (mpeg2-mp4-timecode) ...
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="demuxer is Mp4Demuxer { TimecodeTracks: var timecodes } ? timecodes : []", replace="Array.Empty<(Rational, long, long)>()",
+         tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),
+    # ... also where its sample is in a fragment (mpeg2-mp4-timecode-fragmented) ...
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="[video, .. audios, .. timecodes]", replace="[video, .. audios]",
+         tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~Mp4TimecodeTests"),
+    # An MXF file's start timecode is among the probe's facts too.
+    dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
+         find="MxfDemuxer mxf => mxf.StartTimecode", replace="MxfDemuxer => null",
+         tests="FullyQualifiedName~VideoProbeTests"),
+    # Of several, the video's own gives the start timecode; not one without a rate, or with drop frame at a rate that has none.
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="timecodes.OrderBy(t => t.TrackId != videoTimecode)", replace="timecodes",
+         tests="FullyQualifiedName~Mp4TimecodeTests"),
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find=" || (dropFrame && timecodeBase % 30 != 0)", replace="",
+         tests="FullyQualifiedName~Mp4TimecodeTests"),
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="return frame < 0 ? null : new Timecode", replace="return new Timecode",
+         tests="FullyQualifiedName~Mp4TimecodeTests"),
+    # ... but one that is malformed doesn't keep the file from opening.
+    dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
+         find="if (e is not (InvalidDataException or NotSupportedException or OverflowException or EndOfStreamException))", replace="if (e is not OutOfMemoryException)",
+         tests="FullyQualifiedName~VideoProbeTests"),
+    # With an edit list, pictures before the first keyframe do start it (mpeg2-leading-edit).
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
          find="or Mp4Demuxer { VideoHasEditList: false }", replace="or Mp4Demuxer",
          tests="FullyQualifiedName~VideoProbeTests|FullyQualifiedName~VideoThumbnailTests"),

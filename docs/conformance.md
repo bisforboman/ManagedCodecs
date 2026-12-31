@@ -717,6 +717,8 @@ references take `-idct simple`.
 | `mxf-mpeg2`, `mxf-mpeg2-b` | FFmpeg | MXF, without and with B pictures |
 | `mpeg2-mp4`, `mpeg2-mov` | copies of `-ipb` and a random one | MP4 by object type 0x61; QuickTime's `m2v1` |
 | `mpeg2-mov-{xdcam,hdv,d10}` | copies | QuickTime under `xdvb`, `hdv3` (open groups: 'stps') and `mx5p` (608 lines, 576 in the sample entry) |
+| `mpeg2-mp4-timecode` | a copy | a timecode track that starts before the picture, and so starts the file |
+| `mpeg2-mp4-timecode-fragmented` | FFmpeg's | a drop-frame timecode, its sample in the first fragment |
 | `mpeg2-mp4-edit` | a cut copy | an edit list from between keyframes: discarded packets that later pictures are predicted from |
 | `mpeg2-leading`, `mpeg2-leading-noedit`, `mpeg2-leading-edit` | cut copies | an open group first, as a camera or a cut starts one: B pictures shown before the I picture, in Matroska, and in MP4 without an edit list and with one that shows them |
 | `mpeg2-avi`, `mpeg2-avi-lowdelay` | copies | AVI, decoding times only, with a frame's delay and without |
@@ -741,10 +743,10 @@ FFmpeg's, with one and four threads, and after a seek to each of up to ten keyfr
 - DVD-like streams at 720x480: two progressive (605, 889) and an interlaced one (501).
 
 The transport and program streams among them were copied into Matroska first, there being no demuxer for either. The decoder had nothing
-wrong; two things around it did. A file cut before its index gave I and P pictures their decoding times (MXF demuxing, below),
-and a file that opens in an open group started, for the probe and the thumbnail, at its first B picture. One difference is left: in the XDCAM MOV a
-timecode track starts two frames before the picture, and ffprobe counts it in the file's duration and start. No demuxer here reads that track, so
-the default thumbnail is two frames later than FFmpeg's.
+wrong; three things around it did. A file cut before its index gave I and P pictures their decoding times (MXF demuxing, below),
+and a file that opens in an open group started, for the probe and the thumbnail, at its first B picture. A third
+was found by the XDCAM MOV: its timecode track starts two frames before the picture, and ffprobe counts it in the file's start and
+duration, as `VideoProbe` does since (mpeg2-mp4-timecode).
 
 Performance notes (2026-12-31; three synthetic 1920x1080 clips at 20 to 25 Mbit/s with B pictures, one of them interlaced; a cloud x64
 VM, medians of three interleaved runs of mcdec's last loop): vector predictions, and a coefficient loop with the bit
@@ -833,7 +835,7 @@ Decoding straight into the output frame: opt-in, `MjpegDecoder.ZeroCopy` (6% few
 
 `VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MPEG-2, MJPEG or
 RDD 36 video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
-rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average) and the audio stream's rate and channels. The duration is the streams' container
+rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average), the audio stream's rate and channels, and the start timecode (MP4's, QuickTime's and MXF's). The duration is the streams' container
 durations as FFmpeg reads them: MP4's edits' length, but no longer than the samples they take (JM's field-picture
 files edit to the last field's pts, their samples lasting half a frame), else the shorter of 'mdhd''s and the samples'
 (mp4-mdhd-duration: no edit list, the video's 'mdhd' shorter, the audio's longer), or the longer in a fragmented file
@@ -965,6 +967,12 @@ the pts (Mp4DemuxerTests checks the shift on such a table, not that dts).
 Elephants Dream (an Apple-made MOV, offsets down to -600 of a second's 600) had its last 24 frames discarded as past
 its edit's end until the first was read that way. QuickTime files (`aac-quicktime`, FFmpeg's `-f mov`) put the AAC
 `esds` in a `wave` box of the sound description.
+
+`Mp4Demuxer.StartTimecode` is compared with ffprobe's `timecode` tag on every MP4 and MOV sample (`Mp4TimecodeTests`; two have one,
+mpeg2-mp4-timecode and, drop-frame and in a fragment, mpeg2-mp4-timecode-fragmented). The rest is measured by changing a file's fields:
+no timecode without a base, a timescale or a frame duration, nor with drop frame at a base that isn't a multiple of 30; the base, not the frame
+duration, counts the frames; an edit list doesn't move it. It differs from ffprobe where the file gives nothing a `Timecode` can say, and is null:
+a negative frame number (ffprobe: -00:00:01:00) and a sample past the end of the file (ffprobe: 00:00:00:00).
 
 ## AVI audio
 

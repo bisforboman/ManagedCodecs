@@ -31,7 +31,7 @@ thumbnail.SavePng(output); // or thumbnail.SaveJpeg(output, quality: 85), or thu
   RDD 36 video (its alpha left out). The probe decodes
   nothing; it reads the headers and sample tables only.
 - **As ffprobe reports them:** the duration is `format=duration`'s and the size, aspect ratio, rotation, frame rate
-  and audio facts are ffprobe's, checked on every sample the library is tested with. The displayed size is the coded
+  and audio facts are ffprobe's, and so is the start timecode of an MP4, QuickTime or MXF file, checked on every sample the library is tested with. The displayed size is the coded
   one stretched by the pixels' aspect ratio (wider for a ratio above 1, taller below it), then turned by the rotation.
 - **What it refuses:** a codec the library does not decode (HEVC, VP9, AV1, MPEG-4 Part 2) throws
   `NotSupportedException`; a file without video, or one in no such container or malformed, throws

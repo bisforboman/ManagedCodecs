@@ -200,12 +200,13 @@ def compare_thumbnail(path, work):
     run = subprocess.run(["dotnet", MCDEC, "--thumbnail", path, raw], capture_output=True, text=True, check=False)
     if run.returncode != 0:
         return f"mcdec --thumbnail failed: {run.stderr.strip().splitlines()[-1] if run.stderr.strip() else run.returncode}", False
-    # "thumbnail WxH at T, probe D WxH rotation R fps F audio RATE CHANNELS", times in ticks (100 ns).
+    # "thumbnail WxH at T, probe D WxH rotation R fps F audio RATE CHANNELS timecode TC", times in ticks (100 ns).
     words = run.stdout.split()
     width, height = map(int, words[1].split("x"))
     duration = int(words[5]) / 1e7
     coded = tuple(map(int, words[6].split("x")))
     rotation, fps, rate, channels = int(words[8]), float(words[10]), int(words[12]), int(words[13])
+    timecode = words[15]
 
     probe = json.loads(ffprobe(path))
     video = next(s for s in probe["streams"] if s["codec_type"] == "video")
@@ -223,6 +224,10 @@ def compare_thumbnail(path, work):
         problems.append(f"{fps} frames a second against ffprobe's average {video['avg_frame_rate']}")
     if audio and (rate, channels) != (int(audio["sample_rate"]), audio["channels"]):
         problems.append(f"audio {rate} Hz {channels} channels against ffprobe's {audio['sample_rate']} {audio['channels']}")
+    if any(name in probe["format"]["format_name"] for name in ("mov", "mxf")):  # Matroska's and AVI's aren't read
+        theirs = video.get("tags", {}).get("timecode") or probe["format"].get("tags", {}).get("timecode", "none")
+        if timecode != theirs:
+            problems.append(f"timecode {timecode} against ffprobe's {theirs}")
     if problems:
         return "probe: " + "; ".join(problems), False
 
@@ -245,8 +250,8 @@ def compare_thumbnail(path, work):
 
 
 def ffprobe(path):
-    entries = ("format=duration,start_time:stream=codec_type,width,height,avg_frame_rate,sample_rate,channels"
-               ":stream_side_data=rotation")
+    entries = ("format=duration,start_time,format_name:stream=codec_type,width,height,avg_frame_rate,sample_rate,channels"
+               ":stream_side_data=rotation:stream_tags=timecode:format_tags=timecode")
     result = subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_entries", entries, path],
                             capture_output=True, check=False)
     if result.returncode != 0:

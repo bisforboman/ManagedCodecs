@@ -19,7 +19,7 @@ public static class ThumbnailOutput
     public static ThumbnailOptions Options { get; } = new() { MaxWidth = 160, MaxHeight = 160, SkipDark = true };
 
     /// <summary>
-    /// "name: probe D WxH codec fps rotation, thumbnail WxH at T hash", or "name: Exception" for a file the package
+    /// "name: probe D WxH codec fps rotation timecode TC, thumbnail WxH at T hash", or "name: Exception" for a file the package
     /// refuses (no video, another codec), the same on every runtime.
     /// </summary>
     public static string Line(string name, byte[] file)
@@ -35,7 +35,7 @@ public static class ThumbnailOutput
 
             // The frame rate to 15 digits: "R" gives Mono 17 where .NET gives the shortest that round-trips.
             result = FormattableString.Invariant(
-                $"probe {info.Duration.Ticks} {info.DisplayWidth}x{info.DisplayHeight} {info.Codec} {info.FramesPerSecond:G15} {info.Rotation}, thumbnail {thumbnail.Width}x{thumbnail.Height} at {thumbnail.Time.Ticks} {Hash(thumbnail)}");
+                $"probe {info.Duration.Ticks} {info.DisplayWidth}x{info.DisplayHeight} {info.Codec} {info.FramesPerSecond:G15} {info.Rotation} timecode {info.StartTimecode?.ToString() ?? "none"}, thumbnail {thumbnail.Width}x{thumbnail.Height} at {thumbnail.Time.Ticks} {Hash(thumbnail)}");
         }
         catch (Exception e)
         {
@@ -52,7 +52,7 @@ public static class ThumbnailOutput
 
     /// <summary>
     /// Writes the thumbnail's raw RGBA to <paramref name="output"/> (default options, 480 x 480 at most) and returns
-    /// "thumbnail WxH at T, probe D WxH rotation R fps F audio RATE CHANNELS" (ticks for the times): what
+    /// "thumbnail WxH at T, probe D WxH rotation R fps F audio RATE CHANNELS timecode TC" (ticks for the times): what
     /// tools/realworld.py compares with ffprobe and FFmpeg's scaler at that size.
     /// </summary>
     public static string Write(string path, string output)
@@ -61,7 +61,7 @@ public static class ThumbnailOutput
         var thumbnail = VideoThumbnail.Create(path, new ThumbnailOptions { MaxWidth = 480, MaxHeight = 480 });
         File.WriteAllBytes(output, thumbnail.Pixels);
         return FormattableString.Invariant(
-            $"thumbnail {thumbnail.Width}x{thumbnail.Height} at {thumbnail.Time.Ticks}, probe {info.Duration.Ticks} {info.Width}x{info.Height} rotation {info.Rotation} fps {info.FramesPerSecond:R} audio {info.Audio?.SampleRate ?? 0} {info.Audio?.Channels ?? 0}");
+            $"thumbnail {thumbnail.Width}x{thumbnail.Height} at {thumbnail.Time.Ticks}, probe {info.Duration.Ticks} {info.Width}x{info.Height} rotation {info.Rotation} fps {info.FramesPerSecond:R} audio {info.Audio?.SampleRate ?? 0} {info.Audio?.Channels ?? 0} timecode {info.StartTimecode?.ToString() ?? "none"}");
     }
 
     /// <summary>SHA-256 of the width, height and pixels.</summary>

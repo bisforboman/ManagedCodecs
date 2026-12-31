@@ -156,7 +156,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   `tools/g726-reference.py`, passes the Recommendation's test sequences (docs/decisions/2026-11-15-g726.md).
 - **Containers**: AVI (video, and every audio stream, `AudioTracks` and `SelectAudio`: MP3 in both its chunk layouts, AAC, integer and float PCM
   and 4-bit IMA and Microsoft ADPCM, which `PcmDecoder`, `ImaAdpcmDecoder` and `MsAdpcmDecoder` decode exactly as
-  FFmpeg, others by their format tag such as `0x0031` for GSM 6.10; docs/decisions/2026-11-08-avi-audio.md), MP4 (video and audio tracks, fragmented files too, edit lists of several edits),
+  FFmpeg, others by their format tag such as `0x0031` for GSM 6.10; docs/decisions/2026-11-08-avi-audio.md), MP4 (video and audio tracks, fragmented files too, edit lists of several edits, the start timecode),
   Matroska and WebM (video and audio tracks, every kind of lacing, BlockGroups, live files of unknown size, header
   stripping and zlib, the display rotation, DiscardPadding; VP9, AV1 and other codecs this library doesn't decode
   by their Codec IDs; MP3 and Opus as `CodecIds.Mp3` and `CodecIds.Opus` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
@@ -467,8 +467,8 @@ checks the lists after each. MXF (#469): 30 minutes of `file` seeded with the MX
 
 `ManagedCodecs.Thumbnails`'s `VideoProbe.Read(stream)` gives an MP4, Matroska, AVI or MXF file's facts without decoding a frame:
 `Duration` as ffprobe's `format=duration`, the coded and the displayed size (stretched by the pixels' aspect ratio,
-wider above 1 and taller below, then turned by the rotation), codec, frame rate, rotation and the audio's codec, rate
-and channels. Each is checked against ffprobe on every sample (VideoProbeTests). The stream must be seekable (an MP4
+wider above 1 and taller below, then turned by the rotation), codec, frame rate, rotation, the audio's codec, rate
+and channels, and the `StartTimecode` of an MP4, QuickTime or MXF file. Each is checked against ffprobe on every sample (VideoProbeTests). The stream must be seekable (an MP4
 file's index can follow its data): buffer an upload first. A codec this library does not decode throws
 `NotSupportedException`, a file without video `InvalidDataException`. The duration comes from the streams' `Duration` (`VideoStreamInfo`, `AudioStreamInfo`), which the
 demuxers give as FFmpeg's stream duration: MP4's edits' length, capped at the samples they take, else the track's,

@@ -110,6 +110,8 @@ public sealed class Mp4Demuxer : IDemuxer
             var movieMatrix = Matrix.Identity;
             Track? video = null;
             var audios = new List<Track>();
+            var timecodes = new List<Track>();
+            uint videoTimecode = 0;
             int trackIndex = 0;
             int priming = 0;
             ReadOnlySpan<byte> mvex = default;
@@ -128,10 +130,19 @@ public sealed class Mp4Demuxer : IDemuxer
                     if (video is null && handler == Box.Vide)
                     {
                         video = new Track(payload, isAudio: false) { StreamIndex = trackIndex };
+                        if (FindChild(payload, Box.Tref, out var tref) && FindChild(tref, Box.Tmcd, out var timecodeIds) && timecodeIds.Length >= 4)
+                        {
+                            videoTimecode = ReadUInt32(timecodeIds, 0);
+                        }
                     }
                     else if (handler == Box.Soun)
                     {
                         audios.Add(new Track(payload, isAudio: true) { StreamIndex = trackIndex });
+                    }
+                    else if (handler == Box.Tmcd)
+                    {
+                        var trak = payload.ToArray();
+                        TryTimecode(() => timecodes.Add(new Track(trak, isAudio: false, isTimecode: true)));
                     }
 
                     trackIndex++;
@@ -153,10 +164,28 @@ public sealed class Mp4Demuxer : IDemuxer
 
             if (hasFragments)
             {
-                Track?[] fragmentTracks = [video, .. audios];
+                Track?[] fragmentTracks = [video, .. audios, .. timecodes];
                 ReadTrackExtends(mvex, fragmentTracks);
                 ReadFragments(stream, fragmentTracks);
             }
+
+            var timecodeTimes = new List<(Rational, long, long)>();
+            Timecode? startTimecode = null;
+            foreach (var timecode in timecodes.OrderBy(t => t.TrackId != videoTimecode))
+            {
+                TryTimecode(() =>
+                {
+                    var samples = timecode.BuildSamples(movieTimescale);
+                    if (samples.Count > 0)
+                    {
+                        timecodeTimes.Add((new Rational(1, checked((int)timecode.Timescale)), samples.Pts(0), timecode.StreamDuration(movieTimescale, samples)));
+                        startTimecode ??= TimecodeOf(stream, timecode, samples);
+                    }
+                });
+            }
+
+            TimecodeTracks = timecodeTimes;
+            StartTimecode = startTimecode;
 
             // A track not asked for is still read as far as its fragments go (where a later fragment's data starts can
             // depend on its), but builds no sample table.
@@ -387,6 +416,21 @@ public sealed class Mp4Demuxer : IDemuxer
     internal bool VideoHasEditList { get; }
 
     /// <summary>
+    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag gives it: the first sample of the QuickTime
+    /// timecode track ('tmcd') the video refers to, or else of the file's first one. The track can start before the picture (an XDCAM
+    /// recording's, by two frames), and this is the track's start. Null without such a track, and where it gives no usable timecode: no
+    /// frame rate, drop frame at a rate that has none, or a frame number before midnight.
+    /// </summary>
+    public Timecode? StartTimecode { get; }
+
+    /// <summary>
+    /// When QuickTime's timecode tracks ('tmcd') start and how long they last, in their own time base. They have no packets here, but
+    /// FFmpeg counts them among the file's streams, so the file can start or end with one. Without the tracks that have no
+    /// sample, or are malformed: nothing else needs them.
+    /// </summary>
+    internal IReadOnlyList<(Rational TimeBase, long Start, long Duration)> TimecodeTracks { get; } = [];
+
+    /// <summary>
     /// The packets <see cref="ReadPackets"/> gives, in its order and with its values, without their data: from the sample
     /// tables alone, with no read of the file and nothing allocated a packet.
     /// </summary>
@@ -611,9 +655,65 @@ public sealed class Mp4Demuxer : IDemuxer
                     throw new NotSupportedException("A track fragment without a base offset follows one of a track that is not read.");
                 }
 
-                dataEnd = track.AddFragment(traf, offset, dataEnd);
+                if (!track.IsTimecode)
+                {
+                    dataEnd = track.AddFragment(traf, offset, dataEnd);
+                    continue;
+                }
+
+                var fragment = traf.ToArray();
+                long start = dataEnd;
+                skipped |= !TryTimecode(() => dataEnd = track.AddFragment(fragment, offset, start));
             }
         }
+    }
+
+    // Runs `read` on a timecode track: false where the track is malformed, which nothing but its own properties needs.
+    private static bool TryTimecode(Action read)
+    {
+        try
+        {
+            read();
+            return true;
+        }
+        catch (Exception e)
+        {
+            // No filter: ExceptionFilterTests says why.
+            if (e is not (InvalidDataException or NotSupportedException or OverflowException or EndOfStreamException))
+            {
+                throw;
+            }
+
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// The timecode a 'tmcd' track starts with: its first sample, a frame number, in the format its sample description
+    /// gives (QuickTime File Format, "Timecode Sample Description"). Null for what <see cref="StartTimecode"/> says.
+    /// </summary>
+    private static Timecode? TimecodeOf(Stream stream, Track track, SampleTable samples)
+    {
+        // reserved (6), data reference index (2), reserved (4), flags, timescale, frame duration (4 each), frames a second (1).
+        const uint DropFrame = 1;
+        var format = track.TimecodeFormat.Span;
+        if (format.Length < 25 || samples.Sizes[0] < 4)
+        {
+            return null;
+        }
+
+        bool dropFrame = (ReadUInt32(format, 12) & DropFrame) != 0;
+        int timecodeBase = format[24];
+        if (ReadUInt32(format, 16) == 0 || ReadUInt32(format, 20) == 0 || timecodeBase == 0 || (dropFrame && timecodeBase % 30 != 0))
+        {
+            return null;
+        }
+
+        var sample = new byte[4];
+        stream.Position = samples.Offsets[0];
+        stream.ReadExactly(sample);
+        int frame = BinaryPrimitives.ReadInt32BigEndian(sample);
+        return frame < 0 ? null : new Timecode(frame, timecodeBase, dropFrame);
     }
 
     /// <summary>The track's handler_type ('vide', 'soun', ...), or 0 when it has none.</summary>
@@ -828,9 +928,13 @@ public sealed class Mp4Demuxer : IDemuxer
         // 'trex' defaults for the fragments: sample duration, size and flags.
         private (uint Duration, uint Size, uint Flags) _fragmentDefaults;
 
-        public Track(ReadOnlySpan<byte> trak, bool isAudio)
+        /// <param name="trak">The box's payload.</param>
+        /// <param name="isAudio">Whether its sample entry is a sound one.</param>
+        /// <param name="isTimecode">Whether its sample entry is a timecode's, kept as it is in <see cref="TimecodeFormat"/>.</param>
+        public Track(ReadOnlySpan<byte> trak, bool isAudio, bool isTimecode = false)
         {
             _isAudio = isAudio;
+            IsTimecode = isTimecode;
             if (FindChild(trak, Box.Tkhd, out var tkhd))
             {
                 TrackId = ReadUInt32(tkhd, tkhd.Length > 0 && tkhd[0] == 1 ? 20 : 12);
@@ -893,6 +997,11 @@ public sealed class Mp4Demuxer : IDemuxer
         }
 
         public int StreamIndex { get; init; }
+
+        public bool IsTimecode { get; }
+
+        /// <summary>A timecode track's 'tmcd' sample entry; empty for any other.</summary>
+        public ReadOnlyMemory<byte> TimecodeFormat { get; private set; } = ReadOnlyMemory<byte>.Empty;
 
         /// <summary>track_ID from 'tkhd', which 'trex' and 'tfhd' refer to.</summary>
         public uint TrackId { get; }
@@ -1613,6 +1722,12 @@ public sealed class Mp4Demuxer : IDemuxer
             }
 
             Codec = Box.Name(format);
+            if (IsTimecode)
+            {
+                TimecodeFormat = format == Box.Tmcd ? entry.ToArray() : ReadOnlyMemory<byte>.Empty;
+                return;
+            }
+
             if (_isAudio)
             {
                 ParseAudioSampleEntry(format, entry);
@@ -1971,6 +2086,8 @@ public sealed class Mp4Demuxer : IDemuxer
         public const uint Stps = 0x73747073;
         public const uint Vide = 0x76696465;
         public const uint Soun = 0x736F756E;
+        public const uint Tmcd = 0x746D6364;
+        public const uint Tref = 0x74726566;
         public const uint Mp4a = 0x6D703461;
         public const uint DotMp3 = 0x2E6D7033;
         public const uint MsU = 0x6D730055;

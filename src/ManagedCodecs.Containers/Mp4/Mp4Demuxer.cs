@@ -165,6 +165,7 @@ public sealed class Mp4Demuxer : IDemuxer
             {
                 var samples = video.BuildSamples(movieTimescale);
                 _video = samples;
+                VideoHasEditList = video.HasEditList;
 
                 long totalDuration = 0;
                 foreach (int duration in samples.Durations)
@@ -381,6 +382,9 @@ public sealed class Mp4Demuxer : IDemuxer
             _audioStarts[i] = _audioTables[i].KeyframeAtOrBefore(Timestamps.Rescale(pts, timeBase, _audioStreams[i].TimeBase));
         }
     }
+
+    /// <summary>Whether the video track has an edit list, which then says where the stream starts.</summary>
+    internal bool VideoHasEditList { get; }
 
     /// <summary>
     /// The packets <see cref="ReadPackets"/> gives, in its order and with its values, without their data: from the sample

@@ -76,4 +76,4 @@ thread. Decoding whole pictures at once, as H.264's threads do, would add delay 
 
 ## Left
 
-- Files from real broadcast equipment: none was at hand.
+- Field pictures from a real encoder. Files from cameras and a broadcast server matched afterwards (docs/conformance.md, MPEG-2).

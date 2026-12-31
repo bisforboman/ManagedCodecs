@@ -51,8 +51,8 @@ public class MxfConformanceTests
         var own = Parse(TestSamples.ReferenceOf(sampleName, ".packets.nofillin.csv")).Where(p => streams.Contains(p.StreamIndex)).ToList();
 
         // Where libavformat fills in MPEG-2 times with B pictures it can't place (an I or P picture's pts unknown: a file
-        // cut before its index, mxf-mpeg2-b-cut), its decode times are the edit units; without B pictures its parser
-        // delays them a frame.
+        // cut before its index, mxf-mpeg2-b-cut), it takes a B picture's decode time, a frame late, for its presentation
+        // time; without B pictures its parser delays the decode times a frame.
         bool unplaced = expected.Any(e => e.StreamIndex == mxf.Video?.StreamIndex && e.Pts is null && e.Dts is not null);
         var packets = mxf.ReadPackets().ToList();
 
@@ -67,7 +67,9 @@ public class MxfConformanceTests
 
             // Without an index table it reads (mxf-h264-pipe-norip: the footer's, which it doesn't reach), FFmpeg gives
             // video no times at all; ours come from the edit units, the index's found by walking to the footer.
-            Assert.True((e.Pts ?? p.Pts) == p.Pts, $"{at}: pts {p.Pts}, FFmpeg's {e.Pts}");
+            // The unplaced pictures' times are the whole file's (GivesACutFilesMpeg2PicturesTheWholeFilesTimes).
+            bool guessed = unplaced && p.StreamIndex == mxf.Video?.StreamIndex;
+            Assert.True(guessed || (e.Pts ?? p.Pts) == p.Pts, $"{at}: pts {p.Pts}, FFmpeg's {e.Pts}");
             Assert.True(e.Size == p.Data.Length, $"{at}: size {p.Data.Length}, FFmpeg's {e.Size}");
             Assert.True(e.Md5 == FrameMd5.Hash(p.Data.Span), $"{at}: other data than FFmpeg's");
 
@@ -78,10 +80,9 @@ public class MxfConformanceTests
 
             // FFmpeg's demuxer's own decode times; where it gives none (audio; DNxHR's and D-10's constant-size index,
             // which has no entries; a file cut before its index) the times libavformat fills in, which count edit units
-            // too, MPEG-2's a frame early (its parser's reorder delay, as mxf-mpeg2's own times show: D-10's start at -1)
-            // unless it found B pictures it couldn't place (above).
-            long? filled = own[i].Dts is null && e.Dts is { } d && p.StreamIndex == mxf.Video?.StreamIndex && mxf.Video.Codec == CodecIds.Mpeg2 && !unplaced ? d + 1 : e.Dts;
-            Assert.True((own[i].Dts ?? filled ?? p.Dts) == p.Dts, $"{at}: dts {p.Dts}, FFmpeg's demuxer's {own[i].Dts}, filled in {e.Dts}");
+            // too, MPEG-2's a frame early (its parser's reorder delay, as mxf-mpeg2's own times show: D-10's start at -1).
+            long? filled = own[i].Dts is null && e.Dts is { } d && p.StreamIndex == mxf.Video?.StreamIndex && mxf.Video.Codec == CodecIds.Mpeg2 ? d + 1 : e.Dts;
+            Assert.True(guessed || (own[i].Dts ?? filled ?? p.Dts) == p.Dts, $"{at}: dts {p.Dts}, FFmpeg's demuxer's {own[i].Dts}, filled in {e.Dts}");
 
             long sequence = sequences.GetValueOrDefault(p.StreamIndex);
             Assert.Equal(sequence, p.Sequence);
@@ -115,6 +116,35 @@ public class MxfConformanceTests
         return json.RootElement.GetProperty("streams").EnumerateArray().ToDictionary(
             s => s.GetProperty("index").GetInt32(),
             s => s.TryGetProperty("duration_ts", out var d) ? d.GetInt64() : (long?)null);
+    }
+
+    /// <summary>
+    /// A file cut before its footer's index has no temporal offsets: its MPEG-2 pictures' times, taken from their types,
+    /// are those the index gives in the whole file, which FFmpeg reads too (mxf-mpeg2-b.packets.csv). A recording that is
+    /// still being written gets them as it grows, but for its last I or P picture, whose time the next one gives.
+    /// </summary>
+    [Fact]
+    public void GivesACutFilesMpeg2PicturesTheWholeFilesTimes()
+    {
+        var whole = Parse(TestSamples.ReferenceOf("mxf-mpeg2-b.mxf", ".packets.csv")).Where(p => p.StreamIndex == 0).ToList();
+        using var cut = MxfDemuxer.Open(TestSamples.PathOf("mxf-mpeg2-b-cut.mxf"));
+        var packets = cut.ReadPacketInfo().Where(p => p.StreamIndex == cut.Video!.StreamIndex).ToList();
+        Assert.Equal(20, packets.Count);
+        Assert.Contains(packets, p => p.Pts > p.Dts + 1);
+
+        // The last packets follow the last I or P picture, which the cut leaves without the next.
+        int last = packets.FindLastIndex(p => p.Pts > p.Dts + 1);
+        Assert.Equal(whole.Take(last).Select(p => (p.Dts, p.Pts)), packets.Take(last).Select(p => ((long?)p.Dts, (long?)p.Pts)));
+
+        var decoder = new ManagedCodecs.Mpeg2.Mpeg2Decoder(cut.Video!);
+        var times = new List<long>();
+        foreach (var packet in cut.ReadPackets().Where(p => p.StreamIndex == cut.Video!.StreamIndex).Take(19))
+        {
+            times.AddRange(decoder.Decode(packet).Select(f => f.Pts));
+        }
+
+        times.AddRange(decoder.Flush().Select(f => f.Pts));
+        Assert.Equal(Enumerable.Range(0, 19).Select(t => (long)t), times);
     }
 
     /// <summary>

@@ -85,13 +85,15 @@ The repository's CLAUDE.md (process, core idea, cross-cutting gotchas) applies t
   FFmpeg reads for a label or a level its muxer never writes, patch the value's bytes in a sample and run ffprobe
   (the expectations of `MxfHeaderTests` were made that way); the SMPTE registers (registry.smpte-ra.org, Labels.xml
   and Elements.xml) answer from the cloud sandbox.
+- Where a stream starts (ffprobe's start_time, which `-ss` counts from): B pictures shown before the first keyframe count only
+  in an MP4 with an edit list, not in Matroska or an MP4 without one (`VideoProbe.Timing`; found by renaming a camera MOV's 'edts').
 - MXF reordering: FFmpeg's `-f mxf` muxer writes temporal offsets only for MPEG-2 (`-bf 2`: the picture's delta
   entry, the second after the system item's, has PosTableIndex -1), never for H.264. The offsets lead from display
   order to stored order (the picture shown n-th is stored at n + offset), and FFmpeg's demuxer's decode times then
   start at minus the largest offset. An open GOP's I picture has no random access flag in the index, though
   libavformat's parser marks it a keyframe; `MxfDemuxer` does too, for MPEG-2, by the entry's prediction flags.
-- MXF from other writers: none can be downloaded in the cloud sandbox (archive.org's data hosts are refused), so they
-  are checked in CI only: `tools/realworld.py`'s PACKET_FILES, `mcdec --packets` against `ffprobe -fflags
+- MXF from other writers: the cloud sandbox downloads them only once its settings allow archive.org's data hosts (the item's
+  metadata names them); else they are checked in CI only: `tools/realworld.py`'s PACKET_FILES, `mcdec --packets` against `ffprobe -fflags
   +nofillin+noparse`. Run `realworld.yml` on the branch (workflow_dispatch) and read the job's log; a difference in
   times prints both sides' around the packet. `tools/realworld.py --packets <file>` runs the comparison on a local
   file (every samples/mxf-*.mxf passes it). What the first files showed is in

@@ -118,16 +118,30 @@ public static class VideoProbe
                 _ => [],
             };
 
+            // Pictures shown before the keyframe they follow don't start the stream, as ffprobe's start_time has it: a
+            // recording that starts in an open group of pictures (HDV's). An MP4 edit list's start counts them, and AVI's and
+            // MXF's streams start at 0.
+            bool keyframeStarts = demuxer is MatroskaDemuxer or Mp4Demuxer { VideoHasEditList: false };
+            long keyframe = long.MinValue;
+
             // SkipSamples counts decoded samples; the packets' times are in the stream's time base.
             foreach (var packet in packets)
             {
+                bool isVideo = packet.StreamIndex == demuxer.Video?.StreamIndex;
+                if (isVideo && packet.IsKeyframe)
+                {
+                    keyframe = packet.Pts;
+                }
+
+                bool leading = keyframeStarts && isVideo && packet.Pts < keyframe;
                 if (!packet.Discard && streams.TryGetValue(packet.StreamIndex, out var s))
                 {
                     int sampleRate = sampleRates.GetValueOrDefault(packet.StreamIndex);
                     long skip = packet.SkipSamples > 0 && sampleRate > 0 && s.TimeBase.Numerator > 0
                         ? packet.SkipSamples * (long)s.TimeBase.Denominator / ((long)sampleRate * s.TimeBase.Numerator)
                         : 0;
-                    streams[packet.StreamIndex] = s with { Start = Math.Min(s.Start, packet.Pts + skip), End = Math.Max(s.End, packet.Pts + packet.Duration) };
+                    long first = leading ? s.Start : Math.Min(s.Start, packet.Pts + skip);
+                    streams[packet.StreamIndex] = s with { Start = first, End = Math.Max(s.End, packet.Pts + packet.Duration) };
                 }
             }
         }

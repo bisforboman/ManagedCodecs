@@ -33,6 +33,8 @@ jobs:
           - spinning_skull_mjpeg.avi
           - canon_mvi_5143_mjpeg.avi
           - nikon_dscn0520_mjpeg.mov
+          - canon_hv30_hdv_1080p.mov
+          - copying_is_not_theft_hdv_720p.mov
           # MXF from writers other than FFmpeg, packet by packet against ffprobe (realworld.py's PACKET_FILES, #469).
           - hamburger_16bit_mono.mxf
           - hamburger_24bit_5.1.mxf

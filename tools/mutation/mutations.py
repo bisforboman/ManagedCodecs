@@ -652,6 +652,16 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.Thumbnails/VideoProbe.cs",
          find="MxfDemuxer mxf => mxf.StartTimecode", replace="MxfDemuxer => null",
          tests="FullyQualifiedName~VideoProbeTests"),
+    # Matroska's tag of the video track before the file's, and none of another track; a code drop frame drops is no timecode.
+    dict(file="src/ManagedCodecs.Containers/Matroska/MatroskaDemuxer.cs",
+         find=".Concat(walk.Timecodes.Where(t => t.TrackUid == 0))", replace=".Concat(walk.Timecodes)",
+         tests="FullyQualifiedName~MatroskaDemuxerTests"),
+    dict(file="src/ManagedCodecs.Containers/Matroska/MatroskaDemuxer.cs",
+         find="walk.Timecodes.Where(t => t.TrackUid == video.Uid && t.TrackUid != 0).Concat(", replace="Enumerable.Empty<(ulong TrackUid, string Text)>().Concat(",
+         tests="FullyQualifiedName~MatroskaDemuxerTests"),
+    dict(file="src/ManagedCodecs.Containers/TimecodeText.cs",
+         find=" || (minutes % 10 != 0 && seconds == 0 && frames < drop)", replace="",
+         tests="FullyQualifiedName~TimecodeTextTests"),
     # Of several, the video's own gives the start timecode; not one without a rate, or with drop frame at a rate that has none.
     dict(file="src/ManagedCodecs.Containers/Mp4/Mp4Demuxer.cs",
          find="timecodes.OrderBy(t => t.TrackId != videoTimecode)", replace="timecodes",

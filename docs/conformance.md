@@ -835,7 +835,7 @@ Decoding straight into the output frame: opt-in, `MjpegDecoder.ZeroCopy` (6% few
 
 `VideoProbe` (ManagedCodecs.Thumbnails) is checked against ffprobe on every MP4, MOV, Matroska, AVI and MXF sample with H.264, MPEG-2, MJPEG or
 RDD 36 video (make-samples.sh's name.probe.json): `format=duration` within 1.5 µs, width and height, sample aspect ratio,
-rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average), the audio stream's rate and channels, and the start timecode (MP4's, QuickTime's and MXF's). The duration is the streams' container
+rotation, average frame rate (`r_frame_rate` for RDD 36 in MXF, where ffprobe gives no average), the audio stream's rate and channels, and the start timecode. The duration is the streams' container
 durations as FFmpeg reads them: MP4's edits' length, but no longer than the samples they take (JM's field-picture
 files edit to the last field's pts, their samples lasting half a frame), else the shorter of 'mdhd''s and the samples'
 (mp4-mdhd-duration: no edit list, the video's 'mdhd' shorter, the audio's longer), or the longer in a fragmented file
@@ -973,6 +973,12 @@ mpeg2-mp4-timecode and, drop-frame and in a fragment, mpeg2-mp4-timecode-fragmen
 no timecode without a base, a timescale or a frame duration, nor with drop frame at a base that isn't a multiple of 30; the base, not the frame
 duration, counts the frames; an edit list doesn't move it. It differs from ffprobe where the file gives nothing a `Timecode` can say, and is null:
 a negative frame number (ffprobe: -00:00:01:00) and a sample past the end of the file (ffprobe: 00:00:00:00).
+
+Matroska's and AVI's start timecodes are text, a TIMECODE tag (mkv-timecode the file's, mkv-timecode-track the video track's, which comes first)
+and the INFO list's 'ISMP' (avi-timecode). ffprobe prints the text as it is; `MatroskaDemuxer.StartTimecode` and `AviDemuxer.StartTimecode`
+make a frame number of it at the video's rate, rounded, so text that is no timecode there gives null: another format, a frame past the
+rate, a code that drop frame drops, or drop frame at a rate that has none. Drop frame written with '.' prints with ';'
+(`TimecodeTextTests`).
 
 ## AVI audio
 

@@ -230,7 +230,9 @@ public class VideoProbeTests
     }
 
     private static string? Timecode(JsonElement tagged) =>
-        tagged.TryGetProperty("tags", out var tags) && tags.TryGetProperty("timecode", out var timecode) ? timecode.GetString() : null;
+        tagged.TryGetProperty("tags", out var tags) // "TIMECODE" in Matroska
+            ? tags.EnumerateObject().Where(t => t.Name.Equals("timecode", StringComparison.OrdinalIgnoreCase)).Select(t => t.Value.GetString()).FirstOrDefault()
+            : null;
 
     private static Rational Ratio(JsonElement stream, string property)
     {

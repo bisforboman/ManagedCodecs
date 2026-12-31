@@ -78,6 +78,7 @@ public sealed class AviDemuxer : IDemuxer
             long riffEnd = Math.Min(8 + (long)riffSize, _stream.Length);
             HeaderInfo? header = null;
             (long Start, long End)? index = null;
+            var timecodes = new List<string>();
 
             long pos = 12;
             while (pos + 8 <= riffEnd)
@@ -98,6 +99,10 @@ public sealed class AviDemuxer : IDemuxer
                     {
                         _moviStart = dataStart + 4;
                         _moviEnd = dataEnd;
+                    }
+                    else if (type == "INFO")
+                    {
+                        ReadTimecodes(dataStart + 4, dataEnd, timecodes);
                     }
                 }
                 else if (id == "idx1" && index is null)
@@ -138,6 +143,7 @@ public sealed class AviDemuxer : IDemuxer
                 Duration = header.Length,
                 HasDecodingTimesOnly = true,
             };
+            StartTimecode = TimecodeText.First(timecodes, fps);
             _tracks = [.. header.AudioStreams.Select(AudioOf).OfType<AudioTrack>()];
             AudioTracks = [.. _tracks.Select(t => t.Info)];
 
@@ -158,6 +164,13 @@ public sealed class AviDemuxer : IDemuxer
 
     /// <summary>The first video stream (an AVI file without one is refused).</summary>
     public VideoStreamInfo Video { get; }
+
+    /// <summary>
+    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag gives it: the INFO list's 'ISMP' chunk. It is text, which
+    /// doesn't say what it counts in: <see cref="Timecode.Base"/> is the video's frame rate, rounded. Null without one, and where its
+    /// text is no timecode at that rate.
+    /// </summary>
+    public Timecode? StartTimecode { get; }
 
     /// <summary>
     /// The audio stream <see cref="ReadPackets"/> gives: the first of those chosen with <see cref="SelectAudio"/>, and
@@ -745,6 +758,24 @@ public sealed class AviDemuxer : IDemuxer
 
     private static (string Id, uint Size) ParseChunkHeader(ReadOnlySpan<byte> header) =>
         (Encoding.ASCII.GetString(header[..4]), BinaryPrimitives.ReadUInt32LittleEndian(header[4..]));
+
+    // The INFO list's 'ISMP' (SMPTE timecode) chunks: text, zero-terminated.
+    private void ReadTimecodes(long pos, long end, List<string> timecodes)
+    {
+        while (pos + 8 <= end)
+        {
+            _stream.Position = pos;
+            var (id, size) = ReadChunkHeader(_stream);
+            if (id == "ISMP" && size <= 64 && pos + 8 + size <= end)
+            {
+                var text = new byte[size];
+                _stream.ReadExactly(text);
+                timecodes.Add(Encoding.ASCII.GetString(text).TrimEnd('\0'));
+            }
+
+            pos = NextChunk(pos, size);
+        }
+    }
 
     private static string ReadFourCC(Stream stream)
     {

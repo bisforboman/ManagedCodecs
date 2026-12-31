@@ -16,6 +16,7 @@ internal static class Ebml
     public const uint Tracks = 0x1654AE6B;
     public const uint TrackEntry = 0xAE;
     public const uint TrackNumber = 0xD7;
+    public const uint TrackUid = 0x73C5;
     public const uint TrackType = 0x83;
     public const uint CodecId = 0x86;
     public const uint FlagDefault = 0x88;
@@ -64,6 +65,12 @@ internal static class Ebml
     public const uint Cues = 0x1C53BB6B;
     public const uint Chapters = 0x1043A770;
     public const uint Tags = 0x1254C367;
+    public const uint Tag = 0x7373;
+    public const uint Targets = 0x63C0;
+    public const uint TagTrackUid = 0x63C5;
+    public const uint SimpleTag = 0x67C8;
+    public const uint TagName = 0x45A3;
+    public const uint TagString = 0x4487;
     public const uint Attachments = 0x1941A469;
 
     /// <summary>

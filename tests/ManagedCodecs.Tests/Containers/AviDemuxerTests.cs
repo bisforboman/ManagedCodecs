@@ -263,6 +263,23 @@ public class AviDemuxerTests
         Assert.Equal(new Rational(0, 1), none.Video!.SampleAspectRatio);
     }
 
+    /// <summary>The INFO list's 'ISMP', after other entries, padded or not; no other list's, and nothing that is no timecode.</summary>
+    [Theory]
+    [InlineData("INFO", "ISMP", "01:00:00:00\0", true)]
+    [InlineData("INFO", "ISMP", "01:00:00:00", true)]
+    [InlineData("INFO", "ISMP", "01:00:00:00 \0", true)]
+    [InlineData("INFO", "ISMP", "", false)]
+    [InlineData("INFO", "ISMP", "tape 7\0", false)]
+    [InlineData("INFO", "INAM", "01:00:00:00\0", false)]
+    [InlineData("INFX", "ISMP", "01:00:00:00\0", false)]
+    public void ReadsTheTimecode(string list, string id, string text, bool expected)
+    {
+        byte[] file = [.. TinyAvi(), .. List(list, Chunk("ISFT", [65, 66, 0]), Chunk(id, System.Text.Encoding.ASCII.GetBytes(text)))];
+        BitConverter.TryWriteBytes(file.AsSpan(4), file.Length - 8);
+        using var demuxer = new AviDemuxer(new MemoryStream(file));
+        Assert.Equal(expected ? "01:00:00:00" : null, demuxer.StartTimecode?.ToString());
+    }
+
     private static byte[] TinyAvi(bool dropFrame = false, byte[]? vprp = null, string fourCC = "MJPG", int audioSampleSize = 0, int[]? audioChunks = null)
     {
         var avih = new byte[56];

@@ -224,10 +224,10 @@ def compare_thumbnail(path, work):
         problems.append(f"{fps} frames a second against ffprobe's average {video['avg_frame_rate']}")
     if audio and (rate, channels) != (int(audio["sample_rate"]), audio["channels"]):
         problems.append(f"audio {rate} Hz {channels} channels against ffprobe's {audio['sample_rate']} {audio['channels']}")
-    if any(name in probe["format"]["format_name"] for name in ("mov", "mxf")):  # Matroska's and AVI's aren't read
-        theirs = video.get("tags", {}).get("timecode") or probe["format"].get("tags", {}).get("timecode", "none")
-        if timecode != theirs:
-            problems.append(f"timecode {timecode} against ffprobe's {theirs}")
+    tags = {name.lower(): value for part in (probe["format"], video) for name, value in part.get("tags", {}).items()}  # the video's last: it wins
+    theirs = tags.get("timecode", "none")
+    if timecode != theirs:
+        problems.append(f"timecode {timecode} against ffprobe's {theirs}")
     if problems:
         return "probe: " + "; ".join(problems), False
 
@@ -250,7 +250,7 @@ def compare_thumbnail(path, work):
 
 
 def ffprobe(path):
-    entries = ("format=duration,start_time,format_name:stream=codec_type,width,height,avg_frame_rate,sample_rate,channels"
+    entries = ("format=duration,start_time:stream=codec_type,width,height,avg_frame_rate,sample_rate,channels"
                ":stream_side_data=rotation:stream_tags=timecode:format_tags=timecode")
     result = subprocess.run(["ffprobe", "-v", "error", "-of", "json", "-show_entries", entries, path],
                             capture_output=True, check=False)

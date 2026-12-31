@@ -323,6 +323,49 @@ public class MatroskaDemuxerTests
         Assert.IsType<MatroskaDemuxer>(demuxer);
     }
 
+    /// <summary>
+    /// The video track's TIMECODE tag before the file's, wherever they are; not another track's, nor text that is no timecode, as
+    /// ffprobe tells them apart (it gives the text as it is).
+    /// </summary>
+    [Theory]
+    [InlineData("TIMECODE", 0, "01:00:00:00", null, "01:00:00:00")]
+    [InlineData("timecode", 0, "01:00:00:00", null, "01:00:00:00")]
+    [InlineData("TIMECODE", 0, "01:00:00:00", "02:00:00:00", "02:00:00:00")]
+    [InlineData("TIMECODE", 0, "01:00:00:00", "garbage", "01:00:00:00")]
+    [InlineData("TIMECODE", 99, "01:00:00:00", null, null)]
+    [InlineData("TITLE", 0, "01:00:00:00", null, null)]
+    public void ReadsTheTimecodeTag(string name, long trackUid, string text, string? ofTheVideo, string? expected)
+    {
+        byte[] tags = Element(0x1254C367, [Tag(trackUid, name, text), .. ofTheVideo is null ? Array.Empty<byte[]>() : [Tag(77, "TIMECODE", ofTheVideo)]]);
+        byte[] tracks = Tracks(Video(1, "V_MJPEG", [], defaultDuration: 40_000_000, extra: UInt(0x73C5, 77)));
+        byte[] cluster = Cluster(0, SimpleBlock(1, 0, true, [1]));
+        foreach (byte[] segment in new byte[][] { [.. tracks, .. cluster, .. tags], [.. tags, .. tracks, .. cluster] })
+        {
+            using var demuxer = new MatroskaDemuxer(new MemoryStream(File(segment)));
+            Assert.Equal(expected, demuxer.StartTimecode?.ToString());
+        }
+    }
+
+    /// <summary>Tags broken inside, or cut off by the end of the file, leave the file readable.</summary>
+    [Fact]
+    public void MalformedTagsAreLeftOut()
+    {
+        byte[] tracks = Tracks(Video(1, "V_MJPEG", [], defaultDuration: 40_000_000));
+        byte[] cluster = Cluster(0, SimpleBlock(1, 0, true, [1]));
+        byte[] tags = Element(0x1254C367, Tag(0, "TIMECODE", "01:00:00:00"));
+        byte[] broken = Element(0x1254C367, [0x73, 0x73, 0x8F, 0x00]); // a Tag of 15 bytes in 1
+        byte[] whole = File([.. tracks, .. cluster, .. tags]);
+        foreach (byte[] file in new[] { File([.. tracks, .. cluster, .. broken]), whole[..^3] })
+        {
+            using var demuxer = new MatroskaDemuxer(new MemoryStream(file));
+            Assert.Null(demuxer.StartTimecode);
+            Assert.Single(demuxer.ReadPackets());
+        }
+    }
+
+    private static byte[] Tag(long trackUid, string name, string text) =>
+        Element(0x7373, Element(0x63C0, trackUid == 0 ? [] : UInt(0x63C5, trackUid)), Element(0x67C8, Text(0x45A3, name), Text(0x4487, text)));
+
     private static byte[] File(byte[] segment, bool unknownSize = false) =>
         [.. Element(0x1A45DFA3, Text(0x4282, "matroska")), .. unknownSize ? [0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, .. segment] : Element(0x18538067, segment)];
 

@@ -17,7 +17,9 @@ run time.
 
 - Containers: `Mp4Demuxer.StartTimecode`, the start timecode of an MP4 or QuickTime file's timecode track, as `MxfDemuxer.StartTimecode`
   gives an MXF file's (ffprobe's `timecode` tag); null without one.
-- Thumbnails: `VideoInfo.StartTimecode`, that timecode in `VideoProbe`'s facts, for MP4, QuickTime and MXF files.
+- Containers: `MatroskaDemuxer.StartTimecode` (the TIMECODE tag, the video track's or the file's) and `AviDemuxer.StartTimecode` (the
+  INFO list's `ISMP`), both text in the file, counted at the video's frame rate.
+- Thumbnails: `VideoInfo.StartTimecode`, that timecode in `VideoProbe`'s facts, for MP4, QuickTime, MXF, Matroska and AVI files.
 
 ### Fixed
 

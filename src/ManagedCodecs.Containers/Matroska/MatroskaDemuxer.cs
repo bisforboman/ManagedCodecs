@@ -122,6 +122,10 @@ public sealed class MatroskaDemuxer : IDemuxer
                     Rotation = video.Rotation,
                     Duration = duration,
                 };
+
+                // The video track's own tag before the file's.
+                StartTimecode = TimecodeText.First(
+                    walk.Timecodes.Where(t => t.TrackUid == video.Uid && t.TrackUid != 0).Concat(walk.Timecodes.Where(t => t.TrackUid == 0)).Select(t => t.Text), fps);
             }
 
             _audioStreams = new AudioStreamInfo[walk.AudioTracks.Count];
@@ -162,6 +166,13 @@ public sealed class MatroskaDemuxer : IDemuxer
     /// tracks none), 0 without one.
     /// </remarks>
     public VideoStreamInfo? Video { get; }
+
+    /// <summary>
+    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag gives it: a TIMECODE tag of the video track, or else of the
+    /// file. The tag is text, which doesn't say what it counts in: <see cref="Timecode.Base"/> is the video's frame rate, rounded. Null
+    /// without a video track or such a tag, and where its text is no timecode at that rate.
+    /// </summary>
+    public Timecode? StartTimecode { get; }
 
     /// <inheritdoc/>
     /// <remarks>
@@ -436,6 +447,8 @@ public sealed class MatroskaDemuxer : IDemuxer
     {
         public ulong Number { get; set; }
 
+        public ulong Uid { get; set; }
+
         public int StreamIndex { get; set; }
 
         public ulong Type { get; set; }
@@ -533,6 +546,9 @@ public sealed class MatroskaDemuxer : IDemuxer
         /// <summary>The Segment's Duration, in TimestampScale ticks; NaN without one.</summary>
         public double Duration { get; private set; } = double.NaN;
 
+        /// <summary>The TIMECODE tags, each with the track it is of (0: the file).</summary>
+        public List<(ulong TrackUid, string Text)> Timecodes { get; } = [];
+
         public void Run()
         {
             if (!TryHeader(0, out uint id, out long size, out int headerLength) || id != Ebml.Header || size < 0)
@@ -609,6 +625,10 @@ public sealed class MatroskaDemuxer : IDemuxer
                     ReadTracks(ReadWhole(payloadStart, size));
                     _hasTracks = true;
                 }
+                else if (id == Ebml.Tags && size <= MaxHeaderElement && payloadStart + size <= _length)
+                {
+                    ReadTags(ReadWhole(payloadStart, size));
+                }
 
                 pos = payloadStart + size;
             }
@@ -671,6 +691,70 @@ public sealed class MatroskaDemuxer : IDemuxer
                 {
                     Duration = Ebml.Float(payload);
                 }
+            }
+        }
+
+        // The tags' timecodes (RFC 9559 5.1.8). Nothing else needs the tags, so malformed ones end here and the file still opens.
+        private void ReadTags(ReadOnlySpan<byte> tags)
+        {
+            try
+            {
+                while (Ebml.NextChild(ref tags, out uint id, out var tag))
+                {
+                    if (id == Ebml.Tag)
+                    {
+                        ReadTag(tag);
+                    }
+                }
+            }
+            catch (InvalidDataException)
+            {
+            }
+        }
+
+        private void ReadTag(ReadOnlySpan<byte> tag)
+        {
+            var uids = new List<ulong>();
+            string? timecode = null;
+            while (Ebml.NextChild(ref tag, out uint id, out var payload))
+            {
+                if (id == Ebml.Targets)
+                {
+                    while (Ebml.NextChild(ref payload, out uint target, out var uid))
+                    {
+                        if (target == Ebml.TagTrackUid)
+                        {
+                            uids.Add(Ebml.UInt(uid));
+                        }
+                    }
+                }
+                else if (id == Ebml.SimpleTag)
+                {
+                    string name = "";
+                    string text = "";
+                    while (Ebml.NextChild(ref payload, out uint part, out var value))
+                    {
+                        if (part == Ebml.TagName)
+                        {
+                            name = Ebml.String(value);
+                        }
+                        else if (part == Ebml.TagString)
+                        {
+                            text = Ebml.String(value);
+                        }
+                    }
+
+                    if (name.Equals("TIMECODE", StringComparison.OrdinalIgnoreCase))
+                    {
+                        timecode ??= text;
+                    }
+                }
+            }
+
+            // Without a track, or with track 0, the tag is the file's.
+            if (timecode is not null)
+            {
+                Timecodes.AddRange(uids.DefaultIfEmpty().Select(uid => (uid, timecode)));
             }
         }
 
@@ -772,6 +856,9 @@ public sealed class MatroskaDemuxer : IDemuxer
                 {
                     case Ebml.TrackNumber:
                         track.Number = Ebml.UInt(payload);
+                        break;
+                    case Ebml.TrackUid:
+                        track.Uid = Ebml.UInt(payload);
                         break;
                     case Ebml.TrackType:
                         track.Type = Ebml.UInt(payload);

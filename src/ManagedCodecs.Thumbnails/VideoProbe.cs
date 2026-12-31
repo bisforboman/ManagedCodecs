@@ -50,6 +50,8 @@ public static class VideoProbe
             {
                 Mp4Demuxer mp4 => mp4.StartTimecode,
                 MxfDemuxer mxf => mxf.StartTimecode,
+                MatroskaDemuxer mkv => mkv.StartTimecode,
+                AviDemuxer avi => avi.StartTimecode,
                 _ => null,
             },
         };
@@ -241,9 +243,9 @@ public sealed record VideoInfo(
     AudioInfo? Audio)
 {
     /// <summary>
-    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag: an MP4 or QuickTime file's
-    /// (<see cref="Mp4Demuxer.StartTimecode"/>) or an MXF file's (<see cref="MxfDemuxer.StartTimecode"/>). Null where the
-    /// file has none, and for Matroska and AVI, whose timecodes are not read.
+    /// The timecode the file starts with, as ffprobe's <c>timecode</c> tag: what the container's demuxer
+    /// gives (<see cref="Mp4Demuxer.StartTimecode"/>, <see cref="MxfDemuxer.StartTimecode"/>,
+    /// <see cref="MatroskaDemuxer.StartTimecode"/>, <see cref="AviDemuxer.StartTimecode"/>). Null where the file has none.
     /// </summary>
     public Timecode? StartTimecode { get; init; }
 }

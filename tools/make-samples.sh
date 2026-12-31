@@ -1220,6 +1220,11 @@ ff -itsoffset 0.2 -i samples/mpeg2-ipb.mkv -c copy -timecode 01:00:00:00 samples
 # - mpeg2-mp4-timecode-fragmented: a drop-frame timecode (29.97), its one sample in the first fragment.
 ff -f lavfi -i testsrc2=size=160x120:rate=30000/1001:duration=1 -c:v mpeg2video -b:v 1M -g 12 -bf 2 -timecode '01:09:59;29' \
   -movflags frag_keyframe+empty_moov samples/mpeg2-mp4-timecode-fragmented.mp4
+# - mkv-timecode, mkv-timecode-track and avi-timecode: the start timecode as text: Matroska's TIMECODE tag of the file and of the
+#   video track (which FFmpeg writes only when told to), AVI's 'ISMP' (drop frame; Matroska's milliseconds don't hold 29.97's times).
+ff -f lavfi -i testsrc2=size=160x120:rate=25:duration=0.5 -c:v mjpeg -timecode 01:09:59:24 samples/mkv-timecode.mkv
+ff -f lavfi -i testsrc2=size=160x120:rate=25:duration=0.5 -c:v mjpeg -metadata:s:v timecode=01:09:59:24 samples/mkv-timecode-track.mkv
+ff -f lavfi -i testsrc2=size=160x120:rate=30000/1001:duration=0.5 -c:v mjpeg -timecode '01:09:59;29' samples/avi-timecode.avi
 # - mpeg2-mp4-edit: cut between keyframes: an edit list, the pictures before it decoded and not shown.
 ff -ss 0.7 -i samples/mpeg2-mp4.mp4 -c copy samples/mpeg2-mp4-edit.mp4
 # - mpeg2-leading-noedit: mpeg2-leading's order without an edit list, which would say where the stream starts.

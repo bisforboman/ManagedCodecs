@@ -727,8 +727,13 @@ alike, and FFmpeg's decoder would read something else.
 Where the frames' properties are not FFmpeg's: D-10's aspect ratio is the MXF descriptor's, which FFmpeg's demuxer leaves
 out (its muxer writes the shape of all 608 lines, 45:38, over a display height of 576: samples of 18:19). Without a reference, in `Mpeg2DecoderTests` on pictures written by hand: 7.4.3's saturation, which FFmpeg's decoder leaves
 out, vectors out of the picture, which it ignores, what is shown after a seek or an error, and what is refused.
-`SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, and the fuzz target `mpeg2`
-takes elementary streams.
+`SimpleIdctTests` has the transform's vector paths, added to random samples, against the scalar one, `Mpeg2PredictionTests` likewise the vector predictions, for every size and half position, and the
+fuzz target `mpeg2` takes elementary streams.
+
+Performance notes (2026-12-31; three synthetic 1920x1080 clips at 20 to 25 Mbit/s with B pictures, one of them interlaced; a cloud x64
+VM, medians of three interleaved runs of mcdec's last loop): vector predictions, and a coefficient loop with the bit
+reader's window in locals (as a ref struct's fields the JIT left it on the stack) and no branch on the sign, took 35 to 39% off
+the time a frame: 4.1 to 5.7 ms, 1.4 to 1.7 times FFmpeg's on one thread, where it was 2.2 to 2.6 times.
 
 ## Real films
 

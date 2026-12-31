@@ -1815,8 +1815,12 @@ MUTATIONS = [
          tests="FullyQualifiedName~Mpeg2ConformanceTests"),
     # The saturation of 7.4.3, which FFmpeg's decoder leaves out (so no sample has it).
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
-         find="return negative ? -Math.Min(value, 2048) : Math.Min(value, 2047);", replace="return negative ? -value : value;",
+         find="Math.Min((twice * weight * scale) >> 5, 2047 + sign)", replace="(twice * weight * scale) >> 5",
          tests="FullyQualifiedName~Mpeg2DecoderTests"),
+    # The vector paths' mean of four samples rounds once, not three times.
+    dict(file="src/ManagedCodecs.Mpeg2/Mpeg2Prediction.cs",
+         find=" - ((odd | oddBelow) & (mean ^ below) & Vector128<byte>.One)", replace="",
+         tests="FullyQualifiedName~Mpeg2PredictionTests"),
     # 4:2:0's chroma has one block, in frame order whatever dct_type says.
     dict(file="src/ManagedCodecs.Mpeg2/Mpeg2SliceDecoder.Blocks.cs",
          find="else if (fieldDct && height == 16)", replace="else if (fieldDct)",

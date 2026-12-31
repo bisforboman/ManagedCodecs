@@ -1,3 +1,5 @@
+using System.Runtime.CompilerServices;
+
 namespace ManagedCodecs.Mpeg2;
 
 /// <summary>The blocks of a macroblock: coefficients (ITU-T H.262, 7.2 to 7.4), the transform and where each block's samples go.</summary>
@@ -134,7 +136,7 @@ internal sealed partial class Mpeg2SliceDecoder
         if (bits >= 2)
         {
             reader.Skip(2);
-            sum = Dequantise(1, matrix[0], intra: false, negative: bits == 3);
+            sum = Dequantise(3, matrix[0], _scale, (int)bits & 1);
             _block[0] = (short)sum;
             n = 1;
         }
@@ -151,12 +153,24 @@ internal sealed partial class Mpeg2SliceDecoder
     {
         var block = _block;
         var scan = _scan;
+        int scale = _scale;
+        int half = intra ? 0 : 1;
+
+        // The reader's window in locals, which the JIT keeps in registers where a ref struct's fields stay in memory.
+        reader.Save(out ulong window, out int count);
         while (true)
         {
-            uint entry = codes.Find(reader.Peek(16));
+            // A code of up to 16 bits and its sign, or an escape code's 24.
+            if (count < 32)
+            {
+                reader.Refill(ref window, ref count);
+            }
+
+            uint entry = codes.Find((uint)(window >> 48));
+            int length = (int)entry & 0xFF;
             int level = (int)(entry >> 16);
             int run = (int)(entry >> 8) & 0xFF;
-            bool negative;
+            int sign;
             if (level < Mpeg2CoefficientCodes.EndOfBlock)
             {
                 if (entry == 0)
@@ -164,22 +178,27 @@ internal sealed partial class Mpeg2SliceDecoder
                     throw new InvalidDataException("MPEG-2: a block has a code that is no coefficient's.");
                 }
 
-                reader.Skip((int)entry & 0xFF);
-                negative = reader.Read(1) != 0;
+                window <<= length;
+                sign = (int)(window >> 63);
+                window <<= 1;
+                count -= length + 1;
             }
             else
             {
-                reader.Skip((int)entry & 0xFF);
+                window <<= length;
+                count -= length;
                 if (level == Mpeg2CoefficientCodes.EndOfBlock)
                 {
                     break;
                 }
 
                 // Six bits of run and twelve of a signed level (Table B.16), which is never 0.
-                int fixedLength = reader.Read(18);
+                int fixedLength = (int)(window >> 46);
+                window <<= 18;
+                count -= 18;
                 run = fixedLength >> 12;
                 level = (fixedLength << 20) >> 20;
-                negative = level < 0;
+                sign = level < 0 ? 1 : 0;
                 level = Math.Abs(level);
                 if (level == 0)
                 {
@@ -194,22 +213,25 @@ internal sealed partial class Mpeg2SliceDecoder
             }
 
             int at = scan[n];
-            int value = Dequantise(level, matrix[at], intra, negative);
+            int value = Dequantise((2 * level) + half, matrix[at], scale, sign);
             block[at] = (short)value;
             sum += value;
             n++;
         }
 
+        reader.Restore(window, count);
         if ((sum & 1) == 0)
         {
             block[63] ^= 1;
         }
     }
 
-    // 7.4.2.3 and 7.4.3: the division is towards zero, so the sign goes on last.
-    private int Dequantise(int level, int weight, bool intra, bool negative)
+    // 7.4.2.3 and 7.4.3, of twice the level, one more in a non-intra block: the division is towards zero, so the sign (1 for
+    // negative) goes on last, without a branch, which half the coefficients would mispredict. The range is -2048 to 2047.
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private static int Dequantise(int twice, int weight, int scale, int sign)
     {
-        int value = (((2 * level) + (intra ? 0 : 1)) * weight * _scale) >> 5;
-        return negative ? -Math.Min(value, 2048) : Math.Min(value, 2047);
+        int value = Math.Min((twice * weight * scale) >> 5, 2047 + sign);
+        return (value ^ -sign) + sign;
     }
 }

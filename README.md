@@ -1,7 +1,7 @@
 # ManagedCodecs
 
 Pure managed C# media codecs: no native binaries, Native AOT friendly, and running on WebAssembly too. Decoders for
-MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), SMPTE RDD 36 (4:2:2 at 10 bits, 4:4:4 at 12, alpha), AAC LC and HE-AAC, MP3 and Opus, with AVI, MP4, Matroska/WebM, raw
+MJPEG, H.264 (Constrained Baseline up to High 4:4:4 Predictive), SMPTE RDD 36 (4:2:2 at 10 bits, 4:4:4 at 12, alpha), MPEG-2, AAC LC and HE-AAC, MP3 and Opus, with AVI, MP4, Matroska/WebM, raw
 AAC (ADTS), raw MP3 and Ogg Opus demuxing, every one checked against FFmpeg sample by sample: video **bit-exact**, AAC LC and MP3 within 2^-17 of FFmpeg's float
 output. H.264 decodes
 on several threads if asked, and every decoder has an async API.
@@ -32,6 +32,7 @@ in between. That comparison is not measured here.
 | `src/ManagedCodecs.Containers` | `AviDemuxer`, `Mp4Demuxer`, `MatroskaDemuxer` (Matroska and WebM), `AdtsDemuxer` (raw .aac), `OggDemuxer` (.opus), and `Demuxer.Open` to pick one by content |
 | `src/ManagedCodecs.Mjpeg` | `MjpegDecoder`: baseline/extended Huffman JPEG, interlaced AVI1, bit-exact with FFmpeg |
 | `src/ManagedCodecs.Rdd36` | `Rdd36Decoder`: SMPTE RDD 36 video, 4:2:2 to 10 bits and 4:4:4 to 12, with alpha, progressive and interlaced, bit-exact with FFmpeg (Status) |
+| `src/ManagedCodecs.Mpeg2` | `Mpeg2Decoder`: MPEG-2 video (ITU-T H.262), 4:2:0, 4:2:2 and 4:4:4, progressive and interlaced, frame and field pictures, bit-exact with FFmpeg (Status) |
 | `src/ManagedCodecs.H264` | `H264Decoder`: Constrained Baseline, Main, High, High 10, High 4:2:2 and High 4:4:4 Predictive profile H.264 (CAVLC, CABAC, I/P/B, weighted prediction, 8x8 transform, scaling matrices, deblocking, monochrome, 4:2:0, 4:2:2 and 4:4:4, also as separate colour planes, 8 to 14 bits, lossless, progressive and interlaced), bit-exact |
 | `src/ManagedCodecs.Thumbnails` | `VideoProbe`: a video file's duration, displayed size, codecs and rotation as ffprobe reports them, without decoding; `VideoThumbnail`: a frame as a small upright RGBA image, PNG or JPEG; the `ManagedCodecs.Thumbnails` package (see Probing a video, Thumbnails; docs/decisions/2026-10-31-thumbnails.md) |
 | `src/ManagedCodecs.Playback` | `MediaPlayer`: plays a video file for a game engine, decoding on a thread of its own into RGBA frames and float stereo, and handing the game loop the frame due by its clock; `AudioPlayer`: the same for a file's audio alone (.wav, raw MP3 and AAC, .opus); `LivePlayer`: shows a camera's MJPEG over HTTP, or its H.264 or JPEG over RTSP (with its AAC or G.711 sound, if asked), the newest frame each render; the `ManagedCodecs.Playback` package (see In-game video, Live cameras) |
@@ -58,6 +59,7 @@ in between. That comparison is not measured here.
 | `tools/rtsp-nightly.py` | `LivePlayer` against mediamtx serving an H.264 and an MJPEG clip, each frame checked against the clip's, and an H.264 clip with AAC sound, each chunk of audio checked too, and over a network that loses and reorders packets (`mcdec --live`); nightly in `realworld.yml` |
 | `tools/rtsp-lossy-relay.py` | Relays an RTSP session and drops, repeats and reorders its RTP over UDP by a seeded choice, reading the client's receiver reports; `rtsp-nightly.py` puts it between mediamtx and `LivePlayer` |
 | `tools/rdd36-rewrite.py` | Rewrites an RDD 36 stream's frames for what FFmpeg's encoders never write (higher and reserved quantization indices, version 1, zero bytes, longer headers), for make-samples.sh |
+| `tools/mpeg2-random.py` | Writes MPEG-2 streams of random macroblocks with what FFmpeg's encoder never writes (field pictures, 16x8 and dual prime prediction, 4:4:4), for make-samples.sh |
 | `tools/rtp-record.py` | Records the RTP packets FFmpeg sends to a loopback UDP port, for the RTP depacketizer's tests (make-samples.sh) |
 | `tools/compare.sh` | Times mcdec and FFmpeg on the same file |
 | `tools/live555-check.py` | `LivePlayer` against live555MediaServer (built from source, pinned), H.264 and AAC over both transports, Digest, a session held past live555's 65 s, and a file's end (RTCP BYE, a new session at once); by hand, not in a workflow |
@@ -99,6 +101,11 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   bit-exact with FFmpeg on streams from FFmpeg's two encoders and rewritten ones (no Apple-encoded file among them,
   docs/conformance.md). Alpha beside 4:2:2, which no encoder at hand writes, is refused. Vector transforms (AVX2 and
   `Vector128`), and a frame's rows on several threads (`Threads`).
+- **MPEG-2** (`ManagedCodecs.Mpeg2`): everything in ITU-T H.262 but its scalable extensions: I, P and B pictures, frames and
+  fields, every kind of prediction (16x8 and dual prime too), 4:2:0, 4:2:2 and 4:4:4 at 8 bits, from MXF (D-10 too) and
+  Matroska; bit-exact with FFmpeg on its encoder's streams and on random ones that have the rest. MPEG-1 video is refused.
+  Patents: the MPEG-2 pool's licensor lists all of its patents as expired but two in Malaysia (January 2026); see
+  docs/decisions/2026-12-31-mpeg2-decoder.md, which is no legal advice.
 - **H.264**: Constrained Baseline to High 4:4:4 Predictive. CAVLC and CABAC; I, P and B pictures; weighted
   prediction, the 8x8 transform, scaling matrices; MBAFF frames and field pictures; monochrome, 4:2:0, 4:2:2 and
   4:4:4, also as separate colour planes (progressive and interlaced); 8, 9, 10, 12 and 14 bits; lossless. Bit-exact on
@@ -155,7 +162,7 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   by their Codec IDs; MP3 and Opus as `CodecIds.Mp3` and `CodecIds.Opus` in MP4 and Matroska), raw AAC (ADTS), raw MP3 (gapless by the LAME
   tag, as FFmpeg's), Ogg Opus (`.opus`, `OggDemuxer`: RFC 7845, its pages' CRCs checked and packets across pages, timed
   as FFmpeg's with the pre-skip and the end's trim; a chained file's links one after another, each decoded afresh as opusdec does), `.wav` files (`WavDemuxer`: PCM, IMA ADPCM and MP3, packets as FFmpeg's, seeking by packet), MXF
-  (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, the picture's aspect ratio, H.264, RDD 36 and PCM decoded, DNxHR and MPEG-2 named; issue #469) and raw H.264 (`.h264`,
+  (`MxfDemuxer`: OP1a, frame-wrapped essence, clip-wrapped OP-Atom files, D-10's AES3 sound, the start timecode, the picture descriptor's colour, files cut short or still being written, the picture's aspect ratio, H.264, MPEG-2, RDD 36 and PCM decoded, DNxHR named; issue #469) and raw H.264 (`.h264`,
   `.264`: access units as FFmpeg's parser cuts them, timed by the SPS's VUI, seeking to IDR pictures;
   docs/decisions/2026-11-09-raw-h264.md), with
   packets and timestamps as FFmpeg's demuxers give them.
@@ -168,6 +175,8 @@ and code that reproduces FFmpeg's reading where it differs from the spec), and n
   110 times real time, 1.6 times FFmpeg's time on one thread; Benchmarking).
 - RDD 36: frames from Apple's encoders, and MXF files from writers other than
   FFmpeg (issue #461).
+- MPEG-2: from MP4, MOV and AVI, in thumbnails and `MediaPlayer`; its speed (no vector code but the transform's); files from
+  broadcast equipment (the samples are FFmpeg's encoder's and random ones).
 - MJPEG: files from real cameras (the samples are all FFmpeg's encoder's, some cut or padded as cameras do,
   docs/conformance.md), and packets holding one field (FFmpeg decodes none).
 - H.264: luma and chroma bit depths that differ are rejected on purpose (no mainstream
@@ -430,7 +439,7 @@ ones, and the ones predicted from them until an IDR picture, have `VideoFrame.Is
 Error concealment). Damage that still parses is not detected, as in any decoder; damaged slice headers and parameter
 sets still throw (the picture is then lost, which the next one conceals).
 
-`tools/fuzz.sh <file|h264|mjpeg|rdd36|aac|mp3> <minutes>` checks this with AFL++ through SharpFuzz (`file` demuxes a whole file
+`tools/fuzz.sh <file|h264|mjpeg|rdd36|mpeg2|aac|mp3> <minutes>` checks this with AFL++ through SharpFuzz (`file` demuxes a whole file
 and decodes every track; the others feed one decoder its configuration and packets), with seeds taken from
 `samples/`. Inputs that once broke the contract are kept in `tests/ManagedCodecs.Tests/Fuzz/Findings/<target>/`, and
 `MalformedInputTests` replays them, along with a fixed-seed sweep of truncations and byte flips over a few samples.
@@ -895,7 +904,7 @@ left to implementations (RFC 6716 4.2.9); the decoder's is the reference's, writ
 so that its output is the reference decoder's bit for bit (docs/decisions/2026-11-29-opus-decoder.md).
 
 Two things the specifications leave to others. T.81 does not fix the IDCT's arithmetic, and output bit-exact with
-FFmpeg's needs its integer arithmetic: `SimpleIdct` implements the same arithmetic independently (its constants are
+FFmpeg's needs its integer arithmetic (for MPEG-2 too, whose H.262 only qualifies a transform's accuracy): `SimpleIdct` implements the same arithmetic independently (its constants are
 cos(k pi / 16) sqrt(2) 2^14 rounded, its rows keep 11 fractional bits), no code copied. And constant tables are
 error-prone to type in: each was taken from one source and checked against another. The H.264 CAVLC tables, kept
 in the spec's own layout, were cross-checked against h264bsd (Apache-2.0) by enumerating its decoder.
@@ -933,6 +942,9 @@ used, nor any other implementation's source. RDD 36 qualifies an inverse transfo
 arithmetic; the integer arithmetic that gives FFmpeg's samples was found by measuring FFmpeg's decoded output on
 streams written for the purpose (docs/decisions/2026-11-15-rdd36-decoder.md), as for `SimpleIdct`, and FFmpeg was
 otherwise used for reference output only.
+
+MPEG-2 video (the `Mpeg2` decoder) was implemented from ITU-T H.262 (02/2000) with its corrigenda and amendments; its code
+tables were generated from that document's text. FFmpeg was used for reference output only.
 
 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md), packed into every package, has the notices of the projects whose
 tables were transcribed (OpenH264's CABAC tables; libxaac's QMF window, SBR noise table and 34-band tables; the SMPTE

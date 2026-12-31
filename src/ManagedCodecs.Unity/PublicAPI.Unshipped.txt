@@ -1,1 +1,9 @@
 #nullable enable
+const ManagedCodecs.CodecIds.Mpeg2 = "MPEG2" -> string!
+ManagedCodecs.Mpeg2.Mpeg2Decoder
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Decode(ManagedCodecs.Packet packet) -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Mpeg2.Mpeg2Decoder.DecodeAsync(ManagedCodecs.Packet packet, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Flush() -> System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!
+ManagedCodecs.Mpeg2.Mpeg2Decoder.FlushAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<System.Collections.Generic.IReadOnlyList<ManagedCodecs.VideoFrame!>!>
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Mpeg2Decoder() -> void
+ManagedCodecs.Mpeg2.Mpeg2Decoder.Mpeg2Decoder(ManagedCodecs.VideoStreamInfo! stream) -> void

@@ -5,6 +5,7 @@ using System.Security.Cryptography;
 using ManagedCodecs.Containers;
 using ManagedCodecs.H264;
 using ManagedCodecs.Mjpeg;
+using ManagedCodecs.Mpeg2;
 using ManagedCodecs.Playback;
 using ManagedCodecs.Rdd36;
 
@@ -135,6 +136,7 @@ public static class LiveCheck
             CodecIds.H264 => new H264Decoder(video),
             CodecIds.Mjpeg => new MjpegDecoder(video),
             CodecIds.Rdd36 => new Rdd36Decoder(video),
+            CodecIds.Mpeg2 => new Mpeg2Decoder(video),
             _ => throw new NotSupportedException($"No live decoding of {video.Codec}."),
         };
 

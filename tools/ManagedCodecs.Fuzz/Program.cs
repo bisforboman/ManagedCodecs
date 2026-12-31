@@ -74,7 +74,7 @@ static void WriteSeeds(string samples, string output)
     // samples/heaac holds the committed HE-AAC streams (the FDK encoder's), parametric stereo among them.
     string heaac = Path.Combine(samples, "heaac");
     var files = Directory.GetFiles(samples).Concat(Directory.Exists(heaac) ? Directory.GetFiles(heaac) : []);
-    foreach (var path in files.Where(f => f.EndsWith(".avi") || f.EndsWith(".mp4") || f.EndsWith(".mov") || f.EndsWith(".mxf") || f.EndsWith(".aac") || f.EndsWith(".opus")).Order())
+    foreach (var path in files.Where(f => f.EndsWith(".avi") || f.EndsWith(".mp4") || f.EndsWith(".mov") || f.EndsWith(".mxf") || (Path.GetFileName(f).StartsWith("mpeg2-") && f.EndsWith(".mkv")) || f.EndsWith(".aac") || f.EndsWith(".opus")).Order())
     {
         string stem = Path.GetFileNameWithoutExtension(path);
 
@@ -103,6 +103,10 @@ static void WriteSeeds(string samples, string output)
                 else if (video.Codec == CodecIds.Rdd36 && videoPackets.Count > 0 && videoPackets[0].Data.Length <= 64 * 1024)
                 {
                     File.WriteAllBytes(Path.Combine(output, "rdd36", stem + ".icpf"), videoPackets[0].Data.ToArray());
+                }
+                else if (video.Codec == CodecIds.Mpeg2 && videoPackets.Sum(p => p.Data.Length) <= 64 * 1024)
+                {
+                    File.WriteAllBytes(Path.Combine(output, "mpeg2", stem + ".m2v"), videoPackets.SelectMany(p => p.Data.ToArray()).ToArray());
                 }
                 else if (video.Codec == CodecIds.H264 && videoPackets.Count > 0)
                 {

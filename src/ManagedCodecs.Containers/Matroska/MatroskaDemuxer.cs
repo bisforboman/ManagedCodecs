@@ -154,8 +154,8 @@ public sealed class MatroskaDemuxer : IDemuxer
 
     /// <inheritdoc/>
     /// <remarks>
-    /// The codec is one of <see cref="CodecIds"/> for H.264 (V_MPEG4/ISO/AVC, its CodecPrivate the avcC), MJPEG and
-    /// MPEG-4 Visual, otherwise Matroska's CodecID (V_VP9, V_AV1, ...). The sample aspect ratio is the display size's
+    /// The codec is one of <see cref="CodecIds"/> for H.264 (V_MPEG4/ISO/AVC, its CodecPrivate the avcC), MJPEG,
+    /// MPEG-2 (V_MPEG2, its CodecPrivate the sequence header) and MPEG-4 Visual, otherwise Matroska's CodecID (V_VP9, V_AV1, ...). The sample aspect ratio is the display size's
     /// over the pixel size's (DisplayWidth and DisplayHeight, which default to the pixel size: 1:1 without them, as FFmpeg
     /// reads them; 0:1 for a DisplayUnit of 4, unknown); the colour from the Colour element.
     /// <see cref="VideoStreamInfo.Duration"/> is the Segment's Duration (FFmpeg's duration of the file; it gives the
@@ -1018,6 +1018,7 @@ public sealed class MatroskaDemuxer : IDemuxer
         {
             "V_MPEG4/ISO/AVC" => CodecIds.H264,
             "V_MJPEG" => CodecIds.Mjpeg,
+            "V_MPEG2" => CodecIds.Mpeg2,
             "V_MPEG4/ISO/SP" or "V_MPEG4/ISO/ASP" or "V_MPEG4/ISO/AP" => CodecIds.Mpeg4Visual,
             _ when codecId == "A_AAC" || codecId.StartsWith("A_AAC/", StringComparison.Ordinal) => CodecIds.Aac,
             "A_MPEG/L3" => CodecIds.Mp3,

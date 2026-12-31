@@ -14,8 +14,8 @@ namespace ManagedCodecs.Containers;
 /// mappings (ST 382) <see cref="CodecIds.PcmS16Le"/>, <see cref="CodecIds.PcmS24Le"/> or <see cref="CodecIds.PcmS32Le"/>,
 /// and D-10's sound (ST 386: 8-channel AES3 elements, ST 331 7.1) the same PCM, the descriptor's channels and 16 or 24
 /// bits taken from each element's words, a packet's duration its element's sample count (1602 or 1601 at 29.97);
-/// SMPTE RDD 36 (RDD 44's mapping) is <see cref="CodecIds.Rdd36"/>; other pictures keep ffprobe's name (<c>dnxhd</c>,
-/// <c>mpeg2video</c>), which no decoder here reads yet.
+/// SMPTE RDD 36 (RDD 44's mapping) is <see cref="CodecIds.Rdd36"/> and MPEG-2 (ST 381, and D-10's) <see cref="CodecIds.Mpeg2"/>; other
+/// pictures keep ffprobe's name (<c>dnxhd</c>), which no decoder here reads yet.
 /// </para>
 /// <para>
 /// A picture packet is an edit unit: its decode time counts them (<see cref="VideoStreamInfo.TimeBase"/> is one over the
@@ -368,6 +368,7 @@ public sealed class MxfDemuxer : IDemuxer
     private static string VideoCodec(string? codec) => codec switch
     {
         "h264" => CodecIds.H264,
+        "mpeg2video" => CodecIds.Mpeg2,
         null => "unknown",
         _ => codec,
     };

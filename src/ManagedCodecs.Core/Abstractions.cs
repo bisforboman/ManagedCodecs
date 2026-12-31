@@ -38,6 +38,9 @@ public static class CodecIds
     /// </summary>
     public const string Rdd36 = "RDD36";
 
+    /// <summary>MPEG-2 video (ITU-T H.262), each packet a frame, or a field of one, with the headers before it; <c>ManagedCodecs.Mpeg2.Mpeg2Decoder</c>.</summary>
+    public const string Mpeg2 = "MPEG2";
+
     /// <summary>MPEG-4 Part 2 Visual.</summary>
     public const string Mpeg4Visual = "MP4V";
 

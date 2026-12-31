@@ -80,7 +80,7 @@ public class MxfConformanceTests
             // which has no entries; a file cut before its index) the times libavformat fills in, which count edit units
             // too, MPEG-2's a frame early (its parser's reorder delay, as mxf-mpeg2's own times show: D-10's start at -1)
             // unless it found B pictures it couldn't place (above).
-            long? filled = own[i].Dts is null && e.Dts is { } d && p.StreamIndex == mxf.Video?.StreamIndex && mxf.Video.Codec == "mpeg2video" && !unplaced ? d + 1 : e.Dts;
+            long? filled = own[i].Dts is null && e.Dts is { } d && p.StreamIndex == mxf.Video?.StreamIndex && mxf.Video.Codec == CodecIds.Mpeg2 && !unplaced ? d + 1 : e.Dts;
             Assert.True((own[i].Dts ?? filled ?? p.Dts) == p.Dts, $"{at}: dts {p.Dts}, FFmpeg's demuxer's {own[i].Dts}, filled in {e.Dts}");
 
             long sequence = sequences.GetValueOrDefault(p.StreamIndex);

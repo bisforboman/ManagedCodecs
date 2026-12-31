@@ -1,5 +1,4 @@
 using System.Runtime.Intrinsics.X86;
-using ManagedCodecs.Mjpeg;
 
 namespace ManagedCodecs.Tests.Mjpeg;
 
@@ -31,6 +30,11 @@ public class SimpleIdctTests
             var expected = Run(SimpleIdct.PutScalar, block);
             var actual = Run(SimpleIdct.PutAvx2, block);
             Assert.True(expected.AsSpan().SequenceEqual(actual), $"Block {i} ({distribution}) differs: [{string.Join(", ", block)}]");
+
+            var under = Samples(random);
+            expected = Run(SimpleIdct.AddScalar, block, under);
+            actual = Run(SimpleIdct.AddAvx2, block, under);
+            Assert.True(expected.AsSpan().SequenceEqual(actual), $"Block {i} ({distribution}), added, differs: [{string.Join(", ", block)}]");
         }
     }
 #endif
@@ -52,6 +56,11 @@ public class SimpleIdctTests
             var expected = Run(SimpleIdct.PutScalar, block);
             var actual = Run(SimpleIdct.PutVector128, block);
             Assert.True(expected.AsSpan().SequenceEqual(actual), $"Block {i} ({distribution}) differs: [{string.Join(", ", block)}]");
+
+            var under = Samples(random);
+            expected = Run(SimpleIdct.AddScalar, block, under);
+            actual = Run(SimpleIdct.AddVector128, block, under);
+            Assert.True(expected.AsSpan().SequenceEqual(actual), $"Block {i} ({distribution}), added, differs: [{string.Join(", ", block)}]");
         }
     }
 #endif
@@ -70,9 +79,17 @@ public class SimpleIdctTests
         }
     }
 
-    private static byte[] Run(PutMethod put, short[] block)
+    // What a block is added to: every sample, and those beside it that must stay.
+    private static byte[] Samples(Random random)
     {
-        var dest = new byte[(7 * Stride) + 8];
+        var samples = new byte[(7 * Stride) + 8];
+        random.NextBytes(samples);
+        return samples;
+    }
+
+    private static byte[] Run(PutMethod put, short[] block, byte[]? under = null)
+    {
+        var dest = under?.ToArray() ?? new byte[(7 * Stride) + 8];
         put(block.ToArray(), dest, Stride); // copy: the scalar path transforms in place
         return dest;
     }

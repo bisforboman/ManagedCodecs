@@ -1166,6 +1166,40 @@ mxf_cut samples/mxf-h264-pcm.mxf samples/mxf-h264-pcm-cut.mxf 1 30 1000
 mxf_cut samples/mxf-h264-pcm.mxf samples/mxf-h264-pcm-cut-video.mxf 0 40 100
 mxf_cut samples/mxf-d10-pcm24.mxf samples/mxf-d10-pcm24-cut.mxf 1 3 1000
 mxf_cut samples/mxf-opatom-pcm.mxf samples/mxf-opatom-pcm-cut.mxf 0 1 40000
+# MPEG-2 video (mpeg2-*.mkv; src/ManagedCodecs.Mpeg2/CLAUDE.md). What FFmpeg's encoder writes, one thread so that every
+# machine has the same slices:
+# - mpeg2-ipb: I, P and B pictures at a size that isn't whole macroblocks (354x290), B pictures before the first I in later groups.
+# - mpeg2-interlaced and -bff: field-based prediction and transforms in frame pictures, either field first.
+# - mpeg2-422: 4:2:2 with the nonlinear quantiser scale, the alternate scan, Table B.15 and a 10-bit DC.
+# - mpeg2-lowdelay: low_delay, so every picture is shown at once.
+# - mpeg2-closed: closed groups, 16:9 and a sequence display extension with BT.709's colours.
+# - mpeg2-noise: long codes and escapes, from noise at a fine quantiser.
+mpeg2() { local out=$1; shift; ff "$@" -t 1 -c:v mpeg2video -threads 1 "${mpeg2_options[@]}" "samples/$out.mkv"; }
+mpeg2_src=(-f lavfi -i testsrc2=s=354x290:r=25)
+mpeg2_options=(-bf 2 -g 12 -q:v 4); mpeg2 mpeg2-ipb "${mpeg2_src[@]}"
+mpeg2_options=(-bf 2 -g 12 -q:v 3 -flags +ilme+ildct -vf setfield=tff); mpeg2 mpeg2-interlaced "${mpeg2_src[@]}"
+mpeg2_options=(-bf 2 -g 12 -q:v 3 -flags +ilme+ildct -vf setfield=bff); mpeg2 mpeg2-bff "${mpeg2_src[@]}"
+mpeg2_options=(-bf 1 -g 9 -q:v 2 -pix_fmt yuv422p -flags +ilme+ildct -alternate_scan 1 -intra_vlc 1 -non_linear_quant 1 -qmax 28 -dc 10)
+mpeg2 mpeg2-422 "${mpeg2_src[@]}"
+mpeg2_options=(-bf 0 -g 12 -q:v 5 -flags +low_delay); mpeg2 mpeg2-lowdelay "${mpeg2_src[@]}"
+mpeg2_options=(-bf 2 -g 6 -flags +cgop -sc_threshold 1000000000 -q:v 6 -aspect 16:9 -color_primaries bt709 -color_trc bt709 \
+  -colorspace bt709 -seq_disp_ext always)
+mpeg2 mpeg2-closed "${mpeg2_src[@]}"
+mpeg2_options=(-bf 2 -g 12 -q:v 2); mpeg2 mpeg2-noise -f lavfi -i "testsrc2=s=176x144:r=25,noise=alls=60:allf=t:all_seed=1"
+# mpeg2-random-*: random macroblocks (tools/mpeg2-random.py) with every syntax element the document allows, most of which
+# FFmpeg's encoder never writes: field pictures, 16x8 and dual prime prediction, concealment vectors, 4:4:4. By chroma
+# format, frames or fields or both, and size: 640x48 needs address escapes (over 33 macroblocks skipped), 32x2864
+# slice_vertical_position_extension, 101x43 has odd planes. genpts: the raw stream has no timestamps, Matroska needs them.
+for s in 1:420:frame:96x64 2:420:field:96x64 3:420:mixed:354x290 4:422:frame:96x64 5:422:field:96x64 6:422:mixed:354x290 \
+  7:444:frame:96x64 8:444:field:96x64 9:444:mixed:354x290 10:420:mixed:640x48 11:420:mixed:32x2864 12:420:mixed:101x43 \
+  13:422:frame:100x40:--progressive 14:444:frame:100x40:--progressive 15:420:frame:100x40:--progressive; do
+  IFS=: read -r seed chroma structure size flags <<< "$s"
+  skip=0.2; [ "$size" = 640x48 ] && skip=0.97
+  python3 -I tools/mpeg2-random.py samples/mpeg2-random.tmp --seed "$seed" --chroma "$chroma" --structure "$structure" \
+    --size "$size" --skip "$skip" --aspect 3 --display 88x60 $flags
+  ff -fflags +genpts -f mpegvideo -i samples/mpeg2-random.tmp -c copy "samples/mpeg2-random-$chroma-$structure-$size.mkv"
+  rm samples/mpeg2-random.tmp
+done
 # mxf-mpeg2-b-cut: mxf-mpeg2-b ends 100 bytes into its 20th picture, so its index (in the footer) is gone: the keyframes
 # are the I pictures, which libavformat's parser finds in the picture headers and MxfDemuxer reads the same way.
 mxf_cut samples/mxf-mpeg2-b.mxf samples/mxf-mpeg2-b-cut.mxf 0 20 100
@@ -1440,6 +1474,16 @@ done
 # only for coefficients beyond the range a picture gives), and CI's ARM64 runner makes its own references.
 for f in samples/rdd36-*.mov samples/mxf-rdd36-*.mxf samples/mxf-prores-pcm16.mxf; do
   ff -cpuflags 0 -noautorotate -i "$f" -map 0:v:0 -f framemd5 "${f%.*}.framemd5"
+  ffprobe -v error -select_streams v:0 -show_entries frame=pict_type -of csv=p=0 "$f" | cut -d, -f1 > "${f%.*}.picttypes"
+  ffprobe -v error -select_streams v:0 -show_entries stream=field_order:frame=interlaced_frame,top_field_first -of csv "$f" \
+    | cut -d, -f1-3 > "${f%.*}.interlacing"
+  ffprobe -v error -select_streams v:0 -of compact=p=0 \
+    -show_entries frame=color_range,color_space,color_primaries,color_transfer,chroma_location,sample_aspect_ratio "$f" > "${f%.*}.color"
+done
+# The same for the MPEG-2 samples, in Matroska and MXF: -idct simple is FFmpeg's default for MPEG-2 on x64, and ManagedCodecs's.
+# -copyts: the random streams' first frame is shown at 40 ms, not 0.
+for f in samples/mpeg2-*.mkv samples/mxf-mpeg2.mxf samples/mxf-mpeg2-b.mxf samples/mxf-d10-pcm24.mxf samples/mxf-d10-525.mxf; do
+  ff -copyts -idct simple -i "$f" -map 0:v:0 -f framemd5 "${f%.*}.framemd5"
   ffprobe -v error -select_streams v:0 -show_entries frame=pict_type -of csv=p=0 "$f" | cut -d, -f1 > "${f%.*}.picttypes"
   ffprobe -v error -select_streams v:0 -show_entries stream=field_order:frame=interlaced_frame,top_field_first -of csv "$f" \
     | cut -d, -f1-3 > "${f%.*}.interlacing"

@@ -61,14 +61,14 @@ internal static class Cavlc
             throw new InvalidDataException($"TotalCoeff {totalCoeff} exceeds the block size {maxNumCoeff}.");
         }
 
-        // The trailing ones' signs in one read, then the other levels from the next coefficient on.
+        // The trailing ones' signs in one read, all three written whatever their number (the other levels, from the next
+        // coefficient on, overwrite the rest).
         Unsafe.SkipInit(out Levels levelVal);
         uint signs = r.Peek(3);
         r.Skip(trailingOnes);
-        for (int i = 0; i < trailingOnes; i++)
-        {
-            levelVal[i] = 1 - (int)(((signs << i) >> 1) & 2);
-        }
+        levelVal[0] = 1 - (int)((signs >> 1) & 2);
+        levelVal[1] = 1 - (int)(signs & 2);
+        levelVal[2] = 1 - (int)((signs << 1) & 2);
 
         int suffixLength = totalCoeff > 10 && trailingOnes < 3 ? 1 : 0;
         for (int i = trailingOnes; i < totalCoeff; i++)
@@ -98,16 +98,20 @@ internal static class Cavlc
                 levelCode += 2;
             }
 
-            levelVal[i] = (levelCode & 1) == 0 ? (levelCode + 2) >> 1 : (-levelCode - 1) >> 1;
+            // An odd levelCode is a negative level. Signs are as good as random and levels hover about the threshold, so
+            // branches on either are often mispredicted: arithmetic instead.
+            int magnitude = (levelCode + 2) >> 1;
+            int negative = -(levelCode & 1);
+            levelVal[i] = (magnitude ^ negative) - negative;
 
             if (suffixLength == 0)
             {
                 suffixLength = 1;
             }
 
-            if (Math.Abs(levelVal[i]) > (3 << (suffixLength - 1)) && suffixLength < 6)
+            if (suffixLength < 6)
             {
-                suffixLength++;
+                suffixLength += (int)((uint)((3 << (suffixLength - 1)) - magnitude) >> 31); // one more above the threshold
             }
         }
 

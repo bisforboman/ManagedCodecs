@@ -1128,6 +1128,20 @@ MUTATIONS = [
     dict(file="src/ManagedCodecs.H264/Cavlc.cs",
          find="return zeros + 4;", replace="return zeros + 3;",
          tests="FullyQualifiedName~H264"),
+    # suffixLength grows above its threshold and no further than 6, by arithmetic (Cavlc.ReadResidualBlock).
+    dict(file="src/ManagedCodecs.H264/Cavlc.cs",
+         find="(3 << (suffixLength - 1)) - magnitude)", replace="(3 << (suffixLength - 1)) - 1 - magnitude)",
+         tests="FullyQualifiedName~H264"),
+    dict(file="src/ManagedCodecs.H264/Cavlc.cs",
+         find="if (suffixLength < 6)", replace="if (suffixLength < 7)",
+         tests="FullyQualifiedName~H264"),
+    # CABAC's signs without branches (Cabac.BypassSign): a bin of 1 is a negative level and takes the range off the value.
+    dict(file="src/ManagedCodecs.H264/Cabac.cs",
+         find="(scaledRange & below)", replace="scaledRange",
+         tests="FullyQualifiedName~CabacTests"),
+    dict(file="src/ManagedCodecs.H264/Cabac.cs",
+         find="int negative = ~(int)below;", replace="int negative = (int)below;",
+         tests="FullyQualifiedName~CabacTests"),
 
     # The VUI's signal as FFmpeg reads it (H.264 E.2.1; the frames' colour properties). A VUI without chroma_loc_info
     # means left, whatever the chroma format: libx264's and OpenH264's streams (h264-color-*, name.color).

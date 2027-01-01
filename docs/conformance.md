@@ -2332,6 +2332,21 @@ only then. Two mutation entries break the markings. On `h264-bench-720p.mp4` the
 `ResetInter`) fell from 0.078 to 0.090 of an untouched set (`Cavlc.ReadResidualBlock`, `FilterMacroblock420`,
 `PredictLuma`, `HalfVertical`) to 0.050 to 0.056 (perf, six runs each, the order alternating, every branch run below
 every base run): about 0.9% of the frame. `h264-high-default.mp4` (I, P and B) moved within its runs' spread.
+Mispredicted branches in the residual readers (2027-01-01). `Cabac.ResidualBlock` took 22.8% of a 720p libx264 default
+stream's time for 13.5% of its instructions, and callgrind's branch predictor (`--branch-sim=yes`, Native AOT) gave it
+28% of the frame's mispredicts, about 118,000 a frame; `Cavlc.ReadResidualBlock` 21% of `h264-bench-720p.mp4`'s, about
+40,000. Counted by instruction (`--dump-instr=yes`), the coefficient signs stood out: a branch each, wrong every other
+time (11% of the CABAC reader's mispredicts, 16% of the CAVLC one's), as they must be for random bits. Signs are now
+masks (`Cabac.BypassSign`; the low bit of levelCode), and CAVLC writes the three trailing ones whatever their number and
+takes suffixLength's step by arithmetic, from the magnitude before its sign rather than `Math.Abs` after it.
+Against main (`compare.yml`, seven samples, medians of 7 interleaved runs) the steady frame came to 0.969 to 0.983 on x64
+(a Xeon 6975P-C) and 0.981 to 0.993 on ARM64, `h264-high-motion.mp4`, mostly residual, to 0.919 and 0.954; all fourteen
+lower. `CabacTests.ResidualBlock_ReproducesEncodedLevels` checks the CABAC reader on random blocks.
+Tried and dropped with it: the significance map's decisions without branches too (`DecideEven`: the MPS or LPS choice,
+the transition and the renormalization by masks), for significant_coeff_flag alone, whose outcome is mispredicted 42% of
+the time, where November's branchless `Decide` (docs/notes/h264-speed-gap-2026-10.md) took every decision. On top of the
+above, `compare.yml` put the steady frame of five CABAC samples at 0.983 to 0.993 on x64 (a Xeon 8573C) but 0.998 to
+1.034 on ARM64, the slowest the stream with the most residual (`h264-high-motion.mp4`).
 
 ## Opus
 

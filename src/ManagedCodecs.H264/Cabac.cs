@@ -184,8 +184,7 @@ internal sealed class Cabac
                 equal1++;
             }
 
-            int level = absMinus1 + 1;
-            block[scan[positions[k]]] = Bypass(range, ref value, ref bits) == 1 ? -level : level;
+            block[scan[positions[k]]] = BypassSign(absMinus1 + 1, range, ref value, ref bits);
         }
 
         _range = range;
@@ -293,6 +292,27 @@ internal sealed class Cabac
         }
 
         return 0;
+    }
+
+    /// <summary>
+    /// coeff_sign_flag, a bypass bin (9.3.3.2.3), applied to <paramref name="level"/>. Signs are as good as random, so
+    /// a branch on the bin is mispredicted every other time: the comparison becomes a mask instead.
+    /// </summary>
+    [MethodImpl(MethodImplOptions.AggressiveInlining)]
+    private int BypassSign(int level, int range, ref ulong value, ref int bits)
+    {
+        if (--bits < 0)
+        {
+            value = Refill(value);
+            bits += 32;
+        }
+
+        long scaledRange = (long)range << bits;
+        long rest = (long)value - scaledRange; // both under 2^48
+        long below = rest >> 63; // all ones for a bin of 0, which keeps the value
+        value = (ulong)(rest + (scaledRange & below));
+        int negative = ~(int)below;
+        return (level ^ negative) - negative;
     }
 
     /// <summary>The k-th order Exp-Golomb suffix of a UEGk binarization (9.3.2.3), with k 0: all bypass bins.</summary>
